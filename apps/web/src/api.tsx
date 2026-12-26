@@ -16,6 +16,9 @@ export type Payload = {
   body: string
   evidence: Source[]
   branch?: string
+  worktree?: string
+  device?: string
+  expires_at?: string
   model?: string
   reason?: string
   pinned?: boolean
@@ -31,7 +34,12 @@ export type Memory = {
   reasons: string[]
   payload: Payload
 }
-export type Version = Memory & { author: string; created_at: string; conflict_id?: string }
+export type Version = Pick<Memory, 'entity_id' | 'revision' | 'payload'> & {
+  author: string
+  created_at: string
+  conflict_id?: string | null
+  resolved_id?: string | null
+}
 export type Message = {
   id: string
   conversation_id: string

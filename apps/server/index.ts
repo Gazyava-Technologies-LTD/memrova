@@ -40,7 +40,8 @@ export function createServer(options: Options) {
     throw e
   }
 }
-function build({ home, journal, web, telegram, clock = Date.now, tls }: Options) {
+function build({ home, journal, web, telegram: botConfig, clock = Date.now, tls }: Options) {
+  const telegram = botConfig && { ...botConfig }
   migrate(home)
   const { db, vectorVersion } = connect(file(home))
   if (!db.prepare('SELECT 1 FROM owner').get()) {
@@ -50,6 +51,8 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   let mode
   try {
     if (telegram && (!web || !tls)) throw new RangeError('Telegram requires HTTPS and web')
+    if (telegram && (!Number.isSafeInteger(telegram.owner) || telegram.owner < 1))
+      throw new RangeError('A positive integer Telegram owner ID is required')
     mode = webMode(db, telegram)
   } catch (error) {
     db.close()
@@ -74,6 +77,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   }) as FastifyInstance
   const paths = web ? panel(app) : new Set<string>()
   const browsers = new Map<string, { csrf: string; expires: number }>()
+  let telegramBot: ReturnType<typeof bot> | undefined
   function sessionKey(req: FastifyRequest) {
     const cookie = req.headers.cookie?.split(/;\s*/).find((pair) => pair.startsWith('__Host-memrova='))
     return digest(cookie?.split('=')[1] ?? '')
@@ -212,6 +216,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
         'Set-Cookie',
         '__Host-memrova=' + value + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=900',
       )
+      telegramBot?.notify?.('login')
       return { csrf }
     })
     app.post('/v1/web/login-link', async (req) => {
@@ -234,6 +239,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     for (const [key, expiry] of sessions) if (expiry <= clock()) sessions.delete(key)
     const token = secret()
     sessions.set(digest(token), clock() + 900000)
+    telegramBot?.notify?.('login')
     return { token }
   })
   app.post('/v1/pairings', async (req) => {
@@ -243,6 +249,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   app.post('/v1/pairings/claim', async (req) => {
     const grant = claim(db, req.body, clock())
     if (!grant) throw new SyncError(401, 'invalid_pairing')
+    telegramBot?.notify?.('pairing')
     return grant
   })
   app.get('/v1/devices', async (req) => {
@@ -285,11 +292,10 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     })
   })
   if (telegram) {
-    let stop: (() => void) | undefined
     app.addHook('onListen', async () => {
-      stop = bot(db, { ...telegram, mode })
+      telegramBot = bot(db, { ...telegram, mode })
     })
-    app.addHook('onClose', async () => stop?.())
+    app.addHook('onClose', async () => telegramBot?.stop())
   }
   app.addHook('preClose', async () => {
     for (const res of streams.keys()) res.end()

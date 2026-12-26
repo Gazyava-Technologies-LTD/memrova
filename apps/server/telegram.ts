@@ -5,12 +5,14 @@ import { digest } from './auth.js'
 import type { LoginMode } from './access.js'
 import { ticket } from './tickets.js'
 import { projects } from '../../packages/database/index.js'
+import { securityNotifications } from './telegram-notifications.js'
 
 export interface BotConfig {
   token: string
   owner: number
   url: string
   mode?: LoginMode
+  notifications?: boolean
 }
 const mac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest()
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
@@ -94,6 +96,17 @@ export function bot(db: DatabaseSync, config: BotConfig, send = fetch) {
     if (!response.ok) throw Error()
     return z.object({ ok: z.literal(true), result: z.unknown() }).parse(await response.json()).result
   }
+  function sendMessage(text: string, miniApp = false) {
+    return post('sendMessage', {
+      chat_id: config.owner,
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(miniApp
+        ? { reply_markup: { inline_keyboard: [[{ text: 'Memrova', web_app: { url: config.url } }]] } }
+        : {}),
+    })
+  }
+  const alerts = config.notifications === true ? securityNotifications(sendMessage) : undefined
   async function poll() {
     let wait = 500
     try {
@@ -104,15 +117,7 @@ export function bot(db: DatabaseSync, config: BotConfig, send = fetch) {
         if (controller.signal.aborted) return
         offset = entry.update_id + 1
         const text = replyTo(db, config, entry, Date.now())
-        if (text)
-          await post('sendMessage', {
-            chat_id: config.owner,
-            text,
-            link_preview_options: { is_disabled: true },
-            ...(text === 'Open the Memrova Mini App.'
-              ? { reply_markup: { inline_keyboard: [[{ text: 'Memrova', web_app: { url: config.url } }]] } }
-              : {}),
-          })
+        if (text) await sendMessage(text, text === 'Open the Memrova Mini App.')
       }
     } catch {
       wait = 30000
@@ -120,8 +125,12 @@ export function bot(db: DatabaseSync, config: BotConfig, send = fetch) {
     if (!controller.signal.aborted) timer = setTimeout(poll, wait)
   }
   void poll()
-  return () => {
-    controller.abort()
-    clearTimeout(timer)
+  return {
+    notify: alerts?.notify,
+    stop() {
+      alerts?.stop()
+      controller.abort()
+      clearTimeout(timer)
+    },
   }
 }

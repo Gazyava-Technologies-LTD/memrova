@@ -52,6 +52,7 @@ async function main() {
       journal: str,
       'key-file': str,
       'telegram-owner': str,
+      'telegram-notifications': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       lang: str,
       web: { type: 'boolean' },
@@ -76,6 +77,7 @@ async function main() {
       commands: [
         'status | doctor | migrate [project IDs]',
         'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE] | server pair',
+        'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
@@ -238,6 +240,8 @@ async function main() {
       journal = { path: resolve(v.journal), key: recoveryKey(v['key-file']) }
     }
     let telegram
+    if (v['telegram-notifications'] && !v['telegram-owner'])
+      throw new RangeError('--telegram-notifications requires --telegram-owner')
     if (v['telegram-owner']) {
       const owner = Number(v['telegram-owner'])
       if (
@@ -252,7 +256,7 @@ async function main() {
       const address = (await import('../../packages/core/protocol.js')).endpoint(url)
       const token = await hidden('Telegram bot token')
       if (!/^\d+:[\w-]+$/.test(token)) throw new RangeError('Invalid bot token')
-      telegram = { url: address, token, owner }
+      telegram = { url: address, token, owner, notifications: v['telegram-notifications'] }
     }
     const running = await (
       await import('../server/index.js')

@@ -44,19 +44,47 @@ function seedProject() {
       },
     })
     assert.equal(saved.outcome, 'applied')
+    const first = {
+      kind: 'decision',
+      status: 'observed',
+      body: 'Export unverified JSONL for the workspace.',
+      evidence: [{ message_id }],
+      branch: 'main',
+    }
     const record = applyOwner(db, stream, {
       type: 'memory.create',
       op_id: 'context-fixture-decision',
       entity_id: 'fixture-decision',
       base_rev: null,
-      payload: {
-        kind: 'decision',
-        status: 'user_stated',
-        body: 'Export validated JSONL for the workspace.',
-        evidence: [{ message_id }],
-      },
+      payload: first,
     })
     assert.equal(record.outcome, 'applied')
+    const update = (base_rev, payload) =>
+      applyOwner(db, stream, {
+        type: 'memory.update',
+        op_id: `fixture-decision-update-${base_rev}`,
+        entity_id: 'fixture-decision',
+        base_rev,
+        payload,
+      })
+    assert.equal(
+      update(1, { ...first, branch: 'fixture-branch', body: 'Temporary branch decision' }).outcome,
+      'applied',
+    )
+    assert.equal(
+      update(2, { ...first, status: 'user_stated', body: 'Export validated JSONL for the workspace.' })
+        .outcome,
+      'applied',
+    )
+    const setDate = db.prepare(
+      "UPDATE sync_revisions SET created_at=? WHERE stream=? AND entity_id='fixture-decision' AND revision=?",
+    )
+    for (const [revision, timestamp] of [
+      [1, '2026-01-02T23:59:59.999Z'],
+      [2, '2026-01-03T00:00:00.000Z'],
+      [3, '2026-01-04T00:00:00.000Z'],
+    ])
+      setDate.run(timestamp, stream, revision)
   } finally {
     db.close()
   }
@@ -85,6 +113,82 @@ async function assertContrast(page) {
   for (const [minimum, foreground, background] of pairs) {
     const [high, low] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
     assert.ok((high + 0.05) / (low + 0.05) >= minimum, `${foreground} over ${background}`)
+  }
+}
+
+async function verifyTimeline(page, messageId) {
+  const revisions = '**/v1/memories/fixture-decision/versions?*'
+  let pages = 0
+  await page.route(revisions, (route) => {
+    pages++
+    const url = new URL(route.request().url())
+    url.searchParams.set('limit', '1')
+    return route.continue({ url: url.toString() })
+  })
+  await page.route(revisions, (route) => route.fulfill({ status: 503, json: { code: 'server_error' } }), {
+    times: 1,
+  })
+  try {
+    await page.getByRole('button', { name: 'Timeline', exact: true }).click()
+    await page.getByText('Historical view', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Export validated JSONL for the workspace.', exact: true }).click()
+    await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click()
+    const base = page.getByRole('region', { name: 'Base snapshot' })
+    const current = page.getByRole('region', { name: 'Comparison snapshot' })
+    await base.locator('del', { hasText: 'unverified' }).waitFor()
+    await current.locator('ins', { hasText: 'validated' }).waitFor()
+    await page.getByText('Changed fields · Status', { exact: true }).waitFor()
+    assert.equal(pages, 3)
+    assert.equal(
+      await page.getByLabel('Base revision', { exact: true }).locator('option[value="2"]').count(),
+      0,
+    )
+    assert.equal(await page.getByRole('button', { name: 'Edit record', exact: true }).count(), 0)
+    await base.getByText('r1', { exact: true }).waitFor()
+    await current.getByText('r3', { exact: true }).waitFor()
+    const compareRevision = page.getByLabel('Comparison revision', { exact: true })
+    await compareRevision.selectOption('1')
+    await page.getByText('Text unchanged', { exact: true }).waitFor()
+    await compareRevision.selectOption('3')
+    await current.locator('ins', { hasText: 'validated' }).waitFor()
+    const open = base.getByRole('button', { name: `Open source ${messageId}` })
+    await open.click()
+    const source = page.getByRole('dialog', { name: 'Source message' })
+    await source
+      .locator('article.highlighted')
+      .getByText('Проверено на синтетических данных.', { exact: false })
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await source.waitFor({ state: 'hidden' })
+    assert.equal(await open.evaluate((element) => element === document.activeElement), true)
+    if (process.env.PANEL_TIMELINE_SCREENSHOT)
+      await page.screenshot({ path: process.env.PANEL_TIMELINE_SCREENSHOT, fullPage: true })
+
+    await page.getByLabel('Compare by', { exact: true }).selectOption('date')
+    const baseDate = page.getByLabel('Base date (UTC)', { exact: true })
+    await baseDate.fill('2026-01-02')
+    await page.getByLabel('Comparison date (UTC)', { exact: true }).fill('2026-01-04')
+    await base.getByText('r1', { exact: true }).waitFor()
+    await current.getByText('r3', { exact: true }).waitFor()
+    await baseDate.fill('2026-01-03')
+    await base.getByText('No accepted revision in this branch by this date.').waitFor()
+    await baseDate.fill('2026-01-01')
+    await base.getByText('No accepted revision in this branch by this date.').waitFor()
+    await page.route('**/v1/messages/resolve', (route) => route.fulfill({ json: { items: [] } }), {
+      times: 1,
+    })
+    await baseDate.fill('2026-01-02')
+    await base.getByText('Sources for this revision are unavailable in this branch.').waitFor()
+    assert.equal(await base.getByText('Export unverified JSONL for the workspace.').count(), 0)
+    await page.getByRole('button', { name: 'Refresh history' }).click()
+    await base.locator('del', { hasText: 'unverified' }).waitFor()
+    assert.equal(await baseDate.inputValue(), '2026-01-02')
+    assert.equal(await page.getByLabel('Comparison date (UTC)', { exact: true }).inputValue(), '2026-01-04')
+    await page.setViewportSize({ width: 360, height: 800 })
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.setViewportSize({ width: 1440, height: 900 })
+  } finally {
+    await page.unroute(revisions)
   }
 }
 
@@ -273,7 +377,7 @@ try {
   const parsed = JSON.parse(await draft.locator('pre').innerText())
   if (process.env.PANEL_CONTEXT_SCREENSHOT)
     await page.screenshot({ path: process.env.PANEL_CONTEXT_SCREENSHOT, fullPage: true })
-  assert.equal(parsed.memory[0].revision, 1)
+  assert.equal(parsed.memory[0].revision, 3)
   assert.equal(parsed.memory[0].sources[0].conversation_id, conversation_id)
   assert.equal(parsed.messages[0].message_id, message_id)
   const openCitation = draft.getByRole('button', { name: `Open source ${message_id}` })
@@ -310,6 +414,11 @@ try {
   await scopes.getByRole('button', { name: 'Global', exact: true }).click()
   await page.getByText('Selected 0 / 20', { exact: true }).waitFor()
   assert.equal(await draft.count(), 0)
+  await scopes.getByRole('button', { name: 'browser-fixture', exact: true }).click()
+  await verifyTimeline(page, message_id)
+  await scopes.getByRole('button', { name: 'Global', exact: true }).click()
+  await page.getByRole('heading', { name: 'Choose a record to review revisions' }).waitFor()
+  assert.equal(await page.getByRole('region', { name: 'Revision comparison' }).count(), 0)
   const logout = page.waitForResponse((response) => response.url().endsWith('/v1/web/logout'))
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   assert.equal((await logout).status(), 200)
@@ -349,6 +458,16 @@ try {
     .click()
   await page.getByRole('article', { name: 'Message demo-original' }).waitFor()
   assert.equal(await page.locator('.highlighted').count(), 1)
+  await page.getByRole('button', { name: 'Timeline', exact: true }).click()
+  await page.getByRole('button', { name: /Export workspace history as JSONL/ }).click()
+  const revision = page.getByLabel('Comparison revision', { exact: true })
+  await revision.selectOption('3')
+  const demoSnapshot = page.getByRole('region', { name: 'Comparison snapshot' })
+  await demoSnapshot.getByText('Conflict variant', { exact: true }).waitFor()
+  await page.getByLabel('Compare by', { exact: true }).selectOption('date')
+  await page.getByLabel('Comparison date (UTC)', { exact: true }).fill('2026-12-26')
+  await demoSnapshot.getByText('r2', { exact: true }).waitFor()
+  assert.equal(await demoSnapshot.getByText('Conflict variant', { exact: true }).count(), 0)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByLabel('Language', { exact: true }).selectOption('ru')
   await page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor()

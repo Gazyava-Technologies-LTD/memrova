@@ -42,12 +42,12 @@ it('accepts fresh owner messages and Mini App data only once, without network ac
     expect(validateMiniApp(db, config, data, now)).toBe(true)
     expect(validateMiniApp(db, config, data, now)).toBe(false)
     let called = 0
-    const stop = bot(db, config, async () => {
+    const running = bot(db, config, async () => {
       called++
       throw Error()
     })
     await new Promise((resolve) => setImmediate(resolve))
-    stop()
+    running.stop()
     expect(called).toBe(1)
     expect(replyTo(db, config, { ...input, message: { ...message, text: '/status' } }, now)).toContain(
       'online',

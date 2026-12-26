@@ -41,9 +41,9 @@ import {
   type Requester,
   type Search,
   type Source,
-  type Version,
 } from './api'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
+import { RevisionComparison } from './timeline'
 
 export type View =
   | 'overview'
@@ -825,9 +825,38 @@ function Memories(p: Props) {
   const [edit, setEdit] = useState<Memory | 'new' | null>(null)
   const item = p.selection?.kind === 'memory' ? p.selection.item : null
   const historical = p.view === 'timeline'
+  const historyVisible = data.data?.memories.hits.some((candidate) => candidate.entity_id === item?.entity_id)
+  const historyRegion = useRef<HTMLDivElement>(null)
+  const historyEntity = historical ? item?.entity_id : undefined
+  useEffect(() => {
+    if (historyEntity) historyRegion.current?.focus()
+  }, [historyEntity])
   return (
     <div className="stack">
-      {item && (
+      {historical && (
+        <div className="historical history-banner">
+          <div>
+            <strong>{t('Historical view', 'Исторический режим')}</strong>
+            <p className="meta">
+              {t(
+                'Revision snapshots show recorded history for the selected branch.',
+                'Снимки версий показывают историю выбранной ветки.',
+              )}
+            </p>
+          </div>
+          <button className="button" onClick={p.reload}>
+            {t('Refresh history', 'Обновить историю')}
+          </button>
+        </div>
+      )}
+      {item && historical && (
+        <div ref={historyRegion} tabIndex={-1} hidden={data.error !== undefined}>
+          <Card title={t('Revision history', 'История версий')} aside={<code>{item.entity_id}</code>}>
+            <MemoryHistory key={item.entity_id} p={p} entity={item.entity_id} visible={historyVisible} />
+          </Card>
+        </div>
+      )}
+      {item && !historical && (
         <MemoryDetail
           key={`${item.entity_id}:${item.revision}`}
           p={p}
@@ -895,6 +924,7 @@ function Memories(p: Props) {
                         <td>
                           <button
                             className="text-button"
+                            aria-pressed={historical ? item?.entity_id === entry.entity_id : undefined}
                             onClick={() => p.setSelection({ kind: 'memory', item: entry })}
                           >
                             {entry.payload.body}
@@ -954,23 +984,39 @@ function Memories(p: Props) {
   )
 }
 
+function MemoryHistory({ p, entity, visible }: { p: Props; entity: string; visible: boolean | undefined }) {
+  const [opened, setOpened] = useState<{ item: Required<Source>; refresh: number }>()
+  const citation = visible && opened?.refresh === p.refresh ? opened.item : undefined
+  return (
+    <>
+      <RevisionComparison
+        t={p.t}
+        label={(value) => label(value, p.t)}
+        call={p.call}
+        stream={p.scope}
+        branch={p.branch}
+        entity={entity}
+        refresh={p.refresh}
+        visible={visible}
+        reload={p.reload}
+        open={(item) => setOpened({ item, refresh: p.refresh })}
+      />
+      {citation && (
+        <Layer title={p.t('Source message', 'Исходное сообщение')} close={() => setOpened(undefined)}>
+          <Thread
+            p={p}
+            embedded
+            chosen={{ kind: 'source', id: citation.conversation_id, message: citation.message_id }}
+          />
+        </Layer>
+      )}
+    </>
+  )
+}
+
 function MemoryDetail({ p, item, edit }: { p: Props; item: Memory; edit: () => void }) {
   const { t } = p
-  const [show, setShow] = useState(p.view === 'timeline')
-  const [cursor, setCursor] = useState('')
-  const [older, setOlder] = useState<Version | null>(null)
-  const versions = useLoad(key(p, `${show}:${item.entity_id}:${cursor}`), (signal) =>
-    show
-      ? read<Page<Version>>(
-          p,
-          url(`memories/${encodeURIComponent(item.entity_id)}/versions`, {
-            stream: p.scope,
-            ...(cursor && { cursor }),
-          }),
-          signal,
-        )
-      : undefined,
-  )
+  const [show, setShow] = useState(false)
   return (
     <Card
       title={t('Memory details', 'Сведения о записи')}
@@ -1010,51 +1056,10 @@ function MemoryDetail({ p, item, edit }: { p: Props; item: Memory; edit: () => v
         </button>
       </div>
       {show && (
-        <Result p={p} {...versions}>
-          {(page) => (
-            <>
-              <div className="historical">
-                <strong>{t('Revision history', 'История версий')}</strong>
-                {page.items.map((version) => (
-                  <button className="record" key={version.revision} onClick={() => setOlder(version)}>
-                    <GitCommit size={17} />
-                    <div>
-                      <strong>
-                        r{version.revision} · {date(version.created_at, t)}
-                      </strong>
-                      <small>
-                        {label(version.author, t)} {version.conflict_id && `· ${t('Conflict', 'Конфликт')}`}
-                      </small>
-                    </div>
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-                {page.cursor && (
-                  <button className="button" onClick={() => setCursor(page.cursor!)}>
-                    {t('Next page', 'Следующая страница')}
-                  </button>
-                )}
-              </div>
-              {older && (
-                <section className="comparison">
-                  <div>
-                    <strong>
-                      {t('Historical revision', 'Историческая версия')} r{older.revision}
-                    </strong>
-                    <p>{older.payload.body}</p>
-                    <Evidence p={p} list={older.payload.evidence} />
-                  </div>
-                  <div>
-                    <strong>
-                      {t('Selected revision', 'Выбранная версия')} r{item.revision}
-                    </strong>
-                    <p>{item.payload.body}</p>
-                  </div>
-                </section>
-              )}
-            </>
-          )}
-        </Result>
+        <div className="historical">
+          <h3>{t('Revision history', 'История версий')}</h3>
+          <MemoryHistory p={p} entity={item.entity_id} visible />
+        </div>
       )}
     </Card>
   )

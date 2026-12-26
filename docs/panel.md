@@ -18,8 +18,14 @@ Use **Download context** or **Copy context** and re-enter the owner password. Th
 
 Automatic packets have a separate delivery report. Preparing one shows the current budget, inclusion and omission reasons, task state and warnings. Included blocks with message IDs link to the original messages. Inspecting a saved context ID shows its delivery metadata. The server stores that report without a second copy of the packet text. A sent status confirms transport and an acknowledged status records a client acknowledgement. Manual files have no integration delivery status.
 
+## Compare memory revisions
+
+Open **Timeline**, select an available memory record, and compare two revisions or two dates. The same comparison is available under **Memory → Versions**. A date represents the end of that day in UTC. The panel selects the latest accepted revision recorded by each date. Use revision selection to inspect a conflict variant if the record remains available in the current scope.
+
+The historical panels show the recorded author, timestamp, status and source links. Removed and added words are highlighted on their respective sides. The comparison also names changes to fields such as status, category, pin, lock and sources. The panel checks sources against the current workspace and branch before showing any historical text. A source link opens the currently available message at the cited ID. **Refresh history** reloads the record and its source checks. The timeline compares one currently discoverable memory record at a time.
+
 ## Browser checks
 
-Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
+Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, revision comparison across pages and date boundaries, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
 
 These checks cover representative panel routes in Chromium. A full screen-reader and WCAG audit, device testing on actual phones, and the complete T12 acceptance checklist remain separate.

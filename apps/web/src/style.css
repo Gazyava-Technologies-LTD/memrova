@@ -585,8 +585,7 @@ kbd {
   flex-direction: row;
   align-items: center;
 }
-.settings-grid,
-.comparison {
+.settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
@@ -835,7 +834,7 @@ td:first-child {
   width: 65%;
 }
 .historical,
-.comparison > div {
+.revision-side {
   padding: 11px;
   background: var(--rail);
   border: 1px solid var(--border);
@@ -845,6 +844,51 @@ td:first-child {
 }
 .historical {
   border-left: 3px solid var(--warning);
+}
+.history-banner,
+.revision-meta,
+.revision-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.history-banner {
+  justify-content: space-between;
+  margin: 0;
+}
+.revision-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.revision-side {
+  min-width: 0;
+}
+.revision-meta {
+  margin: 7px 0;
+}
+.revision-meta time {
+  color: var(--muted);
+}
+.revision-text {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  padding: 8px 0;
+}
+.revision-text del,
+.revision-key .removed {
+  background: color-mix(in srgb, var(--danger) 12%, var(--rail));
+  color: var(--danger);
+}
+.revision-text ins,
+.revision-key .added {
+  background: color-mix(in srgb, var(--success) 12%, var(--rail));
+  color: var(--success);
+}
+.revision-key > span {
+  padding: 2px 6px;
+  border-radius: 3px;
 }
 .login-area {
   min-height: calc(100dvh - 60px);
@@ -992,7 +1036,7 @@ dialog::backdrop {
     flex-wrap: wrap;
   }
   .settings-grid,
-  .comparison,
+  .revision-grid,
   .context-choices {
     grid-template-columns: 1fr;
   }

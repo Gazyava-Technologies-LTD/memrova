@@ -6,6 +6,7 @@ import {
   type Memory,
   type Message,
   type Requester,
+  type Version,
 } from './api'
 
 const conversation = 'demo-export'
@@ -92,6 +93,32 @@ const records: Memory[] = [
       status: 'observed',
       body: 'Search fixtures contain Russian and English messages. Проверка поиска на русском.',
       evidence: [{ conversation_id: generated, message_id: 'demo-fixtures' }],
+    },
+  },
+]
+const demoVersions: Version[] = [
+  {
+    ...records[0],
+    revision: 1,
+    author: 'owner',
+    created_at: '2026-12-24T11:24:00Z',
+    payload: {
+      kind: 'decision',
+      status: 'observed',
+      body: 'Export workspace history as one JSON document for easy inspection.',
+      evidence: [{ message_id: 'demo-original' }],
+    },
+  },
+  ...records.map((record) => ({ ...record, author: 'owner', created_at: '2026-12-26T10:00:00Z' })),
+  {
+    ...records[0],
+    revision: 3,
+    author: 'demo-device',
+    created_at: '2026-12-26T12:00:00Z',
+    conflict_id: 'demo-conflict',
+    payload: {
+      ...records[0].payload,
+      body: 'Export workspace history as CSV for inspection in a spreadsheet.',
     },
   },
 ]
@@ -220,9 +247,11 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
     }
   else if (path.endsWith('/versions'))
     result = {
-      items: scopedRecords
-        .filter((record) => record.entity_id === path.split('/')[3])
-        .map((record) => ({ ...record, author: 'owner', created_at: '2026-12-26T10:00:00Z' })),
+      items: demoVersions.filter(
+        (version) =>
+          version.entity_id === path.split('/')[3] &&
+          scopedRecords.some((record) => record.entity_id === version.entity_id),
+      ),
       cursor: null,
     }
   else if (path === '/v1/search') {
