@@ -45,7 +45,7 @@ function temporary<T>(action: (path: string) => T) {
   }
 }
 
-function unpack(archive: string, key: Uint8Array, home: string) {
+function unpack(archive: string | Buffer, key: Uint8Array, home: string) {
   const parts = openSealed(archive, key)
   const split = parts.indexOf(10)
   if (split < 0) throw new Error('Missing archive manifest')
@@ -124,7 +124,7 @@ export function createBackup(home: string, archive: string, key: Uint8Array, cap
   }
 }
 
-export function verifyBackup(archive: string, key: Uint8Array) {
+export function verifyBackup(archive: string | Buffer, key: Uint8Array) {
   return temporary((path) => unpack(archive, key, path))
 }
 

@@ -52,6 +52,8 @@ async function main() {
       target: str,
       journal: str,
       'backup-dir': str,
+      's3-config': str,
+      sha256: str,
       'key-file': str,
       'telegram-owner': str,
       'telegram-notifications': { type: 'boolean' },
@@ -89,6 +91,7 @@ async function main() {
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
         'sync --project ID | queue --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
+        'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
         'backup keygen|create|verify|journal|rotate | restore | export | data import',
       ],
     }
@@ -127,6 +130,16 @@ async function main() {
     if (!path) throw new RangeError('Provide --path')
     const key = recoveryKey(keyFile)
     if (cmd === 'backup') {
+      if (action === 'upload' || action === 'download') {
+        if (v.local || v.offline) throw new RangeError('S3 transfer requires network mode')
+        const config = v['s3-config']
+        if (!config || args.length !== 1 || (action === 'upload' ? v.sha256 !== undefined : !v.sha256))
+          throw new RangeError('Provide --s3-config and specify --sha256 for downloads only')
+        const s3 = await import('../../packages/backup/s3.js')
+        return action === 'upload'
+          ? s3.uploadBackup(config, path, key)
+          : s3.downloadBackup(config, path, key, v.sha256!)
+      }
       if (action === 'rotate') return api.rotateBackups(home, path, key)
       if (action === 'create') return api.createBackup(home, path, key)
       if (action === 'verify') return api.verifyBackup(path, key)

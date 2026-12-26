@@ -5,6 +5,7 @@ const magic = Buffer.from('MEMROVA-SEALED-1\n')
 const nonceBytes = 12
 const tagBytes = 16
 const overhead = magic.length + nonceBytes + tagBytes
+export const archiveLimit = maximumBytes + overhead
 
 function verifyKey(key: Uint8Array) {
   if (key.byteLength !== 32) throw new Error('Recovery key must contain 32 random bytes')
@@ -19,9 +20,10 @@ export function seal(plain: Uint8Array, key: Uint8Array) {
   return Buffer.concat([magic, nonce, cipher.getAuthTag(), encrypted])
 }
 
-export function openSealed(path: string, key: Uint8Array) {
+export function openSealed(source: string | Buffer, key: Uint8Array) {
   verifyKey(key)
-  const archive = read(path, maximumBytes + overhead)
+  const archive = typeof source === 'string' ? read(source, archiveLimit) : source
+  if (archive.length > archiveLimit) throw new Error('Oversized archive')
   if (archive.length <= overhead || !archive.subarray(0, magic.length).equals(magic)) {
     throw new Error('Unsupported encrypted archive')
   }

@@ -15,3 +15,5 @@ data/
 *.jsonl
 *.zip
 docker/tls/
+
+*.s3.json

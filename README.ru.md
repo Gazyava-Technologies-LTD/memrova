@@ -28,7 +28,7 @@ pnpm memrova server start --web
 
 Служба работает в foreground. Команда `pnpm memrova daemon --project export --root "$PWD" --branch main` обслуживает один корень. Git-ветка определяется при каждом запросе, параметр служит запасным вариантом. В другом терминале с тем же MEMROVA_HOME используйте `pnpm memrova context`, `pnpm memrova search JSONL` или `pnpm memrova queue --project export`. Сохранить задачу можно через `handoff save`. С флагом [`--auto-checkpoint`](docs/registration.md#automatic-transcript-recovery) служба сама подхватывает последний обмен из разрешённого журнала Claude Code. Цитаты из него помечаются как непроверенные. Установка MCP не доказывает, что агент вызвал инструмент.
 
-В [панели](docs/panel.md) можно открыть источник, сравнить версии записи на две даты, подготовить экспорт контекста и создать резервную копию. Сервер поддерживает [ежедневные зашифрованные копии](docs/operations.md#scheduled-and-manual-online-backups). Для Linux есть [регистрация файла службы systemd](docs/autostart.md). Включение службы остаётся за владельцем.
+В [панели](docs/panel.md) можно открыть источник, сравнить версии записи на две даты, подготовить экспорт контекста и создать резервную копию. Сервер поддерживает [ежедневные зашифрованные копии и отдельную выгрузку в S3](docs/operations.md#scheduled-and-manual-online-backups). Для Linux есть [регистрация файла службы systemd](docs/autostart.md). Включение службы остаётся за владельцем.
 
 ## Приватность и ограничения
 

@@ -35,7 +35,7 @@ memrova admin backup status --url https://memrova.example
 
 The owner API uses POST and GET on `/v1/backups`, or SDK methods `startBackup()` and `getBackupStatus()`. No path, key, archive, or message content crosses this API. A running job coalesces requests. Check the returned kind, start time, and final state. A scheduled job already running takes precedence and a separate manual request can be sent after it finishes. Manual starts are limited to one per minute. Server status is in memory. A failed job preserves the previous verified result under `latest`. An enabled Telegram bot also accepts `/backup` from its configured owner in private chat. A chat reply reports start or unavailability only. The operator checks the server for completion.
 
-The server pins a read transaction for every database before yielding to another request. The SQLite backup API copies these WAL views incrementally. A worker compacts the private staging copy, seals and verifies the archive, and performs daily retention. Shutdown waits for a running job. Temporary plaintext SQLite copies need private disk space. Keep the recovery key separate. At present the source page total and archive payload must each fit 128 MiB. The server checks free space, WAL mode, database integrity and source identity. External writers and nonempty attachment stores are unsupported. Local archives do not protect against a lost host. S3 upload and automatic failover remain unavailable.
+The server pins a read transaction for every database before yielding to another request. The SQLite backup API copies these WAL views incrementally. A worker compacts the private staging copy, seals and verifies the archive, and performs daily retention. Shutdown waits for a running job. Temporary plaintext SQLite copies need private disk space. Keep the recovery key separate. At present the source page total and archive payload must each fit 128 MiB. The server checks free space, WAL mode, database integrity and source identity. External writers and nonempty attachment stores are unsupported. Local archives do not protect against a lost host. The explicit S3 transfer below is separate from the scheduler. Automatic failover is unavailable.
 
 `node tests/online-backup.mjs` after building tests a global and two project databases, parallel writes, owner-only access, same-day restart, failed snapshot isolation, restoration and a local move with rollback. The test stops the old process before starting the new one and takes a new snapshot before switching back. It uses synthetic data and separate directories on one host.
 
@@ -52,6 +52,42 @@ The command takes at most one snapshot per UTC day. It retains the newest snapsh
 The directory is bound to the source and key through its encrypted `.memrova-retention.mrv` marker. Rotation verifies every managed snapshot and the new published archive before pruning. Keep the marker and all managed filenames intact. An unrelated file is outside the rotation set. A corrupt managed snapshot, a different source or key, a busy writer, or a backward UTC date blocks pruning. Inspect and preserve any unreadable archive outside the managed directory before trying again. An interruption during pruning can leave expired archives for the next run. Recovery and transfer still require an independently preserved current deletion journal.
 
 An operator-controlled scheduler can run the same command during a recurring offline window. Each run verifies the retained archives and may need temporary space for snapshots and verification. Keep independent backup copies for recovery if the managed volume fails.
+
+## Transfer a verified snapshot to S3
+
+This is an opt-in operator command. Creating a backup, starting the server or opening the panel never initiates an S3 upload. A storage provider may charge for space, writes, reads and transfer. An upload includes a full readback. Confirm your destination and costs first.
+
+Use a private bucket with public access blocked. Grant only GetObject and PutObject on the `memrova/v1/` prefix. The provider must support path-style access, regional SigV4, conditional writes with `If-None-Match: *` and SHA-256 checksums. Set up retention and recovery access independently at the provider. Memrova never lists or deletes remote objects.
+
+Create a private JSON file outside the repository, archive directory and source home. On POSIX, the file must belong to the operator with no group or other access, for example mode 0600. Set all five fields below. A temporary credential can include an additional `sessionToken`. Never paste secrets into the command line. Supply a canonical HTTPS origin without a path, query or login. Plain HTTP is only accepted on the IPv4 loopback address for a local service.
+
+```json
+{
+  "endpoint": "https://objects.example.invalid",
+  "region": "us-east-1",
+  "bucket": "private-snapshots",
+  "accessKeyId": "REPLACE",
+  "secretAccessKey": "REPLACE"
+}
+```
+
+```sh
+memrova backup upload --path /private/recovery/snapshot.mrv \
+  --key-file /private/keys/memrova.key --s3-config /private/keys/memrova.s3.json
+```
+
+The client opens and verifies the exact encrypted bytes before sending them. It conditionally creates `memrova/v1/<sha256>.mrv` and reads the entire object back to verify the ciphertext digest. A retry of the same archive can report `created: false` after verifying the existing object. A failed operation may have created an object, so retain the local copy. Save the returned SHA-256 receipt alongside your independent recovery records. Neither the key nor the latest deletion journal is part of the transfer.
+
+To retrieve a snapshot, use its trusted 64-character lowercase digest and a fresh destination. The client checks the digest, authenticated encryption, database manifest and SQLite integrity before publishing the local file. It refuses to overwrite an existing destination.
+
+```sh
+memrova backup download --sha256 "$RECEIPT_SHA256" --path /private/recovery/download.mrv \
+  --key-file /private/keys/memrova.key --s3-config /private/keys/memrova.s3.json
+```
+
+Recovery still requires the latest independent deletion journal. Both operations use the existing 128 MiB payload limit, a single object and a two-minute timeout per request. There is no multipart upload or automatic retry.
+
+The Linux test uses AWS SDK for JavaScript 3.1197.0 against a local test endpoint. Run `pnpm exec vitest run tests/s3.test.ts` for invalid input, conditional writes, corruption, denial, stalled reads, size limits and recovery. With the CLI built and `moto[server,s3]==5.1.12` in a disposable Python environment, run `python tests/s3-moto.py` for the CLI round trip. The emulator test uses synthetic credentials and IPv4 loopback. No external storage provider has been tested.
 
 ## Recover or move a server
 
@@ -77,7 +113,7 @@ memrova data import --path /private/recovery/portable --journal /private/recover
 
 The manifest identifies the format and the SHA-256 checksum of each stream file. Stream JSONL records contain message roles and provenance, revision history, dependencies, conflict history, and tombstones. Device grants, owner verifiers, pairing codes, and login tickets stay outside the portable bundle. The importer validates the files and rebuilds the search projections in a fresh storage directory. Running the same import again with the same journal returns without duplicating records. A different bundle or journal requires a fresh destination. The import needs the latest independently captured authenticated deletion journal from the export's source, including for a new server.
 
-Snapshots, rotation, and transfer use an offline maintenance window. Managed offsite transfer, S3 integration, automatic cutover, and online snapshots under load are pending.
+Offline snapshots, manual rotation and portable export require a maintenance window. The online scheduler and transfer of already verified encrypted archives can run while the server is active. Coordinate cutover manually.
 
 ## Mirror deletions while serving requests
 
