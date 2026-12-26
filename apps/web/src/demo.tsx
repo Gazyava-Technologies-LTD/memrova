@@ -1,4 +1,12 @@
-import { ApiError, metadata, type Analytics, type Memory, type Message, type Requester } from './api'
+import {
+  ApiError,
+  metadata,
+  type Analytics,
+  type ExportSelection,
+  type Memory,
+  type Message,
+  type Requester,
+} from './api'
 
 const conversation = 'demo-export'
 const generated = 'demo-validation'
@@ -148,10 +156,13 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
     included: [{ entity_id: 'demo-decision', revision: 2, reason: 'pin' }],
     skipped: [],
     warnings: [],
-    text: 'Example context packet for the JSONL export.',
+    text: '<memrova-context>\n{"details":"demo-decision","quote":"Export workspace history as JSONL.","sources":["demo-original"]}\n</memrova-context>',
   }
   let result: unknown
-  if (method !== 'GET' && !['/v1/search', '/v1/context'].includes(path))
+  if (
+    method !== 'GET' &&
+    !['/v1/search', '/v1/context', '/v1/context/export', '/v1/messages/resolve'].includes(path)
+  )
     throw new ApiError(403, 'demo_readonly')
   if (path === '/v1/projects') result = ['atlas', 'signal']
   else if (path === '/v1/devices')
@@ -167,7 +178,14 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
   else if (path === '/v1/capabilities')
     result = { protocol: '1', fts5: true, vectorVersion: null, features: ['search', 'context'] }
   else if (path === '/v1/analytics') result = demoAnalytics(scopedMessages)
-  else if (path === '/v1/handoffs')
+  else if (path === '/v1/messages/resolve') {
+    const { message_ids } = body as { message_ids: string[] }
+    result = {
+      items: scopedMessages
+        .filter((message) => message_ids.includes(message.id))
+        .map(({ id, conversation_id }) => ({ message_id: id, conversation_id })),
+    }
+  } else if (path === '/v1/handoffs')
     result =
       stream === 'project:signal'
         ? []
@@ -217,6 +235,44 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
         mode: query ? 'fts5' : 'recent',
         hits: scopedRecords.filter((record) => record.payload.body.toLowerCase().includes(query)),
       },
+    }
+  } else if (path === '/v1/context/export') {
+    const { action, budget, format, branch, memory, messages } = body as ExportSelection & { action: string }
+    if (action !== 'preview') throw new ApiError(403, 'demo_readonly')
+    const selected = memory.map(({ entity_id, revision }) => {
+      const item = scopedRecords.find(
+        (record) => record.entity_id === entity_id && record.revision === revision,
+      )
+      if (!item) throw new ApiError(409, 'export_unavailable')
+      return { entity_id, revision, quote: item.payload.body, sources: item.payload.evidence }
+    })
+    const cited = messages.map(({ message_id, conversation_id }) => {
+      const item = scopedMessages.find(
+        (row) => row.id === message_id && row.conversation_id === conversation_id,
+      )
+      if (!item) throw new ApiError(409, 'export_unavailable')
+      return { message_id, conversation_id, quote: item.redacted_text }
+    })
+    const packetText = [
+      '<memrova-context kind="manual">',
+      ...[...selected, ...cited].map((item) => JSON.stringify(item)),
+      '</memrova-context>',
+    ].join('\n')
+    const text =
+      format === 'json'
+        ? JSON.stringify({ type: '<memrova-context>', stream, branch, memory: selected, messages: cited })
+        : format === 'markdown'
+          ? `# Memrova context\n\n~~~text\n${packetText}\n~~~\n`
+          : packetText
+    const estimated_tokens = new TextEncoder().encode(text).length
+    result = {
+      budget,
+      estimated_tokens,
+      item_count: selected.length + cited.length,
+      counter: 'utf8-byte-upper-bound',
+      preview_id: 'demo',
+      sources: [...selected.flatMap((item) => item.sources), ...cited],
+      ...(estimated_tokens <= budget && { text }),
     }
   } else if (path.startsWith('/v1/context')) result = packet
   else throw new ApiError(404, 'unknown_route')

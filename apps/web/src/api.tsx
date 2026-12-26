@@ -104,6 +104,24 @@ export type Packet = {
   warnings: string[]
   text?: string
 }
+export type ExportFormat = 'text' | 'markdown' | 'json'
+export type ExportSelection = {
+  stream: string
+  branch: string
+  budget: number
+  format: ExportFormat
+  memory: { entity_id: string; revision: number }[]
+  messages: Required<Source>[]
+}
+export type ExportPreview = {
+  budget: number
+  estimated_tokens: number
+  counter: string
+  preview_id: string
+  item_count: number
+  sources: Required<Source>[]
+  text?: string
+}
 export type Requester = <T>(
   path: string,
   method?: string,

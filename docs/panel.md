@@ -1,0 +1,25 @@
+# Memrova web panel
+
+Start the server with `memrova server start --web`, open the printed address, and sign in with the owner password. The sign-in screen also opens a synthetic demo. Appearance preferences are saved in the current browser.
+
+## Search and sources
+
+Search uses the selected workspace. **Why this result?** shows the ranking factors and score returned for a memory record. The search mode shows whether the local semantic index contributed. Message matches use an FTS5 phrase query. **Ask Memory** shows retrieved memory excerpts and citations.
+
+Use **Open source** to jump to the exact message. The panel looks up the conversation for citations that store only a message ID. A missing, disputed, or out-of-branch citation may be unavailable.
+
+## Build a context export
+
+Open **Context inspector**, then use **Build a context export**. A conversation also offers **Build context from this conversation**. When opened from a cited message, the builder selects that message. Select up to 20 available memory records and conversation messages across the current workspace, choose a budget and format, and select **Preview export**.
+
+The estimate counts the UTF-8 bytes of the chosen TXT, Markdown, or JSON file as a conservative token upper bound. The export budget supports up to 5,000. If the selection exceeds the budget, adjust the selection or the budget and preview again. The preview links to the original messages and displays historical text as quoted data. The available memory list shows up to 100 recent records in the current scope.
+
+Use **Download context** or **Copy context** and re-enter the owner password. The server verifies the selected revisions and sources against the current workspace and branch and compares the resulting file to the preview. If a revision or a source changed, prepare a new preview before exporting. A change of workspace or branch clears the draft. Copy requires browser clipboard access. The synthetic demo supports previews.
+
+Automatic packets have a separate delivery report. Preparing one shows the current budget, inclusion and omission reasons, task state and warnings. Included blocks with message IDs link to the original messages. Inspecting a saved context ID shows its delivery metadata. The server stores that report without a second copy of the packet text. A sent status confirms transport and an acknowledged status records a client acknowledgement. Manual files have no integration delivery status.
+
+## Browser checks
+
+Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
+
+These checks cover representative panel routes in Chromium. A full screen-reader and WCAG audit, device testing on actual phones, and the complete T12 acceptance checklist remain separate.

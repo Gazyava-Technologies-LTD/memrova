@@ -29,6 +29,9 @@ import {
   type Capabilities,
   type Conversation,
   type Device,
+  type ExportFormat,
+  type ExportPreview,
+  type ExportSelection,
   type Handoff,
   type Memory,
   type Message,
@@ -61,6 +64,7 @@ export type Selection =
   | { kind: 'source'; id: string; message?: string; back?: View }
   | { kind: 'memory'; item: Memory }
   | { kind: 'context'; id: string }
+  | { kind: 'context-draft'; id: string; message?: string }
 type Props = {
   t: Translate
   call: Requester
@@ -80,6 +84,7 @@ type Props = {
   sample: boolean
   settings: SettingsValue
   setSettings: (settings: SettingsValue) => void
+  online: boolean
 }
 const url = (path: string, values: Record<string, string>) => `/v1/${path}?${new URLSearchParams(values)}`
 const short = (id: string) => (id.length > 23 ? `${id.slice(0, 12)}…${id.slice(-6)}` : id)
@@ -148,13 +153,59 @@ function readText(text: string) {
     ),
   )
 }
-function download(name: string, value: string) {
-  const object = URL.createObjectURL(new Blob([value], { type: 'text/plain;charset=utf-8' }))
+function download(name: string, value: string, type = 'text/plain;charset=utf-8') {
+  const object = URL.createObjectURL(new Blob([value], { type }))
   const anchor = document.createElement('a')
   anchor.href = object
   anchor.download = name
   anchor.click()
   setTimeout(() => URL.revokeObjectURL(object), 1000)
+}
+function rankingReason(value: string, t: Translate) {
+  const reasons: Record<string, string> = {
+    recent: t('Recent or pinned record', 'Недавняя или закреплённая запись'),
+    fts5: t('Full-text terms matched', 'Совпали слова в полнотекстовом поиске'),
+    vector: t('Local semantic match', 'Смысловое совпадение в локальном индексе'),
+    exact: t('Exact query in the record', 'Запись содержит точный запрос'),
+    pin: t('Pinned record', 'Закреплённая запись'),
+    branch: t('Matches the branch', 'Совпадает ветка'),
+    worktree: t('Matches the worktree', 'Совпадает рабочее дерево'),
+    'matching verified head': t('Verified at the requested revision', 'Проверено на запрошенной ревизии'),
+    'verification for another snapshot': t(
+      'Verification refers to another snapshot',
+      'Проверка относится к другому снимку',
+    ),
+    candidate: t('Active task candidate', 'Возможная активная задача'),
+    'active task': t('Active task', 'Активная задача'),
+    'abbreviated task': t('Shortened to fit the budget', 'Задача сокращена до размера бюджета'),
+    budget: t('Exceeds the remaining budget', 'Не помещается в оставшийся бюджет'),
+  }
+  return reasons[value] ?? value
+}
+
+function searchMode(value: string, t: Translate) {
+  if (value === 'hybrid') return t('Hybrid search', 'Гибридный поиск')
+  if (value === 'fts5') return t('Full-text search', 'Полнотекстовый поиск')
+  return value === 'recent' ? t('Recent records', 'Недавние записи') : value
+}
+
+function searchFallback(value: string, t: Translate) {
+  const reasons: Record<string, string> = {
+    'sqlite-vec unavailable': t('The vector index is unavailable.', 'Векторный индекс недоступен.'),
+    'invalid local embedding': t(
+      'The local index could not encode this query.',
+      'Локальный индекс не смог обработать запрос.',
+    ),
+    'no compatible vector matches': t(
+      'The local vector index found no compatible matches.',
+      'В локальном векторном индексе нет совместимых совпадений.',
+    ),
+    'local model not configured': t(
+      'A local semantic model is unavailable.',
+      'Локальная смысловая модель недоступна.',
+    ),
+  }
+  return reasons[value] ?? value
 }
 function label(value: string, t: Translate) {
   const ru: Record<string, string> = {
@@ -421,7 +472,7 @@ function SearchView(p: Props) {
               <>
                 <Card
                   title={ask ? t('Cited memory excerpts', 'Цитаты из памяти') : t('Matches', 'Совпадения')}
-                  aside={<span className="badge">{data.memories.mode}</span>}
+                  aside={<span className="badge">{searchMode(data.memories.mode, t)}</span>}
                 >
                   {ask && (
                     <p className="meta">
@@ -431,7 +482,7 @@ function SearchView(p: Props) {
                       )}
                     </p>
                   )}
-                  {hits.length || messages.length ? (
+                  {hits.length || (!ask && messages.length) ? (
                     <>
                       <div className="meta">
                         {t(
@@ -441,7 +492,6 @@ function SearchView(p: Props) {
                       </div>
                       {hits.map((item) => (
                         <article className="search-hit" key={item.entity_id}>
-                          <div className="meta">{item.reasons.join(' · ')}</div>
                           <button
                             className="text-button"
                             onClick={() => {
@@ -451,7 +501,24 @@ function SearchView(p: Props) {
                           >
                             {item.payload.body}
                           </button>
+                          <div className="meta">
+                            {label(item.payload.kind, t)} · {label(item.payload.status, t)} · r{item.revision}
+                          </div>
                           <Evidence p={p} list={item.payload.evidence} />
+                          <details className="explanation">
+                            <summary>{t('Why this result?', 'Почему в выдаче?')}</summary>
+                            <ul>
+                              {item.reasons.map((reason) => (
+                                <li key={reason}>{rankingReason(reason, t)}</li>
+                              ))}
+                            </ul>
+                            <p className="meta">
+                              {t('Ranking score', 'Оценка ранжирования')}{' '}
+                              {new Intl.NumberFormat(t('en', 'ru'), { maximumFractionDigits: 4 }).format(
+                                item.score,
+                              )}
+                            </p>
+                          </details>
                         </article>
                       ))}
                       {!ask &&
@@ -462,14 +529,11 @@ function SearchView(p: Props) {
                               {metadata(item).model ?? t('Model unknown', 'Модель неизвестна')} ·{' '}
                               {date(metadata(item).occurred_at, t)}
                             </div>
-                            <button
-                              className="text-button"
-                              onClick={() =>
-                                source(p, { conversation_id: item.conversation_id, message_id: item.id })
-                              }
-                            >
-                              {item.redacted_text}
-                            </button>
+                            <div className="message-text">{item.redacted_text}</div>
+                            <Evidence
+                              p={p}
+                              list={[{ message_id: item.id, conversation_id: item.conversation_id }]}
+                            />
                           </article>
                         ))}
                     </>
@@ -477,9 +541,7 @@ function SearchView(p: Props) {
                     <Empty title={t('No matching records', 'Совпадений нет')} />
                   )}
                   {data.memories.fallback && (
-                    <p className="meta">
-                      {t('Lexical search', 'Лексический поиск')} · {data.memories.fallback}
-                    </p>
+                    <p className="meta">{searchFallback(data.memories.fallback, t)}</p>
                   )}
                 </Card>
               </>
@@ -493,25 +555,53 @@ function SearchView(p: Props) {
   )
 }
 
-function Evidence({ p, list }: { p: Props; list: Source[] }) {
+function Evidence({
+  p,
+  list,
+  open = (item) => source(p, item),
+}: {
+  p: Props
+  list: Source[]
+  open?: (item: Source) => void
+}) {
+  const missing = [...new Set(list.filter((item) => !item.conversation_id).map((item) => item.message_id))]
+  const resolved = useLoad(key(p, JSON.stringify(missing)), (signal) =>
+    missing.length
+      ? p.call<{ items: Required<Source>[] }>(
+          '/v1/messages/resolve',
+          'POST',
+          { stream: p.scope, branch: p.branch, message_ids: missing },
+          undefined,
+          signal,
+        )
+      : undefined,
+  )
+  const unique = [...new Map(list.map((item) => [item.message_id, item])).values()]
   return (
     <div className="evidence">
-      {list.map((entry) =>
-        entry.conversation_id ? (
+      {unique.map((item) => {
+        const entry = item.conversation_id
+          ? item
+          : resolved.data?.items.find((result) => result.message_id === item.message_id)
+        return entry ? (
           <button
             className="button"
-            key={`${entry.conversation_id}:${entry.message_id}`}
-            onClick={() => source(p, entry)}
+            key={entry.message_id}
+            onClick={() => open(entry)}
+            aria-label={`${p.t('Open source', 'Открыть источник')} ${entry.message_id}`}
           >
             <MessageSquare size={14} />
             {p.t('Open source', 'Открыть источник')} <code>{short(entry.message_id)}</code>
           </button>
         ) : (
-          <span className="badge" key={entry.message_id}>
-            {p.t('Message', 'Сообщение')} <code>{short(entry.message_id)}</code>
+          <span className="badge" key={item.message_id}>
+            {resolved.data || resolved.error
+              ? p.t('Source unavailable', 'Источник недоступен')
+              : p.t('Locating source…', 'Поиск источника…')}{' '}
+            <code>{short(item.message_id)}</code>
           </span>
-        ),
-      )}
+        )
+      })}
     </div>
   )
 }
@@ -574,7 +664,15 @@ function ConversationList(p: Props) {
   )
 }
 
-function Thread({ p, chosen }: { p: Props; chosen: Extract<Selection, { kind: 'source' }> }) {
+function Thread({
+  p,
+  chosen,
+  embedded = false,
+}: {
+  p: Props
+  chosen: Extract<Selection, { kind: 'source' }>
+  embedded?: boolean
+}) {
   const { t } = p
   const [cursor, setCursor] = useState('')
   const [copied, setCopied] = useState('')
@@ -606,13 +704,15 @@ function Thread({ p, chosen }: { p: Props; chosen: Extract<Selection, { kind: 's
   }, [page.data])
   return (
     <div className="stack">
-      <button
-        className="button self-start"
-        onClick={() => (chosen.back ? p.navigate(chosen.back) : p.setSelection(null))}
-      >
-        <ArrowLeft size={16} />
-        {t('Back', 'Назад')}
-      </button>
+      {!embedded && (
+        <button
+          className="button self-start"
+          onClick={() => (chosen.back ? p.navigate(chosen.back) : p.setSelection(null))}
+        >
+          <ArrowLeft size={16} />
+          {t('Back', 'Назад')}
+        </button>
+      )}
       <Card
         title={
           page.data?.items.map(metadata).find((item) => item.title)?.title ?? t('Conversation', 'Диалог')
@@ -677,13 +777,28 @@ function Thread({ p, chosen }: { p: Props; chosen: Extract<Selection, { kind: 's
                     )
                   })}
                   <div className="toolbar">
-                    <button
-                      className="button"
-                      onClick={() => download('conversation-page.json', JSON.stringify(data.items, null, 2))}
-                    >
-                      <ArrowDownToLine size={16} />
-                      {t('Export this page', 'Экспорт страницы')}
-                    </button>
+                    {!embedded && (
+                      <>
+                        <button
+                          className="button"
+                          onClick={() =>
+                            download('conversation-page.json', JSON.stringify(data.items, null, 2))
+                          }
+                        >
+                          <ArrowDownToLine size={16} />
+                          {t('Export this page', 'Экспорт страницы')}
+                        </button>
+                        <button
+                          className="button"
+                          onClick={() => {
+                            p.navigate('inspector')
+                            p.setSelection({ kind: 'context-draft', id: chosen.id, message: chosen.message })
+                          }}
+                        >
+                          {t('Build context from this conversation', 'Собрать контекст из диалога')}
+                        </button>
+                      </>
+                    )}
                     {data.cursor && (
                       <button className="button" onClick={() => setCursor(data.cursor!)}>
                         {t('Next page', 'Следующая страница')}
@@ -1258,6 +1373,440 @@ function Devices(p: Props) {
   )
 }
 
+const exportFormats: Record<ExportFormat, { name: string; mime: string }> = {
+  text: { name: 'memrova-context.txt', mime: 'text/plain;charset=utf-8' },
+  markdown: { name: 'memrova-context.md', mime: 'text/markdown;charset=utf-8' },
+  json: { name: 'memrova-context.json', mime: 'application/json' },
+}
+
+function ContextBuilder(p: Props) {
+  const { t } = p
+  const from = p.selection?.kind === 'context-draft' ? p.selection : undefined
+  const [conversation, setConversation] = useState(from?.id ?? '')
+  const [conversationCursor, setConversationCursor] = useState('')
+  const [messageCursor, setMessageCursor] = useState('')
+  const [memory, setMemory] = useState<ExportSelection['memory']>([])
+  const [messages, setMessages] = useState<ExportSelection['messages']>(
+    from?.message ? [{ conversation_id: from.id, message_id: from.message }] : [],
+  )
+  const [budget, setBudget] = useState('4000')
+  const [format, setFormat] = useState<ExportFormat>('text')
+  const [requested, setRequested] = useState<{ value: string; attempt: number }>()
+  const [citation, setCitation] = useState<Source>()
+  const [action, setAction] = useState<'copy' | 'download'>()
+  const [password, setPassword] = useState('')
+  const [exportBusy, setExportBusy] = useState(false)
+  const [exportError, setExportError] = useState<unknown>()
+  const [feedback, setFeedback] = useState('')
+  const controller = useRef<AbortController | null>(null)
+  const count = memory.length + messages.length
+  const input: ExportSelection = {
+    stream: p.scope,
+    branch: p.branch,
+    budget: Number(budget),
+    format,
+    memory,
+    messages,
+  }
+  const signature = JSON.stringify(input)
+  const current = requested?.value === signature ? requested : undefined
+  const preview = useLoad(key(p, JSON.stringify(current)), (signal) =>
+    current && p.online
+      ? p.call<ExportPreview>(
+          '/v1/context/export',
+          'POST',
+          { ...input, action: 'preview' },
+          undefined,
+          signal,
+        )
+      : undefined,
+  )
+  const records = useLoad(key(p), (signal) => loadSearch(p, signal))
+  const conversations = useLoad(key(p, conversationCursor), (signal) =>
+    read<Page<Conversation>>(
+      p,
+      url('conversations', { stream: p.scope, ...(conversationCursor && { cursor: conversationCursor }) }),
+      signal,
+    ),
+  )
+  const thread = useLoad(key(p, JSON.stringify([conversation, messageCursor])), async (signal) => {
+    if (!conversation) return { items: [], cursor: null } satisfies Page<Message>
+    let cursor = messageCursor
+    do {
+      const page = await read<Page<Message>>(
+        p,
+        url(`conversations/${encodeURIComponent(conversation)}/messages`, {
+          stream: p.scope,
+          ...(cursor && { cursor }),
+        }),
+        signal,
+      )
+      if (
+        messageCursor ||
+        !from?.message ||
+        from.id !== conversation ||
+        page.items.some((item) => item.id === from.message) ||
+        !page.cursor
+      )
+        return page
+      cursor = page.cursor
+    } while (cursor)
+    return { items: [], cursor: null } satisfies Page<Message>
+  })
+
+  useEffect(() => () => controller.current?.abort(), [])
+
+  function prepare() {
+    setFeedback('')
+    setRequested((previous) => ({ value: signature, attempt: (previous?.attempt ?? 0) + 1 }))
+  }
+  function close() {
+    controller.current?.abort()
+    controller.current = null
+    setAction(undefined)
+    setExportBusy(false)
+    setPassword('')
+    setExportError(undefined)
+  }
+  async function exportContext(event: FormEvent) {
+    event.preventDefault()
+    if (controller.current || !preview.data?.text || !action || !p.online) return
+    const request = new AbortController()
+    controller.current = request
+    setExportBusy(true)
+    setExportError(undefined)
+    const secret = password
+    setPassword('')
+    try {
+      const packet = await p.call<ExportPreview>(
+        '/v1/context/export',
+        'POST',
+        { ...input, action: 'export', password: secret, preview_id: preview.data.preview_id },
+        undefined,
+        request.signal,
+      )
+      if (request.signal.aborted) return
+      if (!packet.text) throw new ApiError(409, 'export_changed')
+      if (action === 'copy') {
+        try {
+          await navigator.clipboard.writeText(packet.text)
+        } catch {
+          throw new ApiError(400, 'clipboard_unavailable')
+        }
+      } else {
+        const { name, mime } = exportFormats[format]
+        download(name, packet.text, mime)
+      }
+      if (!request.signal.aborted) {
+        close()
+        setFeedback(
+          action === 'copy'
+            ? t('Context copied.', 'Контекст скопирован.')
+            : t('Context download started.', 'Началось скачивание контекста.'),
+        )
+      }
+    } catch (error) {
+      if (!request.signal.aborted) setExportError(error)
+    } finally {
+      if (controller.current === request) {
+        controller.current = null
+        setExportBusy(false)
+      }
+    }
+  }
+  const excerpt = (value: string) => (value.length > 200 ? `${value.slice(0, 199)}…` : value)
+
+  return (
+    <Card title={t('Build a context export', 'Собрать контекст для экспорта')}>
+      <div className="context-choices">
+        <section>
+          <h3>{t('Select memory records', 'Выберите записи памяти')}</h3>
+          <Result {...records} p={p}>
+            {({ memories }) =>
+              memories.hits.length ? (
+                <div className="choice-list">
+                  {memories.hits.map((item) => {
+                    const checked = memory.some((selected) => selected.entity_id === item.entity_id)
+                    return (
+                      <label className="choice" key={item.entity_id}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={!checked && count >= 20}
+                          onChange={(event) =>
+                            setMemory(
+                              event.target.checked
+                                ? [...memory, { entity_id: item.entity_id, revision: item.revision }]
+                                : memory.filter((selected) => selected.entity_id !== item.entity_id),
+                            )
+                          }
+                        />
+                        <span>
+                          {excerpt(item.payload.body)} <code>r{item.revision}</code>
+                        </span>
+                      </label>
+                    )
+                  })}
+                </div>
+              ) : (
+                <Empty title={t('No memory available', 'Нет доступной памяти')} />
+              )
+            }
+          </Result>
+        </section>
+        <section>
+          <h3>{t('Select conversation messages', 'Выберите сообщения диалога')}</h3>
+          <Result {...conversations} p={p}>
+            {(data) => (
+              <>
+                <label>
+                  {t('Conversation', 'Диалог')}
+                  <select
+                    value={conversation}
+                    onChange={(event) => {
+                      setConversation(event.target.value)
+                      setMessageCursor('')
+                    }}
+                  >
+                    <option value="">{t('Choose a conversation', 'Выберите диалог')}</option>
+                    {conversation && !data.items.some((item) => item.conversation_id === conversation) && (
+                      <option value={conversation}>{conversation}</option>
+                    )}
+                    {data.items.map((item) => (
+                      <option key={item.conversation_id} value={item.conversation_id}>
+                        {item.conversation_id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="toolbar">
+                  {conversationCursor && (
+                    <button className="button" onClick={() => setConversationCursor('')}>
+                      {t('First conversations', 'Первые диалоги')}
+                    </button>
+                  )}
+                  {data.cursor && (
+                    <button className="button" onClick={() => setConversationCursor(data.cursor!)}>
+                      {t('Next conversations', 'Следующие диалоги')}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </Result>
+          {conversation && (
+            <Result {...thread} p={p}>
+              {(data) => (
+                <>
+                  {data.items.length ? (
+                    <div className="choice-list">
+                      {data.items.map((item) => {
+                        const checked = messages.some((selected) => selected.message_id === item.id)
+                        return (
+                          <label className="choice" key={item.id}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              disabled={!checked && count >= 20}
+                              onChange={(event) =>
+                                setMessages(
+                                  event.target.checked
+                                    ? [
+                                        ...messages,
+                                        { conversation_id: item.conversation_id, message_id: item.id },
+                                      ]
+                                    : messages.filter((selected) => selected.message_id !== item.id),
+                                )
+                              }
+                            />
+                            <span>{excerpt(item.redacted_text)}</span>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <Empty title={t('No messages found', 'Сообщения не найдены')} />
+                  )}
+                  <div className="toolbar">
+                    {messageCursor && (
+                      <button className="button" onClick={() => setMessageCursor('')}>
+                        {t('First messages', 'Первые сообщения')}
+                      </button>
+                    )}
+                    {data.cursor && (
+                      <button className="button" onClick={() => setMessageCursor(data.cursor!)}>
+                        {t('Next messages', 'Следующие сообщения')}
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </Result>
+          )}
+        </section>
+      </div>
+      <form
+        className="toolbar filters"
+        onSubmit={(event) => {
+          event.preventDefault()
+          prepare()
+        }}
+      >
+        <label>
+          {t('Export budget', 'Бюджет экспорта')}
+          <input
+            type="number"
+            min="0"
+            max="5000"
+            required
+            value={budget}
+            onChange={(event) => setBudget(event.target.value)}
+          />
+        </label>
+        <label>
+          {t('Export format', 'Формат экспорта')}
+          <select value={format} onChange={(event) => setFormat(event.target.value as ExportFormat)}>
+            <option value="text">{t('Plain text', 'Обычный текст')}</option>
+            <option value="markdown">Markdown</option>
+            <option value="json">JSON</option>
+          </select>
+        </label>
+        <button
+          className="button primary"
+          disabled={!count || !p.online || Boolean(current && !preview.data && !preview.error)}
+        >
+          {t('Preview export', 'Предпросмотр экспорта')}
+        </button>
+      </form>
+      <div className="toolbar">
+        <div className="meta" role="status">
+          {t(`Selected ${count} / 20`, `Выбрано ${count} / 20`)}
+        </div>
+        {count > 0 && (
+          <button
+            className="button"
+            onClick={() => {
+              setMemory([])
+              setMessages([])
+            }}
+          >
+            {t('Clear selection', 'Снять выбор')}
+          </button>
+        )}
+      </div>
+      {current &&
+        p.online &&
+        (preview.error ? (
+          <ErrorState t={t} error={preview.error} retry={prepare} />
+        ) : preview.data ? (
+          <section aria-label={t('Export preview', 'Предпросмотр файла')}>
+            <h3>{t('Export preview', 'Предпросмотр файла')}</h3>
+            <div className="parameter">
+              <span>
+                {t(
+                  'Estimated tokens / budget (UTF-8 upper bound)',
+                  'Оценка токенов / бюджет (верхняя граница UTF-8)',
+                )}
+              </span>
+              <code>
+                {preview.data.estimated_tokens} / {preview.data.budget}
+              </code>
+            </div>
+            <Evidence p={p} list={preview.data.sources} open={setCitation} />
+            {preview.data.text ? (
+              <>
+                <pre className="context-preview" tabIndex={0}>
+                  {preview.data.text}
+                </pre>
+                {p.sample ? (
+                  <p className="meta">
+                    {t('Sign in as the owner to export.', 'Для экспорта войдите как владелец.')}
+                  </p>
+                ) : (
+                  <div className="toolbar">
+                    <button
+                      className="button"
+                      onClick={() => {
+                        setFeedback('')
+                        setAction('download')
+                      }}
+                    >
+                      <ArrowDownToLine size={16} />
+                      {t('Download context', 'Скачать контекст')}
+                    </button>
+                    <button
+                      className="button"
+                      onClick={() => {
+                        setFeedback('')
+                        setAction('copy')
+                      }}
+                    >
+                      <Copy size={16} />
+                      {t('Copy context', 'Копировать контекст')}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="notice" role="status">
+                {t(
+                  'This selection exceeds the export budget. Increase it or remove items.',
+                  'Выбор превышает бюджет экспорта. Увеличьте бюджет или снимите часть отметок.',
+                )}
+              </div>
+            )}
+          </section>
+        ) : (
+          <Loading t={t} />
+        ))}
+      {feedback && (
+        <div className="notice" role="status">
+          {feedback}
+        </div>
+      )}
+      {citation?.conversation_id && (
+        <Layer title={t('Source message', 'Исходное сообщение')} close={() => setCitation(undefined)}>
+          <Thread
+            p={p}
+            embedded
+            chosen={{ kind: 'source', id: citation.conversation_id, message: citation.message_id }}
+          />
+        </Layer>
+      )}
+      {action && (
+        <Layer title={t('Confirm context export', 'Подтвердите экспорт контекста')} close={close}>
+          <form onSubmit={(event) => void exportContext(event)}>
+            <p className="meta">
+              {t('Selected workspace', 'Выбранная область')}{' '}
+              <code>{p.scope === 'global' ? t('Global', 'Общая область') : p.scope.slice(8)}</code>
+            </p>
+            <label>
+              {t('Owner password', 'Пароль владельца')}
+              <input
+                data-dialog-focus
+                autoComplete="current-password"
+                type="password"
+                maxLength={512}
+                readOnly={exportBusy}
+                required
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+            <div className="toolbar">
+              <button className="button primary" disabled={!p.online || !password || exportBusy}>
+                {t('Confirm export', 'Подтвердить экспорт')}
+              </button>
+            </div>
+            {exportBusy && <Loading t={t} />}
+            {exportError !== undefined && <ErrorState t={t} error={exportError} />}
+          </form>
+        </Layer>
+      )}
+    </Card>
+  )
+}
+
 function Inspector(p: Props) {
   const { t } = p
   const [budget, setBudget] = useState('4000')
@@ -1265,26 +1814,75 @@ function Inspector(p: Props) {
   const [packet, setPacket] = useState<Packet>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
+  const pending = useRef<AbortController | null>(null)
+  useEffect(() => () => pending.current?.abort(), [])
   async function load(event: FormEvent, inspect: boolean) {
     event.preventDefault()
-    if (busy) return
+    if (pending.current) return
+    const request = new AbortController()
+    pending.current = request
     setBusy(true)
     setError(undefined)
+    setPacket(undefined)
     try {
       const next = inspect
-        ? await read<Packet>(p, url(`context/${encodeURIComponent(id)}`, { stream: p.scope }))
-        : await p.call<Packet>('/v1/context', 'POST', {
-            stream: p.scope,
-            branch: p.branch,
-            budget: Number(budget),
-          })
+        ? await read<Packet>(
+            p,
+            url(`context/${encodeURIComponent(id.trim())}`, { stream: p.scope }),
+            request.signal,
+          )
+        : await p.call<Packet>(
+            '/v1/context',
+            'POST',
+            {
+              stream: p.scope,
+              branch: p.branch,
+              budget: Number(budget),
+            },
+            undefined,
+            request.signal,
+          )
+      if (request.signal.aborted) return
       setPacket(next)
       setId(next.context_id)
       p.setSelection({ kind: 'context', id: next.context_id })
     } catch (error) {
-      setError(error)
+      if (!request.signal.aborted) setError(error)
     } finally {
-      setBusy(false)
+      if (!request.signal.aborted) {
+        pending.current = null
+        setBusy(false)
+      }
+    }
+  }
+  const warnings: Record<string, string> = {
+    ambiguous_task: t('Several active tasks match this scope.', 'В этой области несколько активных задач.'),
+    dirty_files_require_review: t(
+      'Review the reported local files before editing.',
+      'Перед правками проверьте указанные локальные файлы.',
+    ),
+    head_unconfirmed: t('The reported commit remains unconfirmed.', 'Указанный коммит пока не подтверждён.'),
+    insufficient_budget: t(
+      'No content fits the available budget.',
+      'Доступного бюджета не хватило для содержимого.',
+    ),
+  }
+  const includedSources = new Map<string, Source[]>()
+  for (const line of packet?.text?.split('\n') ?? []) {
+    if (!line.startsWith('{')) continue
+    try {
+      const { details, sources, source } = JSON.parse(line) as {
+        details?: string
+        sources?: string[]
+        source?: string
+      }
+      if (details)
+        includedSources.set(
+          details,
+          (sources ?? (source ? [source] : [])).map((id) => ({ message_id: id })),
+        )
+    } catch {
+      // The quoted packet is still readable when older servers omit a structured block.
     }
   }
   return (
@@ -1302,7 +1900,7 @@ function Inspector(p: Props) {
               onChange={(event) => setBudget(event.target.value)}
             />
           </label>
-          <button className="button primary" disabled={busy}>
+          <button className="button primary" disabled={busy || !p.online}>
             {t('Prepare context', 'Подготовить контекст')}
           </button>
         </form>
@@ -1311,10 +1909,11 @@ function Inspector(p: Props) {
             {t('Context ID', 'ID контекста')}
             <input value={id} required maxLength={128} onChange={(event) => setId(event.target.value)} />
           </label>
-          <button className="button" disabled={busy}>
+          <button className="button" disabled={busy || !p.online}>
             {t('Inspect saved context', 'Проверить сохранённый контекст')}
           </button>
         </form>
+        {busy && <Loading t={t} />}
         {error !== undefined && <ErrorState t={t} error={error} />}
       </Card>
       {packet && (
@@ -1330,9 +1929,31 @@ function Inspector(p: Props) {
           </div>
           <div className="parameter">
             <span>{t('Counting method', 'Метод подсчёта')}</span>
-            <code>{packet.counter}</code>
+            <span>
+              {packet.counter === 'utf8-byte-upper-bound'
+                ? t('UTF-8 byte upper bound', 'Верхняя граница по байтам UTF-8')
+                : packet.counter}
+            </span>
           </div>
-          {packet.warnings.length > 0 && <p className="notice">{packet.warnings.join(' · ')}</p>}
+          <div className="parameter">
+            <span>{t('Task state', 'Состояние задачи')}</span>
+            <span>
+              {packet.state === 'choose'
+                ? t('Task selection required', 'Нужно выбрать задачу')
+                : packet.state === 'resume'
+                  ? t('Active task', 'Активная задача')
+                  : packet.state === 'no-task'
+                    ? t('No active task', 'Нет активной задачи')
+                    : packet.state}
+            </span>
+          </div>
+          {packet.warnings.length > 0 && (
+            <ul className="notice">
+              {packet.warnings.map((value) => (
+                <li key={value}>{warnings[value] ?? value}</li>
+              ))}
+            </ul>
+          )}
           {[
             { name: t('Included', 'Включено'), values: packet.included },
             { name: t('Skipped', 'Пропущено'), values: packet.skipped },
@@ -1341,27 +1962,35 @@ function Inspector(p: Props) {
               <h3>
                 {group.name} ({group.values.length})
               </h3>
-              {group.values.map((item) => (
-                <div className="parameter" key={`${item.entity_id}:${item.revision}`}>
-                  <code>
-                    {short(item.entity_id)} · r{item.revision}
-                  </code>
-                  <span>{item.reason}</span>
-                </div>
-              ))}
+              {group.values.map((item) => {
+                const evidence = includedSources.get(item.entity_id)
+                return (
+                  <div key={`${item.entity_id}:${item.revision}`}>
+                    <div className="parameter">
+                      <code>
+                        {short(item.entity_id)} · r{item.revision}
+                      </code>
+                      <span>
+                        {item.reason
+                          .split(', ')
+                          .map((reason) => rankingReason(reason, t))
+                          .join(' · ')}
+                      </span>
+                    </div>
+                    {evidence?.length ? <Evidence p={p} list={evidence} /> : null}
+                  </div>
+                )
+              })}
             </section>
           ))}
           {packet.text && (
-            <>
-              <pre>{packet.text}</pre>
-              <button className="button" onClick={() => download('memrova-context.txt', packet.text!)}>
-                <ArrowDownToLine size={16} />
-                {t('Export context', 'Экспорт контекста')}
-              </button>
-            </>
+            <pre className="context-preview" tabIndex={0}>
+              {packet.text}
+            </pre>
           )}
         </Card>
       )}
+      <ContextBuilder {...p} />
     </div>
   )
 }

@@ -83,6 +83,24 @@ export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; 
     ),
     network: t('Unable to reach the server.', 'Не удалось связаться с сервером.'),
     invalid_request: t('The server rejected these values.', 'Сервер отклонил введённые значения.'),
+    unknown_context: t(
+      'No saved report has this context ID in the selected workspace.',
+      'В выбранной области нет отчёта с таким ID контекста.',
+    ),
+    export_unavailable: t(
+      'A selected item or source is unavailable. Refresh the selection and preview again.',
+      'Выбранный элемент или источник недоступен. Обновите выбор и повторите предпросмотр.',
+    ),
+    export_changed: t(
+      'The source content changed. Prepare a new preview before exporting.',
+      'Содержимое источника изменилось. Подготовьте новый предпросмотр.',
+    ),
+    export_over_budget: t('The selection exceeds the export budget.', 'Выбор превышает бюджет экспорта.'),
+    invalid_export_password: t('The owner password is incorrect.', 'Неверный пароль владельца.'),
+    clipboard_unavailable: t(
+      'The clipboard is unavailable. You can download the context instead.',
+      'Буфер обмена недоступен. Контекст можно скачать.',
+    ),
   }
   return (
     <div role="alert" className="notice error">
@@ -115,6 +133,7 @@ export function Layer({ title, close, children }: { title: string; close: () => 
     const dialog = ref.current
     const previous = document.activeElement as HTMLElement | null
     dialog?.showModal()
+    dialog?.querySelector<HTMLElement>('[data-dialog-focus]')?.focus()
     return () => {
       dialog?.close()
       previous?.focus()
@@ -161,6 +180,8 @@ function App() {
   const [expired, setExpired] = useState(false)
   const [collapsed, setCollapsed] = useState(false)
   const [panel, setPanel] = useState(true)
+  const drawer = useRef<HTMLElement>(null)
+  const menuToggle = useRef<HTMLButtonElement>(null)
   const auth = Boolean(token || sample)
   const reload = () => setRefresh((refresh) => refresh + 1)
   const call = useCallback<Requester>(
@@ -195,6 +216,14 @@ function App() {
     }
   }, [settings])
   useEffect(() => {
+    if (mobile) drawer.current?.querySelector<HTMLElement>('button[aria-current="page"], button')?.focus()
+  }, [mobile])
+  function dismissNavigation() {
+    setMobile(false)
+    requestAnimationFrame(() => menuToggle.current?.focus())
+  }
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 791px)')
     const network = () => {
       setOnline(navigator.onLine)
       if (navigator.onLine) reload()
@@ -202,16 +231,27 @@ function App() {
     const shortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
-        setPalette((open) => !open)
-      } else if (event.key === 'Escape') setMobile(false)
+        if (!document.querySelector('dialog[open]')) setPalette(true)
+      } else if (
+        event.key === 'Escape' &&
+        !document.querySelector('dialog[open]') &&
+        menuToggle.current?.getAttribute('aria-expanded') === 'true'
+      ) {
+        dismissNavigation()
+      }
+    }
+    const resize = () => {
+      if (wide.matches) setMobile(false)
     }
     window.addEventListener('keydown', shortcut)
     window.addEventListener('online', network)
     window.addEventListener('offline', network)
+    wide.addEventListener('change', resize)
     return () => {
       window.removeEventListener('keydown', shortcut)
       window.removeEventListener('online', network)
       window.removeEventListener('offline', network)
+      wide.removeEventListener('change', resize)
     }
   }, [])
 
@@ -240,18 +280,32 @@ function App() {
   const active = (next: View) => (view === next ? 'active' : '')
   return (
     <div className={`app ${collapsed ? 'collapsed' : ''}`}>
+      {!mobile && (
+        <a
+          className="skip-link"
+          href="#workspace"
+          onClick={(event) => {
+            event.preventDefault()
+            document.getElementById('workspace')?.focus()
+          }}
+        >
+          {t('Skip to content', 'Перейти к содержимому')}
+        </a>
+      )}
       {mobile && (
         <button
           className="overlay"
-          onClick={() => setMobile(false)}
+          onClick={dismissNavigation}
           aria-label={t('Dismiss navigation', 'Закрыть навигацию')}
         />
       )}
       <aside
+        ref={drawer}
+        id="workspace-nav"
         className={`sidebar ${mobile ? 'open' : ''}`}
         aria-label={t('Workspace navigation', 'Навигация рабочей области')}
       >
-        <button className="brand" onClick={() => navigate('overview')}>
+        <button className="brand" aria-label="Memrova" onClick={() => navigate('overview')}>
           <img src="/memrova.svg" alt="" />
           <span>Memrova</span>
         </button>
@@ -263,6 +317,7 @@ function App() {
                 <button
                   key={id}
                   title={t(en, ru)}
+                  aria-label={t(en, ru)}
                   className={`nav-item ${active(id)}`}
                   aria-current={view === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
@@ -286,6 +341,8 @@ function App() {
               </div>
               <button
                 className={`nav-item ${scope === 'global' ? 'scope-active' : ''}`}
+                aria-label={t('Global', 'Общая область')}
+                aria-current={scope === 'global' ? 'true' : undefined}
                 onClick={() => selectScope('global')}
               >
                 <Globe2 size={16} />
@@ -297,6 +354,8 @@ function App() {
                   className={`nav-item ${scope === `project:${id}` ? 'scope-active' : ''}`}
                   onClick={() => selectScope(`project:${id}`)}
                   title={id}
+                  aria-label={id}
+                  aria-current={scope === `project:${id}` ? 'true' : undefined}
                 >
                   <Folder size={16} />
                   <span>{id}</span>
@@ -309,6 +368,7 @@ function App() {
                 <button
                   key={id}
                   title={t(en, ru)}
+                  aria-label={t(en, ru)}
                   className={`nav-item ${active(id)}`}
                   aria-current={view === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
@@ -325,6 +385,7 @@ function App() {
             className="nav-item"
             onClick={() => setSettings({ ...settings, language: settings.language === 'ru' ? 'en' : 'ru' })}
             title={t('Change language', 'Сменить язык')}
+            aria-label={t('Change language', 'Сменить язык')}
           >
             <Globe2 size={17} />
             <span>
@@ -336,6 +397,7 @@ function App() {
               className="nav-item"
               onClick={leave}
               title={sample ? t('Exit demo', 'Выйти из демо') : t('Sign out', 'Выйти')}
+              aria-label={sample ? t('Exit demo', 'Выйти из демо') : t('Sign out', 'Выйти')}
             >
               <LogOut size={17} />
               <span>{sample ? t('Exit demo', 'Выйти из демо') : t('Sign out', 'Выйти')}</span>
@@ -343,12 +405,14 @@ function App() {
           )}
         </div>
       </aside>
-      <div className="frame">
+      <div className="frame" inert={mobile}>
         <header className="topbar">
           <button
+            ref={menuToggle}
             className="icon mobile-toggle"
             onClick={() => setMobile(!mobile)}
             aria-expanded={mobile}
+            aria-controls="workspace-nav"
             aria-label={t('Navigation', 'Навигация')}
           >
             <Menu size={19} />
@@ -417,7 +481,7 @@ function App() {
               </div>
             )}
             <div className="work-area">
-              <main className="workspace" id="workspace">
+              <main className="workspace" id="workspace" tabIndex={-1}>
                 <div className="page-head">
                   <div>
                     <h1>{t(title[1], title[2])}</h1>
@@ -439,7 +503,12 @@ function App() {
                   )}
                 </div>
                 <Workbench
-                  key={`${sample}:${scope}:${view}`}
+                  key={JSON.stringify([
+                    sample,
+                    scope,
+                    view,
+                    view === 'inspector' ? branch.trim() || 'main' : '',
+                  ])}
                   {...{
                     t,
                     call,
@@ -459,6 +528,7 @@ function App() {
                     sample,
                     settings,
                     setSettings,
+                    online,
                   }}
                 />
               </main>
@@ -488,7 +558,13 @@ function App() {
                       <>
                         <div className="parameter">
                           <span>{t('Selected object', 'Выбранный объект')}</span>
-                          <code>{selection.kind}</code>
+                          <span>
+                            {selection.kind === 'source'
+                              ? t('Source', 'Источник')
+                              : selection.kind === 'memory'
+                                ? t('Memory record', 'Запись памяти')
+                                : t('Context', 'Контекст')}
+                          </span>
                         </div>
                         <div className="inspector-selection">
                           {selection.kind === 'source'
@@ -518,7 +594,7 @@ function App() {
             </div>
           </>
         ) : (
-          <main id="workspace" className="login-area">
+          <main id="workspace" className="login-area" tabIndex={-1}>
             <Login
               t={t}
               expired={expired}
@@ -733,7 +809,7 @@ function Palette({
         </label>
         <input
           id="palette-search"
-          autoFocus
+          data-dialog-focus
           value={value}
           onChange={(event) => setValue(event.target.value)}
           placeholder={t('Search or jump to a view', 'Найти запись или открыть экран')}

@@ -1,44 +1,133 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setup } from '../dist/apps/server/auth.js'
 import { start } from '../dist/apps/server/index.js'
+import { connect, file } from '../dist/packages/database/index.js'
+import { applyOwner } from '../dist/packages/sync/index.js'
 
 const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const home = await mkdtemp(join(tmpdir(), 'memrova-panel-'))
 const password = randomUUID()
 let app
 let browser
+
+function seedProject() {
+  const stream = 'project:browser-fixture'
+  const message_id = '6'.repeat(64)
+  const conversation_id = '7'.repeat(64)
+  const { db } = connect(file(home, 'browser-fixture'))
+  try {
+    const saved = applyOwner(db, stream, {
+      type: 'message.put',
+      op_id: 'context-fixture-message',
+      entity_id: message_id,
+      base_rev: null,
+      payload: {
+        id: message_id,
+        conversation_id,
+        source: 'codex',
+        profile: 'fixture',
+        native_id: message_id,
+        native_key: message_id,
+        seq: 1,
+        role: 'user',
+        kind: 'text',
+        occurred_at: '2026-01-01T00:00:00.000Z',
+        redacted_text: 'Use JSONL for the workspace export. Проверено на синтетических данных.',
+        origin_type: 'log',
+        branch: 'main',
+      },
+    })
+    assert.equal(saved.outcome, 'applied')
+    const record = applyOwner(db, stream, {
+      type: 'memory.create',
+      op_id: 'context-fixture-decision',
+      entity_id: 'fixture-decision',
+      base_rev: null,
+      payload: {
+        kind: 'decision',
+        status: 'user_stated',
+        body: 'Export validated JSONL for the workspace.',
+        evidence: [{ message_id }],
+      },
+    })
+    assert.equal(record.outcome, 'applied')
+  } finally {
+    db.close()
+  }
+  return { message_id, conversation_id }
+}
+
+async function assertContrast(page) {
+  const pairs = await page.evaluate(() => {
+    const root = getComputedStyle(document.documentElement)
+    const colors = (a, b) => [root.getPropertyValue(a).trim(), root.getPropertyValue(b).trim()]
+    return [
+      [4.5, ...colors('--text', '--surface')],
+      [4.5, ...colors('--muted', '--surface')],
+      [4.5, ...colors('--accent', '--raised')],
+      [4.5, ...colors('--background', '--accent')],
+      [4.5, ...colors('--danger', '--rail')],
+      [3, ...colors('--focus', '--surface')],
+      [3, ...colors('--control-border', '--surface')],
+    ]
+  })
+  const luminance = (hex) =>
+    (hex.length === 4 ? [...hex.slice(1)].map((part) => part + part) : hex.slice(1).match(/../g))
+      .map((part) => parseInt(part, 16) / 255)
+      .map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, channel, i) => sum + channel * [0.2126, 0.7152, 0.0722][i], 0)
+  for (const [minimum, foreground, background] of pairs) {
+    const [high, low] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
+    assert.ok((high + 0.05) / (low + 0.05) >= minimum, `${foreground} over ${background}`)
+  }
+}
+
 try {
   await setup(home, password)
   const server = await start({ home, web: true }, '127.0.0.1', 0)
   app = server.app
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium', args: ['--no-sandbox'] })
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
+    args: ['--no-sandbox'],
+  })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
   page.setDefaultTimeout(7500)
   const errors = []
-  page.on('pageerror', error => errors.push(error.message))
+  page.on('pageerror', (error) => errors.push(error.message))
   await page.goto(server.url)
   await page.getByLabel('Owner password').fill('incorrect')
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page.getByRole('alert').getByText(/password is incorrect/).waitFor()
+  await page
+    .getByRole('alert')
+    .getByText(/password is incorrect/)
+    .waitFor()
   await page.getByLabel('Owner password').fill(password)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
   await page.getByText('No memory available').waitFor()
   const cookies = await page.context().cookies()
-  assert.ok(cookies.some(cookie => cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'))
-  const failed = await page.evaluate(async () => fetch('/v1/projects', { headers: { 'x-memrova-protocol': '1' } }).then(response => response.status))
+  assert.ok(cookies.some((cookie) => cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'))
+  const failed = await page.evaluate(async () =>
+    fetch('/v1/projects', { headers: { 'x-memrova-protocol': '1' } }).then((response) => response.status),
+  )
   assert.equal(failed, 401)
-  const anonymousAnalytics = await fetch(`${server.url}/v1/analytics?stream=global`, { headers: { 'x-memrova-protocol': '1' } })
+  const anonymousAnalytics = await fetch(`${server.url}/v1/analytics?stream=global`, {
+    headers: { 'x-memrova-protocol': '1' },
+  })
   assert.equal(anonymousAnalytics.status, 401)
   await page.getByRole('button', { name: 'Projects', exact: true }).click()
   await page.getByLabel('New project ID').fill('browser-fixture')
   await page.getByRole('button', { name: 'Create project', exact: true }).click()
-  await page.getByRole('navigation', { name: 'Projects', exact: true }).getByRole('button', { name: 'browser-fixture' }).waitFor()
+  await page
+    .getByRole('navigation', { name: 'Projects', exact: true })
+    .getByRole('button', { name: 'browser-fixture' })
+    .waitFor()
   await page.getByRole('button', { name: 'Context inspector', exact: true }).click()
   await page.getByRole('button', { name: 'Prepare context', exact: true }).click()
   await page.getByRole('heading', { name: 'Delivery and limits', exact: true }).waitFor()
@@ -51,21 +140,128 @@ try {
   const scopes = page.getByRole('navigation', { name: 'Projects', exact: true })
   await scopes.getByRole('button', { name: 'Global', exact: true }).click()
   await prepared.locator('strong').getByText('0', { exact: true }).waitFor()
-  await page.route('**/v1/analytics?*', route => route.fulfill({ status: 503, json: { code: 'server_error' } }), { times: 1 })
+  await page.route(
+    '**/v1/analytics?*',
+    (route) => route.fulfill({ status: 503, json: { code: 'server_error' } }),
+    { times: 1 },
+  )
   await page.getByRole('button', { name: 'Refresh', exact: true }).click()
   await page.getByRole('alert').getByRole('button').click()
   await page.getByText('No dated activity', { exact: true }).waitFor()
-  const logout = page.waitForResponse(response => response.url().endsWith('/v1/web/logout'))
+  await page.route(
+    '**/v1/analytics?*',
+    (route) => route.fulfill({ status: 403, json: { code: 'owner_required' } }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await page.getByRole('alert').getByText('This action requires owner access.').waitFor()
+  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click()
+  await page.getByText('No dated activity', { exact: true }).waitFor()
+
+  const { message_id, conversation_id } = seedProject()
+  await scopes.getByRole('button', { name: 'browser-fixture' }).click()
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('button', { name: 'Search', exact: true })
+    .click()
+  const query = page.getByRole('textbox', { name: 'Search query' })
+  await query.fill('JSONL')
+  let releaseSearch
+  await page.route(
+    '**/v1/search',
+    async (route) => {
+      await new Promise((resolve) => {
+        releaseSearch = resolve
+      })
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  await query.press('Enter')
+  await page.getByRole('status').getByText('Loading…', { exact: true }).waitFor()
+  releaseSearch()
+  const hit = page.getByRole('article').filter({ hasText: 'Export validated JSONL for the workspace.' })
+  await hit.getByText('Why this result?', { exact: true }).click()
+  await hit.getByText('Full-text terms matched', { exact: true }).waitFor()
+  await hit.getByRole('button', { name: `Open source ${message_id}`, exact: true }).click()
+  const original = page.locator('article.highlighted')
+  await original.getByText('Use JSONL for the workspace export.', { exact: false }).waitFor()
+  assert.equal(await original.evaluate((element) => element === document.activeElement), true)
+  await page.getByRole('button', { name: 'Build context from this conversation' }).click()
+  const draft = page.getByRole('region', { name: 'Export preview' })
+  const memory = page.getByRole('checkbox', { name: /Export validated JSONL/ })
+  const message = page.getByRole('checkbox', { name: /Use JSONL for the workspace export/ })
+  await message.waitFor()
+  assert.equal(await message.isChecked(), true)
+  await memory.check()
+  await page.getByLabel('Export budget').fill('1')
+  await page.getByRole('button', { name: 'Preview export', exact: true }).click()
+  await draft.getByText(/This selection exceeds/).waitFor()
+  assert.equal(await draft.getByRole('button', { name: 'Download context' }).count(), 0)
+  await page.getByLabel('Export budget').fill('4000')
+  await page.getByLabel('Export format').selectOption('json')
+  await page.getByRole('button', { name: 'Preview export', exact: true }).click()
+  const downloadContext = draft.getByRole('button', { name: 'Download context' })
+  await downloadContext.waitFor()
+  const parsed = JSON.parse(await draft.locator('pre').innerText())
+  if (process.env.PANEL_CONTEXT_SCREENSHOT)
+    await page.screenshot({ path: process.env.PANEL_CONTEXT_SCREENSHOT, fullPage: true })
+  assert.equal(parsed.memory[0].revision, 1)
+  assert.equal(parsed.memory[0].sources[0].conversation_id, conversation_id)
+  assert.equal(parsed.messages[0].message_id, message_id)
+  const openCitation = draft.getByRole('button', { name: `Open source ${message_id}` })
+  await openCitation.click()
+  const citation = page.getByRole('dialog', { name: 'Source message' })
+  await citation.locator('article.highlighted').waitFor()
+  await page.keyboard.press('Escape')
+  await citation.waitFor({ state: 'hidden' })
+  assert.equal(await openCitation.evaluate((element) => element === document.activeElement), true)
+  await downloadContext.click()
+  const confirmation = page.getByRole('dialog', { name: 'Confirm context export' })
+  await confirmation.getByLabel('Owner password').fill('incorrect')
+  await confirmation.getByRole('button', { name: 'Confirm export', exact: true }).click()
+  await confirmation.getByRole('alert').getByText('The owner password is incorrect.').waitFor()
+  await confirmation.getByLabel('Owner password').fill(password)
+  const downloading = page.waitForEvent('download')
+  await confirmation.getByRole('button', { name: 'Confirm export', exact: true }).click()
+  const content = await downloading
+  assert.equal(content.suggestedFilename(), 'memrova-context.json')
+  assert.deepEqual(JSON.parse(await readFile(await content.path(), 'utf8')), parsed)
+  await confirmation.waitFor({ state: 'hidden' })
+  assert.equal(await downloadContext.evaluate((element) => element === document.activeElement), true)
+  await page.getByLabel('Export format').selectOption('markdown')
+  await page.getByRole('button', { name: 'Preview export', exact: true }).click()
+  await draft.getByRole('button', { name: 'Copy context' }).click()
+  await confirmation.getByLabel('Owner password').fill(password)
+  await confirmation.getByRole('button', { name: 'Confirm export', exact: true }).click()
+  await page.getByText('Context copied.', { exact: true }).waitFor()
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^# Memrova context\n/)
+  await page.getByLabel('Export format').selectOption('text')
+  await page.getByRole('button', { name: 'Preview export', exact: true }).click()
+  await draft.getByRole('button', { name: 'Download context' }).waitFor()
+  assert.match(await draft.locator('pre').innerText(), /^<memrova-context/)
+  await scopes.getByRole('button', { name: 'Global', exact: true }).click()
+  await page.getByText('Selected 0 / 20', { exact: true }).waitFor()
+  assert.equal(await draft.count(), 0)
+  const logout = page.waitForResponse((response) => response.url().endsWith('/v1/web/logout'))
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   assert.equal((await logout).status(), 200)
   assert.equal((await page.context().cookies()).length, 0)
   await page.getByRole('button', { name: 'Explore synthetic demo' }).click()
   await page.getByText('Finish workspace export').waitFor()
-  if(process.env.PANEL_SCREENSHOT)await page.screenshot({path:process.env.PANEL_SCREENSHOT})
+  if (process.env.PANEL_SCREENSHOT) await page.screenshot({ path: process.env.PANEL_SCREENSHOT })
+  const paletteButton = page.getByRole('button', { name: 'Search workspace', exact: true })
+  await paletteButton.focus()
   await page.keyboard.press('Control+k')
-  await page.getByRole('dialog', { name: 'Command palette' }).waitFor()
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.waitFor()
+  assert.equal(
+    await palette.getByRole('textbox').evaluate((element) => element === document.activeElement),
+    true,
+  )
   await page.keyboard.press('Escape')
-  assert.equal(await page.getByRole('dialog').count(), 0)
+  await palette.waitFor({ state: 'hidden' })
+  assert.equal(await paletteButton.evaluate((element) => element === document.activeElement), true)
   await page.getByRole('button', { name: 'Analytics', exact: true }).click()
   await scopes.getByRole('button', { name: 'atlas', exact: true }).click()
   await page.getByText('gpt-5', { exact: true }).waitFor()
@@ -73,31 +269,72 @@ try {
   await page.getByRole('button', { name: /Open source demo-original/ }).click()
   await page.getByRole('article', { name: 'Message demo-original' }).waitFor()
   assert.equal(await page.locator('.highlighted').count(), 1)
-  await page.getByRole('navigation', { name: 'Workspace', exact: true }).getByRole('button', { name: 'Search', exact: true }).click()
+  await page
+    .getByRole('navigation', { name: 'Workspace', exact: true })
+    .getByRole('button', { name: 'Search', exact: true })
+    .click()
   await page.getByRole('textbox', { name: 'Search query' }).fill('JSONL')
   await page.getByRole('button', { name: 'Search', exact: true }).last().click()
-  await page.getByRole('button', { name: /Open source demo-original/ }).click()
+  await page
+    .getByRole('article')
+    .filter({ hasText: 'Export workspace history as JSONL' })
+    .getByRole('button', { name: /Open source demo-original/ })
+    .click()
   await page.getByRole('article', { name: 'Message demo-original' }).waitFor()
   assert.equal(await page.locator('.highlighted').count(), 1)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByLabel('Language', { exact: true }).selectOption('ru')
   await page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor()
-  await page.getByLabel('Тема', { exact: true }).selectOption('light')
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru')
+  const theme = page.getByLabel('Тема', { exact: true })
+  const accent = page.getByLabel('Акцент', { exact: true })
+  for (const value of ['light', 'dark']) {
+    await theme.selectOption(value)
+    assert.equal(await page.locator('html').getAttribute('data-theme'), value)
+    for (const color of ['violet', 'mint', 'blue', 'amber']) {
+      await accent.selectOption(color)
+      assert.equal(await page.locator('html').getAttribute('data-accent'), color)
+      await assertContrast(page)
+    }
+  }
+  await theme.selectOption('system')
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+    assert.equal(
+      await page.locator('html').evaluate((element) => getComputedStyle(element).colorScheme),
+      colorScheme,
+    )
+    await assertContrast(page)
+  }
+  await page.getByLabel('Плотность', { exact: true }).selectOption('compact')
+  assert.equal(await page.locator('html').getAttribute('data-density'), 'compact')
   await page.getByRole('button', { name: 'Аналитика', exact: true }).click()
   await page.getByRole('heading', { name: 'Активность по дням (UTC)', exact: true }).waitFor()
-  for (const width of [1440, 768, 360]) {
+  for (const width of [1440, 768, 720, 360]) {
     await page.setViewportSize({ width, height: 800 })
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `overflow at ${width}px`)
+    assert.ok(
+      await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+      `overflow at ${width}px`,
+    )
   }
-  await page.getByRole('button', { name: 'Навигация', exact: true }).click()
+  const navigation = page.getByRole('button', { name: 'Навигация', exact: true })
+  await navigation.click()
+  assert.equal(await navigation.getAttribute('aria-expanded'), 'true')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.classList.contains('mobile-toggle'))
+  await navigation.press('Enter')
   await page.getByRole('button', { name: 'Устройства', exact: true }).click()
   await page.getByText('Build workstation').waitFor()
   await page.context().setOffline(true)
   await page.getByText('Браузер вне сети.').waitFor()
   await page.context().setOffline(false)
+  await page.reload()
+  assert.equal(await page.locator('html').getAttribute('lang'), 'ru')
+  assert.equal(await page.locator('html').getAttribute('data-theme'), 'system')
+  assert.equal(await page.locator('html').getAttribute('data-accent'), 'amber')
+  assert.equal(await page.locator('html').getAttribute('data-density'), 'compact')
   assert.deepEqual(errors, [])
-  console.log(`Memrova panel passed on Chromium ${browser.version()} at 1440, 768 and 360 px`)
+  console.log(`Memrova panel passed on Chromium ${browser.version()} at 1440, 768, 720 and 360 px`)
 } finally {
   await browser?.close()
   await app?.close()
