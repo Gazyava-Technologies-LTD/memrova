@@ -1,0 +1,273 @@
+import { createHash } from 'node:crypto'
+import { constants } from 'node:fs'
+import { access, link, lstat, mkdtemp, open, realpath, rename, rmdir, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { slug } from '../../packages/adapters/schema.js'
+import { validProject } from '../../packages/database/index.js'
+import { missing } from '../../packages/registration/files.js'
+
+export type AutostartAction = 'plan' | 'apply' | 'verify' | 'uninstall'
+
+export interface AutostartOptions {
+  unitPath: string
+  root: string
+  project: string
+  home: string
+  cli: string
+  node?: string
+  local?: boolean
+  branch?: string
+  source?: 'codex' | 'claude-code'
+  profilePath?: string
+  profile?: string
+  paused?: boolean
+  private?: boolean
+  autoCheckpoint?: boolean
+}
+
+const controls = /[\p{Cc}\u2028\u2029]/u
+const systemDirectories = [
+  '/etc/systemd',
+  '/run/systemd',
+  '/usr/lib/systemd',
+  '/usr/local/lib/systemd',
+  '/lib/systemd',
+  '/usr/share/systemd',
+  '/usr/local/share/systemd',
+]
+
+function absolute(path: string, label: string) {
+  if (typeof path !== 'string' || !isAbsolute(path) || controls.test(path))
+    throw new RangeError(`Provide an absolute ${label} path`)
+  return resolve(path)
+}
+
+function argument(value: string) {
+  return '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%') + '"'
+}
+
+function render(options: AutostartOptions, unitPath: string) {
+  const { project, branch, profile, source } = options
+  if (typeof project !== 'string' || !validProject.test(project)) throw new RangeError('Provide a project ID')
+  if (branch !== undefined && (!branch || controls.test(branch))) throw new RangeError('Invalid branch')
+  if (source !== undefined || profile !== undefined || options.profilePath !== undefined) {
+    if (
+      (source !== 'codex' && source !== 'claude-code') ||
+      !slug.safeParse(profile).success ||
+      !options.profilePath
+    )
+      throw new RangeError('Select a supported source, profile name and profile directory to watch')
+  }
+  if (options.autoCheckpoint && source !== 'claude-code')
+    throw new RangeError('Automatic checkpoints require a Claude Code profile')
+
+  const root = absolute(options.root, 'project root')
+  const home = absolute(options.home, 'Memrova home')
+  const cli = absolute(options.cli, 'Memrova CLI')
+  const node = absolute(options.node ?? process.execPath, 'Node executable')
+  if (/["'\\]/.test(node))
+    throw new RangeError('Systemd executable paths cannot contain quotes or backslashes')
+  const profilePath =
+    options.profilePath === undefined ? undefined : absolute(options.profilePath, 'profile directory')
+  const args = [node, cli, 'daemon', '--root', root, '--project', project, '--home', home]
+  if (branch !== undefined) args.push(`--branch=${branch}`)
+  if (source && profile && profilePath)
+    args.push('--source', source, `--profile=${profile}`, '--path', profilePath)
+  if (options.local) args.push('--local')
+  if (options.paused) args.push('--paused')
+  if (options.private) args.push('--private')
+  if (options.autoCheckpoint) args.push('--auto-checkpoint')
+  // The colon disables systemd environment-variable substitution. Percent specifiers use %%.
+  const body = [
+    '[Unit]',
+    `Description=Memrova daemon for ${project}`,
+    '',
+    '[Service]',
+    'Type=exec',
+    `ExecStart=:${args.map(argument).join(' ')}`,
+    'Restart=on-failure',
+    'RestartSec=5s',
+    '',
+    '[Install]',
+    'WantedBy=default.target',
+    '',
+  ].join('\n')
+  const fingerprint = createHash('sha256').update(unitPath).update('\0').update(body).digest('hex')
+  const content = `# Managed by Memrova (systemd user unit v1, ${fingerprint})\n${body}`
+  if (Buffer.byteLength(content) > 16 * 1024) throw new RangeError('Unit content is too large')
+  return { content, root, home, cli, node, profilePath }
+}
+
+async function checkLaunchPaths({ root, home, cli, node, profilePath }: ReturnType<typeof render>) {
+  if (!(await stat(root)).isDirectory() || (await realpath(root)) !== root)
+    throw new RangeError('Provide a canonical project directory')
+  const homeInfo = await lstat(home).catch((error: unknown) => {
+    if (!missing(error)) throw error
+  })
+  if (
+    homeInfo &&
+    (!homeInfo.isDirectory() || homeInfo.uid !== process.getuid!() || (homeInfo.mode & 0o077) !== 0)
+  )
+    throw new RangeError('Provide a private Memrova home directory')
+  if (profilePath && !(await stat(profilePath)).isDirectory())
+    throw new RangeError('Expected a profile directory')
+  if (!(await stat(node)).isFile() || !(await stat(cli)).isFile())
+    throw new RangeError('Expected Node and CLI files')
+  await access(node, constants.X_OK)
+  await access(cli, constants.R_OK)
+}
+
+type UnitStatus = 'missing' | 'unchanged' | 'conflict'
+
+export interface AutostartResult {
+  action: AutostartAction
+  backend: 'systemd-user'
+  unitPath: string
+  status: UnitStatus | 'add'
+  registered: boolean
+  content?: string
+  verified?: boolean
+  changed?: boolean
+}
+
+async function inspect(path: string, expected: Buffer): Promise<UnitStatus> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (missing(error)) return 'missing' as const
+      if (['ELOOP', 'ENXIO', 'EACCES', 'EPERM'].includes(error.code ?? '')) return 'conflict' as const
+      throw error
+    },
+  )
+  if (typeof file === 'string') return file
+  try {
+    const info = await file.stat()
+    if (
+      !info.isFile() ||
+      info.uid !== process.getuid!() ||
+      (info.mode & 0o7777) !== 0o600 ||
+      info.size !== expected.length
+    )
+      return 'conflict'
+    const data = Buffer.alloc(expected.length + 1)
+    const { bytesRead } = await file.read(data)
+    return bytesRead === expected.length && data.subarray(0, bytesRead).equals(expected)
+      ? 'unchanged'
+      : 'conflict'
+  } finally {
+    await file.close()
+  }
+}
+
+const conflict = () =>
+  new RangeError('The selected unit is unmanaged or has changed; review it before proceeding')
+
+async function apply(path: string, expected: Buffer) {
+  const staging = await mkdtemp(join(dirname(path), '.memrova-autostart-'))
+  const staged = join(staging, 'unit')
+  try {
+    const file = await open(staged, 'wx', 0o600)
+    try {
+      await file.chmod(0o600)
+      await file.writeFile(expected)
+      await file.sync()
+    } finally {
+      await file.close()
+    }
+    try {
+      await link(staged, path)
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      if ((await inspect(path, expected)) === 'unchanged') return false
+      throw conflict()
+    }
+  } finally {
+    await unlink(staged).catch((error: unknown) => {
+      if (!missing(error)) throw error
+    })
+    await rmdir(staging)
+  }
+}
+
+async function uninstall(path: string, expected: Buffer) {
+  const staging = await mkdtemp(join(dirname(path), '.memrova-autostart-'))
+  const moved = join(staging, basename(path))
+  let retained = false
+  try {
+    try {
+      await rename(path, moved)
+    } catch (error) {
+      if (missing(error)) return false
+      throw error
+    }
+    // Recheck the file moved into staging so a concurrent replacement cannot be deleted.
+    retained = true
+    if ((await inspect(moved, expected).catch(() => 'conflict')) !== 'unchanged') {
+      try {
+        await link(moved, path)
+      } catch {
+        throw new RangeError(`The unit changed during removal. The moved file was kept at ${moved}`)
+      }
+      await unlink(moved)
+      retained = false
+      throw conflict()
+    }
+    await unlink(moved)
+    retained = false
+    return true
+  } finally {
+    if (!retained) await rmdir(staging)
+  }
+}
+
+export async function autostart(
+  action: AutostartAction,
+  options: AutostartOptions,
+): Promise<AutostartResult> {
+  if (process.platform !== 'linux') throw new RangeError('Systemd user units require Linux')
+  if (!['plan', 'apply', 'verify', 'uninstall'].includes(action))
+    throw new RangeError('Unknown autostart action')
+  const unitPath = absolute(options.unitPath, 'systemd unit')
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,246}\.service$/.test(basename(unitPath)))
+    throw new RangeError('Provide a .service file name')
+  const parent = dirname(unitPath)
+  const info = await lstat(parent)
+  if (
+    parent === '/' ||
+    !info.isDirectory() ||
+    info.uid !== process.getuid!() ||
+    (info.mode & 0o022) !== 0 ||
+    (await realpath(parent)) !== parent ||
+    systemDirectories.some((path) => parent === path || parent.startsWith(path + '/'))
+  )
+    throw new RangeError('Select a real user-owned unit directory outside the system directories')
+
+  const plan = render(options, unitPath)
+  if (action !== 'uninstall') await checkLaunchPaths(plan)
+  const expected = Buffer.from(plan.content)
+  const status = await inspect(unitPath, expected)
+  const summary = {
+    action,
+    backend: 'systemd-user' as const,
+    unitPath,
+    status,
+    registered: status === 'unchanged',
+  }
+  if (action === 'plan')
+    return { ...summary, status: status === 'missing' ? 'add' : status, content: plan.content }
+  if (action === 'verify') return { ...summary, verified: summary.registered }
+  if (status === 'conflict') throw conflict()
+  if (action === 'apply')
+    return {
+      ...summary,
+      status: 'unchanged',
+      changed: status === 'missing' && (await apply(unitPath, expected)),
+      registered: true,
+    }
+  return {
+    ...summary,
+    status: 'missing',
+    changed: status === 'unchanged' && (await uninstall(unitPath, expected)),
+    registered: false,
+  }
+}

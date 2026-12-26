@@ -48,6 +48,7 @@ async function main() {
       source: str,
       path: str,
       profile: str,
+      'profile-path': str,
       target: str,
       journal: str,
       'backup-dir': str,
@@ -82,6 +83,7 @@ async function main() {
         'admin backup start|status [--url URL]',
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
+        'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
@@ -139,6 +141,38 @@ async function main() {
   if (cmd === 'mcp') {
     await (await import('../../packages/mcp/index.js')).mcp(home, root)
     return
+  }
+  if (cmd === 'autostart') {
+    if (
+      !v.home ||
+      !v.project ||
+      !v.root ||
+      !v.path ||
+      v.consent ||
+      args.length !== 1 ||
+      (action !== 'plan' && action !== 'apply' && action !== 'verify' && action !== 'uninstall')
+    )
+      throw new RangeError(
+        'Choose plan|apply|verify|uninstall with explicit --home, --project, --root and --path. Historical import is separate.',
+      )
+    if (v.source !== undefined && v.source !== 'codex' && v.source !== 'claude-code')
+      throw new RangeError('Choose --source codex or claude-code')
+    const { autostart } = await import('../daemon/autostart.js')
+    return autostart(action, {
+      unitPath: v.path,
+      root,
+      project: v.project,
+      home,
+      cli: realpathSync(process.argv[1]),
+      local: v.local,
+      branch: v.branch,
+      source: v.source,
+      profilePath: v['profile-path'],
+      profile: v.profile,
+      paused: v.paused,
+      private: v.private,
+      autoCheckpoint: v['auto-checkpoint'],
+    })
   }
   if (cmd === 'daemon') return (await import('../daemon/index.js')).daemon(home, v)
   if (cmd === 'import') return (await import('../daemon/cache.js')).collect(home, v)
