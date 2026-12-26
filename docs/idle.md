@@ -22,7 +22,7 @@ The observer reads Linux `/proc/<pid>/stat` about once per second. It samples th
 
 CPU is the change in user and system ticks over the full monotonic interval. The total includes live descendants and CPU for waited children from the Linux child counters. Percentages use one logical CPU as 100%. The report lists root and child CPU separately. The shared D-Bus and GNOME Keyring processes are measured independently of the three application trees.
 
-## Results
+## Baseline results
 
 The measured run started at 21:53 UTC on December 26, 2026. `MEMROVA_IDLE=1 PYTHONUNBUFFERED=1 sh /tmp/mrv-devices.sh` returned exit code 0 after 600.011 seconds and 601 samples. The kernel reported 100 clock ticks per second and 4 KiB pages.
 
@@ -37,6 +37,22 @@ The measured run started at 21:53 UTC on December 26, 2026. `MEMROVA_IDLE=1 PYTH
 Both devices met the 100 MB RSS target, and the server met the 250 MB RSS target. Device B met the mean CPU target below 1%. Device A exceeded it by 0.208 percentage points, with about 1.047% from the root process and 0.162% from children. A ran the local transcript watcher and automatic checkpoint support. Their individual CPU contributions remain unmeasured. For A, waited children accrued 0.97 CPU seconds. All its child RSS samples were zero. Both shared services reported zero CPU at kernel tick resolution.
 
 The same isolated build also passed the ordinary device harness with both `MEMROVA_IDLE` and `MEMROVA_BENCHMARK` unset. Its output had no idle measurement.
+
+## Repeat after reducing idle work
+
+The second run used the daemon sources from `ec99005`, staged in a separate checkout built with the same frozen dependencies. Its event listener reconciles immediately when a stream connects or drops. An open, greeted stream uses a ten-second fallback poll. The transcript watcher avoids rewriting a fully consumed, unchanged checkpoint. Both devices still performed the same initial transfer and indexing steps. The cache for A was 176,128 bytes. The message and vector counts and the other database file sizes were unchanged.
+
+The repeat started at 22:06 UTC on December 26, 2026 with the same command, host, small corpus and sampling method. The harness exited with code 0 after 600.006 seconds and 601 samples. Unrelated development tasks were active on this shared host.
+
+| Process tree | Mean CPU (% of one CPU) | Root CPU (s) | Child CPU (s) | Mean RSS (KiB) | Peak RSS (KiB) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Server | 0.437 | 2.62 | 0.00 | 66,349.5 | 76,560 |
+| Device A | 0.642 | 3.69 | 0.16 | 75,068.5 | 82,380 |
+| Device B | 0.333 | 1.83 | 0.17 | 74,039.5 | 80,396 |
+| Shared D-Bus | 0.000 | 0.00 | 0.00 | 2,048.0 | 2,048 |
+| Shared GNOME Keyring | 0.000 | 0.00 | 0.00 | 3,476.0 | 3,476 |
+
+Both devices now met the mean CPU and sampled RSS targets. Server RSS also met its target. Sampled child RSS was zero for all trees. Short-lived children still contributed to CPU. The [separate delivery test](validation.md#delivery-with-a-slower-idle-poll) measured 150.84 ms p95 with working SSE.
 
 ## Limits
 

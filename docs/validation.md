@@ -77,3 +77,17 @@ After changing the idle poll and removing writes for completed, unchanged transc
 | Context over IPC | 9.34 | 87.73 | 12.93 |
 
 The fast path depends on the collector or IPC waking the writer and the receiver getting a server event. If a proxy buffers frames or a change is missed on an open connection, delivery can take the full safety interval. This test covers a working event stream.
+
+### Mixed message lengths at one million rows
+
+Use `MEMROVA_MIXED=1 taskset --cpu-list 0,1 pnpm benchmark` on a Linux host with those logical CPUs available. The process and its CLI subprocesses ran on two logical CPUs with the same four-core host quota and 16 GiB shared memory limit. The machine was also running development checks. This controls CPU affinity only. The local Docker daemon did not provide CPU or memory quota enforcement.
+
+The deterministic mixed-v1 corpus cycles through English and Russian sentences with path names, numbered batches and error identifiers. Of the 1,000,000 messages, 60% have one sentence, 30% seven, 9% twenty-two and 1% ninety, plus the identifiers. UTF-8 lengths were 106 to 9,081 bytes, mean 591.82. The database with the FTS projection occupied 1,799,237,632 bytes after checkpoint. Insertion and checkpoint took 19,769.926 ms. At this size the full database exceeds the current encrypted snapshot limit.
+
+| Operation | Cold ms | 10 warmups total ms | p95 of 100 ms |
+| --- | ---: | ---: | ---: |
+| Error identifier, 100 matches | 3.057 | 2.319 | 0.359 |
+| Batch identifier, 10,000 matches | 24.637 | 199.979 | 24.650 |
+| CLI status | 71.002 | 548.443 | 61.897 |
+
+All searches returned 20 matching messages. Every CLI process saw the expected row count. The short-v1 control with unrestricted host affinity had 38 to 41 bytes per message, p95 FTS 0.286 ms and CLI status 76.481 ms. Both commands exited successfully. These tests exercise the message and FTS tables only. They do not measure an equivalently sized revision history, semantic index or service on a memory-limited VPS.
