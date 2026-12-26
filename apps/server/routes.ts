@@ -140,10 +140,14 @@ export function routes(
     const { stream, ...op } = target.loose().parse(req.body)
     return write(stream, (db) => resolve(db, stream, id, op))
   })
+  function deletionPreview(db: DatabaseSync, stream: string, entity_id: string) {
+    const ids = previewDeletion(db, stream, entity_id)
+    const boundary = db.prepare('SELECT sequence,epoch FROM sync_streams WHERE stream=?').get(stream)
+    return { ids, confirmation: hash([stream, entity_id, ids, boundary]) }
+  }
   app.post('/v1/deletions/preview', async (req) => {
     const { stream, entity_id } = deletion.parse(req.body)
-    const ids = previewDeletion(database(stream), stream, entity_id)
-    return { ids, confirmation: hash([stream, entity_id, ids]) }
+    return deletionPreview(database(stream), stream, entity_id)
   })
   app.post('/v1/deletions/confirm', async (req) => {
     owner(req)
@@ -153,7 +157,7 @@ export function routes(
       .parse(req.body)
     if (!(await verify(global, password))) throw new SyncError(401, 'unauthorized')
     const db = database(stream)
-    if (hash([stream, entity_id, previewDeletion(db, stream, entity_id)]) !== confirmation)
+    if (deletionPreview(db, stream, entity_id).confirmation !== confirmation)
       throw new SyncError(409, 'preview_changed')
     const result = deleteEntity(db, stream, entity_id)
     // The local barrier remains authoritative even if independent storage is down.

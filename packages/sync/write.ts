@@ -1,3 +1,4 @@
+import { consolidate } from './consolidate.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -113,6 +114,24 @@ function attempt(
   if (current?.kind === 'memory' && !owner && current.payload.locked) return reject('locked')
   const fail = policyError(db, stream, op, owner)
   if (fail) return reject(fail)
+  if (op.type === 'memory.create' && !resolved) {
+    const match = consolidate(db, stream, op, owner, current)
+    if (match) {
+      const { row, payload } = match
+      if (match.full) return reject('evidence_limit')
+      const result: Receipt = payload
+        ? attempt(
+            db,
+            stream,
+            { type: 'memory.update', op_id, entity_id: row.entity_id, base_rev: row.revision, payload },
+            author,
+            owner,
+            null,
+          )
+        : { op_id, outcome: 'duplicate', revision: row.revision, server_seq: row.server_seq }
+      return id === row.entity_id ? result : { ...result, canonical_id: row.entity_id }
+    }
+  }
   let conflict = false
   let change = op
   if (current && !resolved) {

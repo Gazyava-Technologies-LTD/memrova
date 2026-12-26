@@ -136,6 +136,7 @@ it('transfers source-backed work and purges derivatives on two offline caches vi
       },
     }
     expect((await first.remember(stream, op)).outcome).toBe('applied')
+    const oldPreview = await admin.request('/v1/deletions/preview', { stream, entity_id: id })
     expect(
       (
         await first.update(stream, {
@@ -148,6 +149,14 @@ it('transfers source-backed work and purges derivatives on two offline caches vi
       ).revision,
     ).toBe(2)
     expect((await second.search(stream, { branch: 'feat', query: 'JSONL' })).memories.hits).toHaveLength(1)
+    await expect(
+      admin.request('/v1/deletions/confirm', {
+        stream,
+        entity_id: id,
+        password,
+        confirmation: oldPreview.confirmation,
+      }),
+    ).rejects.toMatchObject({ statusCode: 409, code: 'preview_changed' })
     const job = { id: 'index1', stream, branch: 'feat' }
     await expect(second.request('/v1/jobs', job)).rejects.toMatchObject({ statusCode: 403 })
     await admin.request('/v1/jobs', job)

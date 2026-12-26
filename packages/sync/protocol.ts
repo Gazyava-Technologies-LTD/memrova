@@ -60,6 +60,7 @@ export type Pull = z.infer<typeof pullSchema>
 export const receiptSchema = z
   .strictObject({
     op_id: idSchema,
+    canonical_id: idSchema.optional(),
     outcome: z.enum(['applied', 'duplicate', 'conflict', 'rejected', 'retry']),
     revision: number.optional(),
     server_seq: number.optional(),

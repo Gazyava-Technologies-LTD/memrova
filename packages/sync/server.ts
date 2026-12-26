@@ -1,3 +1,4 @@
+import { survivingFact } from './consolidate.js'
 import { createHmac, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -48,7 +49,12 @@ export function push(db: DatabaseSync, deviceId: string, input: unknown) {
   return atomic(db, () => {
     const state = streamState(db, stream, epoch)
     if (batch.barrier !== state.barrier) throw new SyncError(409, 'pull_deletions_first')
-    const results = operations.map((op) => record(db, stream, op, deviceId))
+    // Keep protocol 1 receipts readable by strict older devices. The canonical
+    // identity arrives in pull. Direct create calls additionally return it.
+    const results = operations.map((op) => {
+      const { canonical_id: _, ...receipt } = record(db, stream, op, deviceId)
+      return receipt
+    })
     return { stream, epoch, results }
   })
 }
@@ -106,8 +112,7 @@ export function previewDeletion(db: DatabaseSync, stream: string, id: string): s
   checked(streamSchema, stream)
   checked(idSchema, id)
   if (blocked(db, stream, id)) return []
-  // A derived revision can quote the source. Conservatively remove the derivative
-  // until it can be rebuilt from independent evidence.
+  // Include all affected entities, even if a clean revision can be rebuilt.
   const refs = db.prepare(
     'SELECT entity_id FROM sync_sources WHERE stream=? AND source_id=? ORDER BY entity_id',
   )
@@ -121,7 +126,13 @@ export function previewDeletion(db: DatabaseSync, stream: string, id: string): s
 export function deleteEntity(db: DatabaseSync, stream: string, id: string, ownerId = 'owner') {
   checked(idSchema, ownerId)
   return atomic(db, () => {
-    const entity_ids = previewDeletion(db, stream, id)
+    const affected = previewDeletion(db, stream, id)
+    const rebuilt = affected.flatMap((entity) => {
+      const fact = survivingFact(db, stream, entity, id)
+      return fact ? [fact] : []
+    })
+    const retained = new Set(rebuilt.map((r) => r.entity_id))
+    const entity_ids = affected.filter((entity) => !retained.has(entity))
     for (const entity_id of entity_ids) {
       materialize(db, stream, {
         kind: 'deleted',
@@ -130,7 +141,20 @@ export function deleteEntity(db: DatabaseSync, stream: string, id: string, owner
         deleted_at: new Date().toISOString(),
       })
     }
-    return { stream, deleted: entity_ids.length, entity_ids }
+    if (rebuilt.length) {
+      // A revision can quote deleted material even in a reason. Purge the
+      // complete history, then force lagging clients to rebuild the projection.
+      for (const fact of rebuilt) {
+        for (const table of ['sync_heads', 'sync_revisions', 'sync_conflicts', 'sync_sources'])
+          db.prepare('DELETE FROM ' + table + ' WHERE stream=? AND entity_id=?').run(stream, fact.entity_id)
+        materialize(db, stream, { ...fact, server_seq: sequence(db, stream) })
+      }
+      db.prepare('UPDATE sync_streams SET epoch=?,cursor_key=randomblob(32) WHERE stream=?').run(
+        randomUUID(),
+        stream,
+      )
+    }
+    return { stream, deleted: entity_ids.length, entity_ids, rebuilt: [...retained] }
   })
 }
 
