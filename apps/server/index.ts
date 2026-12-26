@@ -1,7 +1,8 @@
 import { mirrorJournal, type JournalMirror } from '../../packages/backup/mirror.js'
 import { panel } from './web.js'
 import { bot, validateMiniApp, type BotConfig } from './telegram.js'
-import { redeem, ticket } from './tickets.js'
+import { webMode, recordProof } from './access.js'
+import { consumeTicket, ticket } from './tickets.js'
 import { acquireWriter } from '../../packages/backup/lock.js'
 import { routes } from './routes.js'
 import Fastify, { type FastifyRequest, type FastifyInstance } from 'fastify'
@@ -45,6 +46,14 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   if (!db.prepare('SELECT 1 FROM owner').get()) {
     db.close()
     throw new Error('Owner setup required')
+  }
+  let mode
+  try {
+    if (telegram && (!web || !tls)) throw new RangeError('Telegram requires HTTPS and web')
+    mode = webMode(db, telegram)
+  } catch (error) {
+    db.close()
+    throw error
   }
   const mirror = journal ? () => mirrorJournal(home, journal) : undefined
   try {
@@ -113,6 +122,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     const route = req.routeOptions.url
     if (route === '/health' || (route && paths.has(route))) return
     if (req.headers['x-memrova-protocol'] !== protocol) throw new SyncError(409, 'unsupported_protocol')
+    if (route === '/v1/web/mode') return
     if (route === '/v1/login' || route === '/v1/web/login' || route === '/v1/pairings/claim') {
       limit(req.ip)
       return
@@ -178,14 +188,20 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     }
   }
   if (web) {
+    app.get('/v1/web/mode', async () => ({ mode }))
     app.post('/v1/web/login', async (req, reply) => {
       const input = webTicketRequest.safeParse(req.body)
       const mini = webMiniAppRequest.safeParse(req.body)
+      if ((mode === 'mini' && !mini.success) || (mode === 'link' && !input.success))
+        throw new SyncError(401, 'unauthorized')
       if (mini.success) {
         if (!telegram || !validateMiniApp(db, telegram, mini.data.initData, clock()))
           throw new SyncError(401, 'unauthorized')
+        recordProof(db, telegram, 'mini', clock())
       } else if (input.success) {
-        if (!redeem(db, input.data.ticket, clock())) throw new SyncError(401, 'unauthorized')
+        const source = consumeTicket(db, input.data.ticket, clock(), telegram)
+        if (!source) throw new SyncError(401, 'unauthorized')
+        if (source === 'bot' && telegram) recordProof(db, telegram, 'link', clock())
       } else await authenticate(req.body)
       for (const [key, s] of browsers) if (s.expires <= clock()) browsers.delete(key)
       browsers.delete(sessionKey(req))
@@ -200,6 +216,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     })
     app.post('/v1/web/login-link', async (req) => {
       owner(req)
+      if (mode === 'mini') throw new SyncError(403, 'mini_only')
       limit(req.ip)
       await authenticate(req.body)
       return { ticket: ticket(db, clock()) }
@@ -212,6 +229,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     })
   }
   app.post('/v1/login', async (req) => {
+    if (mode !== 'password') throw new SyncError(401, 'unauthorized')
     await authenticate(req.body)
     for (const [key, expiry] of sessions) if (expiry <= clock()) sessions.delete(key)
     const token = secret()
@@ -267,10 +285,9 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     })
   })
   if (telegram) {
-    if (!web || !tls) throw new RangeError('Telegram requires HTTPS and web')
     let stop: (() => void) | undefined
     app.addHook('onListen', async () => {
-      stop = bot(db, telegram)
+      stop = bot(db, { ...telegram, mode })
     })
     app.addHook('onClose', async () => stop?.())
   }

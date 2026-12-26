@@ -27,9 +27,10 @@ it('accepts fresh owner messages and Mini App data only once, without network ac
     ).toBeUndefined()
     const issue = () => replyTo(db, config, input, now)!.split('#login=')[1]
     const ticket = issue()
-    expect(redeem(db, ticket, now)).toBe(true)
-    expect(redeem(db, ticket, now)).toBe(false)
-    expect(redeem(db, issue(), now + 60000)).toBe(false)
+    expect(redeem(db, ticket, now, { ...config, owner: 321 })).toBe(false)
+    expect(redeem(db, ticket, now, config)).toBe(true)
+    expect(redeem(db, ticket, now, config)).toBe(false)
+    expect(redeem(db, issue(), now + 60000, config)).toBe(false)
     const user = JSON.stringify({ id: 123 })
     const key = createHmac('sha256', 'WebAppData').update(config.token).digest()
     const hash = createHmac('sha256', key)

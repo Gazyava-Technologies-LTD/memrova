@@ -8,6 +8,7 @@ import { setup } from '../dist/apps/server/auth.js'
 import { start } from '../dist/apps/server/index.js'
 import { connect, file } from '../dist/packages/database/index.js'
 import { applyOwner } from '../dist/packages/sync/index.js'
+import { Client } from '../dist/packages/sdk/index.js'
 
 const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const home = await mkdtemp(join(tmpdir(), 'memrova-panel-'))
@@ -84,6 +85,72 @@ async function assertContrast(page) {
   for (const [minimum, foreground, background] of pairs) {
     const [high, low] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
     assert.ok((high + 0.05) / (low + 0.05) >= minimum, `${foreground} over ${background}`)
+  }
+}
+
+async function verifyRestrictedLoginModes(browser, url) {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(7500)
+  let mode = 'link'
+  try {
+    await page.route('**/v1/web/mode', (route) => {
+      assert.equal(route.request().headers()['x-memrova-protocol'], '1')
+      return route.fulfill({ json: { mode } })
+    })
+    await page.route(
+      '**/v1/web/mode',
+      (route) => route.fulfill({ status: 503, json: { code: 'server_error' } }),
+      { times: 1 },
+    )
+    await page.goto(url)
+    await page.getByRole('alert').getByText('The request could not be completed.').waitFor()
+    assert.equal(await page.getByLabel('Owner password').count(), 0)
+    await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click()
+    await page.getByText('Send /login in a private chat', { exact: false }).waitFor()
+    await page.getByText('memrova admin web mode password', { exact: true }).waitFor()
+    assert.equal(await page.getByLabel('Owner password').count(), 0)
+    assert.equal(await page.getByRole('button', { name: 'Redeem sign-in link' }).count(), 0)
+    const admin = await new Client(url).login(password)
+    const { ticket } = await admin.request('/v1/web/login-link', { password })
+    await page.evaluate((value) => {
+      location.hash = new URLSearchParams({ login: value }).toString()
+    }, ticket)
+    const entered = page.getByRole('button', { name: 'Redeem sign-in link' })
+    await entered.waitFor()
+    assert.equal(new URL(page.url()).hash, '')
+    assert.equal(await page.getByRole('button', { name: 'Use owner password' }).count(), 0)
+    const linkRequest = page.waitForRequest('**/v1/web/login')
+    await entered.click()
+    assert.deepEqual((await linkRequest).postDataJSON(), { ticket })
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
+    mode = 'mini'
+    const logout = page.waitForResponse('**/v1/web/logout')
+    await page.getByRole('button', { name: 'Sign out', exact: true }).click()
+    assert.equal((await logout).status(), 200)
+    await page.getByText('then open the panel in Telegram.', { exact: false }).waitFor()
+    await page.evaluate(() => {
+      location.hash = 'login=wrong-mode'
+    })
+    await page.waitForFunction(() => location.hash === '')
+    assert.equal(await page.getByRole('button', { name: 'Redeem sign-in link' }).count(), 0)
+    assert.equal(await page.getByLabel('Owner password').count(), 0)
+    const initData = 'auth_date=1&user=%7B%22id%22%3A123%7D&hash=synthetic'
+    await page.evaluate((value) => {
+      location.hash = new URLSearchParams({ tgWebAppData: value }).toString()
+    }, initData)
+    const mini = page.getByRole('button', { name: 'Sign in with Telegram', exact: true })
+    await mini.waitFor()
+    assert.equal(new URL(page.url()).hash, '')
+    assert.equal(await page.getByRole('button', { name: 'Use owner password' }).count(), 0)
+    const miniRequest = page.waitForRequest('**/v1/web/login')
+    await mini.click()
+    assert.deepEqual((await miniRequest).postDataJSON(), { initData })
+    await page
+      .getByRole('alert')
+      .getByText('Open a fresh panel link from Telegram.', { exact: false })
+      .waitFor()
+  } finally {
+    await page.context().close()
   }
 }
 
@@ -334,6 +401,7 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-accent'), 'amber')
   assert.equal(await page.locator('html').getAttribute('data-density'), 'compact')
   assert.deepEqual(errors, [])
+  await verifyRestrictedLoginModes(browser, server.url)
   console.log(`Memrova panel passed on Chromium ${browser.version()} at 1440, 768, 720 and 360 px`)
 } finally {
   await browser?.close()

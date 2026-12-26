@@ -57,6 +57,14 @@ const routes: Route[] = [
     errors: [401, 429],
   },
   {
+    path: '/v1/web/mode',
+    method: 'get',
+    operationId: 'webMode',
+    auth: 'public',
+    web: true,
+    response: z.strictObject({ mode: z.enum(['password', 'link', 'mini']) }),
+  },
+  {
     path: '/v1/web/login',
     method: 'post',
     operationId: 'webLogin',

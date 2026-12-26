@@ -2,6 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { digest } from './auth.js'
+import type { LoginMode } from './access.js'
 import { ticket } from './tickets.js'
 import { projects } from '../../packages/database/index.js'
 
@@ -9,6 +10,7 @@ export interface BotConfig {
   token: string
   owner: number
   url: string
+  mode?: LoginMode
 }
 const mac = (key: string | Buffer, data: string) => createHmac('sha256', key).update(data).digest()
 // https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app
@@ -31,9 +33,11 @@ export function validateMiniApp(db: DatabaseSync, config: BotConfig, data: strin
   } catch {
     return false
   }
+  db.prepare('DELETE FROM login_tickets WHERE expires<=?').run(now)
   return (
-    db.prepare('INSERT OR IGNORE INTO login_tickets VALUES(?,?)').run(digest('mini:' + hash), auth + 60000)
-      .changes === 1
+    db
+      .prepare('INSERT OR IGNORE INTO login_tickets VALUES(?,?)')
+      .run('used-mini:' + digest('mini:' + hash), auth + 60000).changes === 1
   )
 }
 const update = z.object({
@@ -53,7 +57,10 @@ export function replyTo(db: DatabaseSync, config: BotConfig, input: unknown, now
     return
   switch (m.text) {
     case '/login':
-      return config.url + '/#login=' + ticket(db, now)
+      if (config.mode === 'mini') return 'Open the Memrova Mini App.'
+      return config.url + '/#login=' + ticket(db, now, config)
+    case '/mini':
+      return config.mode === 'link' ? 'Use /login for a sign-in link.' : 'Open the Memrova Mini App.'
     case '/settings':
       return 'Text sharing disabled. Manage settings on your server.'
     case '/status':
@@ -102,6 +109,9 @@ export function bot(db: DatabaseSync, config: BotConfig, send = fetch) {
             chat_id: config.owner,
             text,
             link_preview_options: { is_disabled: true },
+            ...(text === 'Open the Memrova Mini App.'
+              ? { reply_markup: { inline_keyboard: [[{ text: 'Memrova', web_app: { url: config.url } }]] } }
+              : {}),
           })
       }
     } catch {

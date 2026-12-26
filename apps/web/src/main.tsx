@@ -75,6 +75,10 @@ export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; 
   const code = error instanceof ApiError ? error.code : 'network'
   const known: Record<string, string> = {
     unauthorized: t('Access expired or the password is incorrect.', 'Доступ истёк или пароль неверен.'),
+    web_entry_rejected: t(
+      'This sign-in attempt was declined. Open a fresh panel link from Telegram.',
+      'Вход не выполнен. Откройте новую ссылку на панель из Telegram.',
+    ),
     owner_required: t('This action requires owner access.', 'Требуется доступ владельца.'),
     demo_readonly: t('The demo is read-only.', 'Демо доступно только для чтения.'),
     rate_limited: t(
@@ -693,6 +697,11 @@ function descriptions(t: Translate): Record<View, string> {
   }
 }
 
+function readWebCredentials() {
+  const values = new URLSearchParams(location.hash.slice(1))
+  return { ticket: values.get('login'), initData: values.get('tgWebAppData') }
+}
+
 function Login({
   t,
   expired,
@@ -705,20 +714,55 @@ function Login({
   openDemo: () => void
 }) {
   const [password, setPassword] = useState('')
-  const [entry, setEntry] = useState(() => {
-    const values = new URLSearchParams(location.hash.slice(1))
-    const ticket = values.get('login')
-    const initData = values.get('tgWebAppData')
-    return ticket ? { ticket } : initData ? { initData } : null
-  })
-  useEffect(() => {
-    if (entry) history.replaceState(null, '', location.pathname + location.search)
-  }, [entry])
+  const [credentials, setCredentials] = useState(readWebCredentials)
   const [error, setError] = useState<unknown>()
+  useEffect(() => {
+    function capture() {
+      const current = readWebCredentials()
+      if (current.ticket === null && current.initData === null) return
+      history.replaceState(null, '', location.pathname + location.search)
+      setCredentials(current)
+      setError(undefined)
+    }
+    capture()
+    window.addEventListener('hashchange', capture)
+    return () => window.removeEventListener('hashchange', capture)
+  }, [])
+  const [attempt, setAttempt] = useState(0)
+  const mode = useLoad(String(attempt), async (signal) => {
+    const response = await request<{ mode: string }>('', '/v1/web/mode', 'GET', undefined, undefined, signal)
+    if (response?.mode !== 'password' && response?.mode !== 'link' && response?.mode !== 'mini')
+      throw new ApiError(502, 'server_error')
+    return response.mode
+  })
   const [busy, setBusy] = useState(false)
+  const entry =
+    (mode.data === 'password' || mode.data === 'link') && credentials.ticket
+      ? { ticket: credentials.ticket }
+      : (mode.data === 'password' || mode.data === 'mini') && credentials.initData
+        ? { initData: credentials.initData }
+        : null
+  const passwordEntry = mode.data === 'password' && !entry
+  const restricted = mode.data === 'link' || mode.data === 'mini'
+  const guide =
+    mode.data === 'link'
+      ? t(
+          'Send /login in a private chat with your Memrova bot, then open the panel link it sends.',
+          'Отправьте /login в личном чате с ботом Memrova и откройте ссылку на панель.',
+        )
+      : mode.data === 'mini'
+        ? t(
+            'Send /login in a private chat with your Memrova bot, then open the panel in Telegram.',
+            'Отправьте /login в личном чате с ботом Memrova и откройте панель в Telegram.',
+          )
+        : entry
+          ? 'ticket' in entry
+            ? t('Confirm sign-in with this one-time link.', 'Подтвердите вход по одноразовой ссылке.')
+            : t('Confirm sign-in through Telegram.', 'Подтвердите вход через Telegram.')
+          : t('Sign in with your server owner password.', 'Войдите с паролем владельца сервера.')
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (busy) return
+    if (busy || (!entry && !passwordEntry)) return
     setBusy(true)
     setError(undefined)
     try {
@@ -726,7 +770,9 @@ function Login({
       setPassword('')
       login(csrf)
     } catch (error) {
-      setError(error)
+      const declined = error instanceof ApiError && error.status === 401
+      if (declined) setAttempt((value) => value + 1)
+      setError(entry && declined ? new ApiError(401, 'web_entry_rejected') : error)
     } finally {
       setBusy(false)
     }
@@ -735,44 +781,66 @@ function Login({
     <section className="login-card card">
       <img className="login-logo" src="/memrova.svg" alt="" />
       <h1>{t('Sign in to Memrova', 'Вход в Memrova')}</h1>
-      <p>
-        {t(
-          'Open your private workspace with your server owner password.',
-          'Откройте личное рабочее пространство паролем владельца сервера.',
-        )}
-      </p>
+      {mode.data && <p>{guide}</p>}
       {expired && (
         <div className="notice" role="status">
           {t('Your session expired. Sign in again.', 'Сессия истекла. Войдите снова.')}
         </div>
       )}
-      <form onSubmit={submit}>
-        {!entry && (
-          <label>
-            {t('Owner password', 'Пароль владельца')}
-            <input
-              type="password"
-              autoComplete="current-password"
-              required
-              maxLength={512}
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-            />
-          </label>
-        )}
-        {error !== undefined && <ErrorState t={t} error={error} />}
-        <button className="button primary w-full" disabled={busy}>
-          {busy
-            ? t('Signing in…', 'Вход…')
-            : entry
-              ? 'ticket' in entry
-                ? t('Redeem sign-in link', 'Войти по ссылке')
-                : t('Sign in with Telegram', 'Войти через Telegram')
-              : t('Sign in', 'Войти')}
-        </button>
-      </form>
-      {entry && (
-        <button className="button w-full" onClick={() => setEntry(null)}>
+      {mode.error !== undefined && (
+        <ErrorState t={t} error={mode.error} retry={() => setAttempt((value) => value + 1)} />
+      )}
+      {!mode.data && mode.error === undefined && (
+        <div className="notice" role="status">
+          {t('Checking sign-in mode…', 'Проверяем способ входа…')}
+        </div>
+      )}
+      {(entry || passwordEntry) && (
+        <form onSubmit={submit}>
+          {passwordEntry && (
+            <label>
+              {t('Owner password', 'Пароль владельца')}
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                maxLength={512}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+              />
+            </label>
+          )}
+          {error !== undefined && <ErrorState t={t} error={error} />}
+          <button className="button primary w-full" disabled={busy}>
+            {busy
+              ? t('Signing in…', 'Вход…')
+              : entry
+                ? 'ticket' in entry
+                  ? t('Redeem sign-in link', 'Войти по ссылке')
+                  : t('Sign in with Telegram', 'Войти через Telegram')
+                : t('Sign in', 'Войти')}
+          </button>
+        </form>
+      )}
+      {restricted && (
+        <p>
+          {t(
+            'To restore password sign-in, stop the Memrova server, run the command below, then start it again.',
+            'Чтобы вернуть вход по паролю, остановите сервер Memrova, выполните команду ниже и запустите сервер снова.',
+          )}
+          <br />
+          <code>memrova admin web mode password</code>
+        </p>
+      )}
+      {entry && mode.data === 'password' && (
+        <button
+          className="button w-full"
+          disabled={busy}
+          onClick={() => {
+            setCredentials({ ticket: null, initData: null })
+            setError(undefined)
+          }}
+        >
           {t('Use owner password', 'Войти с паролем владельца')}
         </button>
       )}

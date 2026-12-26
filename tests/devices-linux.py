@@ -50,6 +50,9 @@ def launch(home, *args):
 
 try:
     assert interactive(server, ["server", "setup"], password)["created"]
+    assert interactive(server, ["admin", "web", "mode", "password"], password)["mode"] == "password"
+    offline = interactive(server, ["admin", "login-link", "--offline"], password)
+    assert offline["expires_seconds"] == 60 and "#login=" in offline["url"]
     recovery = str(base / "recovery.key")
     mirror = base / "deletions.mrv"
     assert run(server, "backup", "keygen", "--key-file", recovery)["created"]

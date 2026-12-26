@@ -111,3 +111,7 @@ Linux x64, work, HEAD и удалённые ветки отсутствуют. �
 ## 2026-12-27 • main • 8.1
 
 После cdfc5d5 добавлен разовый импорт сохранённых JSONL/JSON Gemini CLI 0.74.1. Отдельная копия индекса Git, pnpm check 103/103, 26 файлов, код 0. sh tests/gemini-harness.sh с публичным @google/gemini-cli-core 0.74.1 в Bubblewrap без сети — 0. ChatRecordingService записал три сообщения и отменил одно. Штатный загрузчик и Memrova прочли две записи, импорт JSON после JSONL не добавил копий. Для --list-sessions живой CLI запросил вход, авторизация не проводилась. sh tests/opencode-harness.sh с 1.19.6 и sh tests/antigravity-harness.sh с 1.6.4 — 0. Antigravity распознаёт регистрацию, формат истории по-прежнему не подтверждён. Далее — проверка трёх режимов входа с синтетической подписью.
+
+## 2026-12-27 • main • 10.1
+
+После 9976cbf режимы входа password/link/mini, привязка подтверждения к владельцу, защита от повтора и возврат через локальную команду admin web mode password. В отдельной копии индекса pnpm check 103/103 и tests/web-modes.mjs — 0. На первой попытке копия с симлинком node_modules не подошла pnpm, заменена обычной offline-установкой по lockfile. pnpm test:browser на Chromium 156 и sh tests/devices-linux.sh с GNOME Secret Service 48 — 0. Проверены отключение входа по паролю, просроченное подтверждение, смена режима, недоступность бота и команда offline. Синтетическая подпись Telegram и подмена ответа режима в браузерных тестах описаны в docs/client.md. Живой Bot API и WebView не использовались. Далее — T09, T14 и T15.

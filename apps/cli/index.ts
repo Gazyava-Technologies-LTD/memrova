@@ -55,6 +55,7 @@ async function main() {
       help: { type: 'boolean', short: 'h' },
       lang: str,
       web: { type: 'boolean' },
+      offline: { type: 'boolean' },
       local: { type: 'boolean' },
       consent: { type: 'boolean' },
       paused: { type: 'boolean' },
@@ -76,7 +77,7 @@ async function main() {
         'status | doctor | migrate [project IDs]',
         'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE] | server pair',
         'setup [--url URL] [--name NAME]',
-        'projects [add ID] | devices [revoke ID] | admin login-link',
+        'projects [add ID] | devices [revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
@@ -260,7 +261,26 @@ async function main() {
     return { listening: running.url }
   }
   const { Client } = await import('../../packages/sdk/index.js')
+  if (cmd === 'admin' && action === 'web' && id === 'mode') {
+    const choice = args[2]
+    if (!['password', 'link', 'mini'].includes(choice) || args.length !== 3)
+      throw new RangeError('Choose password, link or mini')
+    if (choice !== 'password')
+      console.error(
+        ru
+          ? 'Восстановление на остановленном сервере: memrova admin web mode password'
+          : 'Recovery with the server stopped: memrova admin web mode password',
+      )
+    return (await import('../server/access.js')).administerWeb(home, await password(), choice)
+  }
   if (cmd === 'admin' && action === 'login-link') {
+    if (v.offline) {
+      const client = new Client(url)
+      const result = await (
+        await import('../server/access.js')
+      ).administerWeb(home, await password(), 'login-link')
+      return { url: client.url + '/#login=' + result.ticket, expires_seconds: 60 }
+    }
     const client = new Client(url)
     const value = await password()
     const owner = await client.login(value)
