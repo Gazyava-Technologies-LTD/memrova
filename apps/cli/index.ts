@@ -90,6 +90,7 @@ async function main() {
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
         'sync --project ID | queue --project ID',
+        'sync-report server|device --home DIR --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
         'inspect-context [ID] [--root DIR] [--local]',
         'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
@@ -218,6 +219,11 @@ async function main() {
       id: action,
       local: v.local,
     })
+  }
+  if (cmd === 'sync-report') {
+    if (!v.home || !v.project || v.local || args.length !== 1 || (action !== 'device' && action !== 'server'))
+      throw new RangeError('Usage: memrova sync-report server|device --home DIR --project ID')
+    return (await import('../../packages/sync/report.js')).syncReport(home, v.project, action)
   }
   if (cmd === 'sync' || cmd === 'queue') {
     const { cache, scope } = await import('../daemon/cache.js')

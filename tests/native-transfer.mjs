@@ -370,6 +370,32 @@ async function reconcile(writer, reader, owner, source) {
       },
     }
   }
+  const report = async (side, dir) =>
+    JSON.parse(
+      await run(process.execPath, [
+        '/work/dist/apps/cli/index.js',
+        'sync-report',
+        side,
+        '--home',
+        dir,
+        '--project',
+        'demo',
+        '--json',
+      ]),
+    )
+  async function compareReports(unresolved) {
+    const [remote, clientA, clientB] = await Promise.all([
+      report('server', storage),
+      report('device', join(HOME, 'deviceA')),
+      report('device', home),
+    ])
+    assert.equal(remote.state.unresolved, unresolved)
+    for (const local of [clientA, clientB]) {
+      assert.deepEqual(local.state, remote.state)
+      assert.deepEqual(local.queue, { pending: 0, rejected: 0 })
+    }
+    return remote.state
+  }
   const uploadA = () => sync(first, stream, writer)
   const uploadB = () => sync(second, stream, reader)
   enqueue(first, stream, decision('format', 'Use JSONL'))
@@ -389,6 +415,9 @@ async function reconcile(writer, reader, owner, source) {
   assert.equal((await uploadA()).pending, 0)
   await assert.rejects(uploadB(), connectionFailure)
   assert.equal(queueStatus(second, stream).pending, 2)
+  const whileOffline = await report('device', home)
+  assert.equal(whileOffline.queue.pending, 2)
+  assert.notEqual(whileOffline.state.sha256, (await report('server', storage)).state.sha256)
   await reconnect(portB)
   assert.equal((await uploadB()).conflicts, 1)
   assert.equal((await uploadA()).conflicts, 1)
@@ -404,6 +433,7 @@ async function reconcile(writer, reader, owner, source) {
       return expected
     }
     const before = compare()
+    const conflictReport = await compareReports(1)
     assert.deepEqual(
       before.filter((x) => x.entity_id === 'format').map((r) => JSON.parse(r.payload).body),
       ['Use JSONL', 'Prefer JSONL', 'Prefer CSV'],
@@ -417,11 +447,14 @@ async function reconcile(writer, reader, owner, source) {
     )
     for (const upload of [uploadA, uploadB]) assert.equal((await upload()).conflicts, 0)
     const after = compare()
+    const resolved = await compareReports(0)
+    assert.notEqual(resolved.sha256, conflictReport.sha256)
     assert.equal(after.length, before.length + 1)
     assert.equal(JSON.parse(after.at(-1).payload).body, 'Confirmed JSONL')
     await uploadA()
     await uploadB()
     assert.deepEqual(compare(), after)
+    assert.deepEqual(await compareReports(0), resolved)
     console.log(
       'Git fast-forward cleared the file warning. Two independent decisions and both variants survived a closed TCP listener on the path to B. Owner resolution converged and repeat sync was unchanged.',
     )
