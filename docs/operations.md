@@ -1,0 +1,55 @@
+# Backup, recovery, and data transfer
+
+The server and offline maintenance commands share a writer lock. Stop the server and any direct database writers before creating a snapshot, exporting data, or capturing the deletion journal. A maintenance command exits if the storage is in use. If the process crashed, confirm that every writer has stopped, then remove the empty `.memrova-writer` directory before retrying. Treat a destination left behind by an interrupted restore or import as incomplete and use a fresh path for the retry.
+
+## Encrypted server snapshots
+
+Use a private working directory and create a recovery key outside the server home. Keep a recoverable copy of the key separately from the archives. Both the snapshot and deletion journal require this key for recovery.
+
+```sh
+memrova backup keygen --key-file /private/keys/memrova.key
+memrova backup create --home /srv/memrova --path /private/recovery/snapshot.mrv --key-file /private/keys/memrova.key
+memrova backup verify --path /private/recovery/snapshot.mrv --key-file /private/keys/memrova.key
+```
+
+A snapshot contains the global and catalogued project databases at the same offline boundary. Creation publishes the AES-256-GCM archive after checking the encrypted package, database checksums, stream epochs and sequences, schema versions, and SQLite integrity. Verification uses a private temporary directory. Set `TMPDIR` to a private, suitable volume if the default temporary filesystem is unsuitable. The archive format limits the combined payload to 128 MiB. The current schema has no attachment store to verify, so nonempty `blobs` directories cause an error.
+
+Maintain independent copies of verified archives and separate authenticated deletion journals. Retain the previous verified archive until a new snapshot passes verification. Deletions committed after the latest independently preserved journal may be unknown during disaster recovery. Operations staff must establish the freshness of the journal before opening a destination for writes.
+
+## Recover or move a server
+
+Freeze writes on the source, then capture the latest deletion journal. Copy the sealed snapshot and journal to the destination over the operator's trusted transfer channel.
+
+```sh
+memrova backup journal --home /srv/memrova --path /private/recovery/latest-deletions.mrv --key-file /private/keys/memrova.key
+memrova restore --path /private/recovery/snapshot.mrv --journal /private/recovery/latest-deletions.mrv --target /srv/memrova-restored --key-file /private/keys/memrova.key
+memrova status --home /srv/memrova-restored
+memrova server setup --home /srv/memrova-restored
+```
+
+For a move, take the final snapshot after freezing source writes so the destination contains all acknowledged revisions. Use the latest journal from that same source. Restore creates a fresh destination, applies deletion cascades, and resets synchronization epochs. It clears the owner verifier, login tickets, and pairing codes, and revokes archived device grants. Set a new owner password and pair devices again. Review project counts and test authorized search and synchronization before switching the endpoint. Keep the old server stopped until the rollback decision. After new writes, take a fresh snapshot and journal from the active server before switching back so those writes are preserved.
+
+## Portable data export and import
+
+The portable bundle is plain JSONL and can contain private conversation content. Store and transfer it with the same care as the original data.
+
+```sh
+memrova export --home /srv/memrova --target /private/recovery/portable
+memrova data import --path /private/recovery/portable --journal /private/recovery/latest-deletions.mrv --target /srv/memrova-imported --key-file /private/keys/memrova.key
+```
+
+The manifest identifies the format and the SHA-256 checksum of each stream file. Stream JSONL records contain message roles and provenance, revision history, dependencies, conflict history, and tombstones. Device grants, owner verifiers, pairing codes, and login tickets stay outside the portable bundle. The importer validates the files and rebuilds the search projections in a fresh storage directory. Running the same import again with the same journal returns without duplicating records. A different bundle or journal requires a fresh destination. The import needs the latest independently captured authenticated deletion journal from the export's source, including for a new server.
+
+These commands provide an offline snapshot and transfer workflow. Scheduled retention, managed offsite transfer, S3 integration, automatic cutover, and online snapshots under load are pending.
+
+## Mirror deletions while serving requests
+
+After creating the recovery key, create a private directory on independently protected storage. Give one server exclusive write access. Pass the same two options on every start.
+
+```sh
+memrova server start --home /srv/memrova --journal /mnt/recovery/deletions.mrv --key-file /private/keys/memrova.key
+```
+
+The server writes the encrypted journal at startup and after every confirmed deletion. It checks the existing file for the same source, nondecreasing stream boundaries and preservation of all prior tombstones before atomic replacement. Use a filesystem that supports hard links, atomic rename and durable directory sync. The mirror is optional. Omitting these flags leaves only the local database barriers and any manual journal copies.
+
+If the mirror fails after local commit, the deletion stays in effect and the server returns HTTP 503 with `deletion_journal_pending`. Repair the storage and restart with the same options or repeat the deletion after obtaining a fresh preview. An empty preview can still refresh the mirror. Verify the journal is current before recovery. Never use an old copy after a mirror failure. A snapshot taken offline may be newer than the last mirror update. Capture a new journal before transfer, or restart with mirroring enabled. Retain the recovery key separately. This workflow does not provision independent media or deliver a journal to S3.

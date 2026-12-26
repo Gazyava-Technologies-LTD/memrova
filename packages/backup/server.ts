@@ -1,0 +1,179 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { databaseVersion, file, migrate, transaction } from '../database/index.js'
+import { openSealed, seal } from './crypto.js'
+import { digest, freshDirectory, json, maximumBytes, publish, read, separate, write } from './files.js'
+import { acquireWriter } from './lock.js'
+import {
+  applyJournal,
+  boundary,
+  checkDatabase,
+  collectJournal,
+  hashSchema,
+  lineage,
+  matchJournal,
+  projectList,
+  readJournal,
+  supportedStorage,
+  withDatabase,
+} from './storage.js'
+
+const manifestSchema = z.strictObject({
+  format: z.literal('memrova-server'),
+  version: z.literal(1),
+  source: z.uuid(),
+  createdAt: z.iso.datetime(),
+  databases: z
+    .array(
+      boundary.extend({
+        schema: z.literal(databaseVersion),
+        sha256: hashSchema,
+        bytes: z.int().positive().max(maximumBytes),
+      }),
+    )
+    .min(1),
+})
+
+function temporary<T>(action: (path: string) => T) {
+  const path = mkdtempSync(join(tmpdir(), 'memrova-recovery-'))
+  try {
+    return action(path)
+  } finally {
+    rmSync(path, { force: true, recursive: true })
+  }
+}
+
+function unpack(archive: string, key: Uint8Array, home: string) {
+  const parts = openSealed(archive, key)
+  const split = parts.indexOf(10)
+  if (split < 0) throw new Error('Missing archive manifest')
+  const manifest = manifestSchema.parse(JSON.parse(parts.subarray(0, split).toString('utf8')))
+  if (
+    manifest.databases[0].project !== null ||
+    new Set(manifest.databases.map((item) => item.project)).size !== manifest.databases.length
+  ) {
+    throw new Error('Invalid archive database list')
+  }
+  mkdirSync(join(home, 'projects'), { mode: 0o700 })
+  let offset = split + 1
+  for (const { project, bytes, sha256, epoch, sequence } of manifest.databases) {
+    const contents = parts.subarray(offset, offset + bytes)
+    if (contents.length !== bytes || digest(contents) !== sha256)
+      throw new Error('Archive database checksum mismatch')
+    offset += bytes
+    write(file(home, project ?? undefined), contents)
+    const checked = withDatabase(home, project, (db) => checkDatabase(db, project))
+    if (checked.epoch !== epoch || checked.sequence !== sequence)
+      throw new Error('Archive stream boundaries differ')
+  }
+  if (
+    offset !== parts.length ||
+    JSON.stringify(projectList(home)) !==
+      JSON.stringify(manifest.databases.slice(1).map((item) => item.project))
+  ) {
+    throw new Error('Archive project catalogue differs')
+  }
+  return manifest
+}
+
+export function createBackup(home: string, archive: string, key: Uint8Array) {
+  separate(home, archive)
+  const release = acquireWriter(home)
+  try {
+    return temporary((snapshot) => {
+      const projects = supportedStorage(home)
+      const source = lineage(home)
+      mkdirSync(join(snapshot, 'projects'), { mode: 0o700 })
+      const databases: z.infer<typeof manifestSchema>['databases'] = []
+      const contents: Buffer[] = []
+      let total = 0
+      for (const project of projects) {
+        const path = file(snapshot, project ?? undefined)
+        withDatabase(home, project, (db) => db.prepare('VACUUM INTO ?').run(path))
+        chmodSync(path, 0o600)
+        const boundary = withDatabase(snapshot, project, (db) => checkDatabase(db, project))
+        const data = read(path)
+        total += data.length
+        if (total > maximumBytes) throw new Error('Storage exceeds the archive size limit')
+        databases.push({
+          ...boundary,
+          sha256: digest(data),
+          bytes: data.length,
+        })
+        contents.push(data)
+      }
+      const manifest = manifestSchema.parse({
+        format: 'memrova-server',
+        version: 1,
+        source,
+        createdAt: new Date().toISOString(),
+        databases,
+      })
+      const sealed = seal(Buffer.concat([json(manifest), ...contents]), key)
+      // Verify the exact encrypted bytes before publishing a successful backup.
+      const candidate = join(snapshot, 'candidate')
+      write(candidate, sealed)
+      verifyBackup(candidate, key)
+      publish(archive, sealed)
+      return manifest
+    })
+  } finally {
+    release()
+  }
+}
+
+export function verifyBackup(archive: string, key: Uint8Array) {
+  return temporary((path) => unpack(archive, key, path))
+}
+
+export function createDeletionJournal(home: string, journal: string, key: Uint8Array) {
+  separate(home, journal)
+  const release = acquireWriter(home)
+  try {
+    const document = readJournal(collectJournal(home, lineage(home)))
+    publish(journal, seal(json(document), key))
+    return {
+      source: document.source,
+      createdAt: document.createdAt,
+      streams: document.streams.length,
+    }
+  } finally {
+    release()
+  }
+}
+
+export function loadJournal(path: string, key: Uint8Array) {
+  return readJournal(JSON.parse(openSealed(path, key).toString('utf8')))
+}
+
+export function restoreBackup(archive: string, target: string, key: Uint8Array, journalPath: string) {
+  const journal = loadJournal(journalPath, key)
+  return freshDirectory(target, () => {
+    const manifest = unpack(archive, key, target)
+    matchJournal(manifest.source, manifest.createdAt, manifest.databases, journal)
+    migrate(
+      target,
+      journal.streams.flatMap((item) => (item.project === null ? [] : [item.project])),
+    )
+    withDatabase(
+      target,
+      null,
+      (db) =>
+        transaction(db, () => {
+          db.exec(`DELETE FROM owner; DELETE FROM pairings; DELETE FROM login_tickets;
+        UPDATE devices SET digest=NULL, revoked_at=coalesce(revoked_at,strftime('%Y-%m-%dT%H:%M:%fZ','now'));`)
+        }),
+      false,
+    )
+    applyJournal(target, journal)
+    lineage(target, manifest.source)
+    return {
+      source: manifest.source,
+      createdAt: manifest.createdAt,
+      databases: journal.streams.length,
+      ownerSetupRequired: true,
+    }
+  })
+}

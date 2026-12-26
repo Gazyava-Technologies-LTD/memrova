@@ -1,0 +1,761 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Activity,
+  Archive,
+  BrainCircuit,
+  ChartNoAxesColumn,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Command,
+  Database,
+  Folder,
+  GitBranch,
+  Globe2,
+  History,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Monitor,
+  Network,
+  PanelRight,
+  Search as SearchIcon,
+  Settings,
+  Shield,
+  X,
+} from 'lucide-react'
+import { ApiError, request, useLoad, type Requester } from './api'
+import { demo } from './demo'
+import { Workbench, type Selection, type View } from './views'
+import './style.css'
+
+const views = [
+  ['overview', 'Overview', 'Обзор', LayoutGrid],
+  ['search', 'Search', 'Поиск', SearchIcon],
+  ['conversations', 'Conversations', 'Диалоги', MessageSquare],
+  ['memory', 'Memory', 'Память', BrainCircuit],
+  ['graph', 'Knowledge graph', 'Граф знаний', Network],
+  ['timeline', 'Timeline', 'Хронология', History],
+  ['projects', 'Projects', 'Проекты', Folder],
+  ['devices', 'Devices', 'Устройства', Monitor],
+  ['activity', 'Activity', 'Активность', Activity],
+  ['inspector', 'Context inspector', 'Инспектор контекста', PanelRight],
+  ['analytics', 'Analytics', 'Аналитика', ChartNoAxesColumn],
+  ['integrations', 'Integrations', 'Интеграции', Archive],
+  ['diagnostics', 'Diagnostics', 'Диагностика', Shield],
+  ['settings', 'Settings', 'Настройки', Settings],
+] as const
+const accents = ['violet', 'mint', 'blue', 'amber'] as const
+const themes = ['dark', 'light', 'system'] as const
+export type Translate = (en: string, ru: string) => string
+export type SettingsValue = {
+  theme: (typeof themes)[number]
+  accent: (typeof accents)[number]
+  language: 'en' | 'ru'
+  density: 'comfortable' | 'compact'
+}
+function preferences(): SettingsValue {
+  let value: Partial<SettingsValue> = {}
+  try {
+    value = JSON.parse(localStorage.getItem('memrova-appearance') || '{}') ?? {}
+  } catch {
+    /* use defaults */
+  }
+  return {
+    theme: themes.includes(value.theme!) ? value.theme! : 'dark',
+    accent: accents.includes(value.accent!) ? value.accent! : 'violet',
+    language: value.language === 'ru' ? 'ru' : 'en',
+    density: value.density === 'compact' ? 'compact' : 'comfortable',
+  }
+}
+
+export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; retry?: () => void }) {
+  const code = error instanceof ApiError ? error.code : 'network'
+  const known: Record<string, string> = {
+    unauthorized: t('Access expired or the password is incorrect.', 'Доступ истёк или пароль неверен.'),
+    owner_required: t('This action requires owner access.', 'Требуется доступ владельца.'),
+    demo_readonly: t('The demo is read-only.', 'Демо доступно только для чтения.'),
+    rate_limited: t(
+      'Too many requests. Try again in a minute.',
+      'Слишком много запросов. Повторите через минуту.',
+    ),
+    network: t('Unable to reach the server.', 'Не удалось связаться с сервером.'),
+    invalid_request: t('The server rejected these values.', 'Сервер отклонил введённые значения.'),
+  }
+  return (
+    <div role="alert" className="notice error">
+      <span>
+        {known[code] ?? t('The request could not be completed.', 'Не удалось выполнить запрос.')}{' '}
+        <small>{!known[code] && code}</small>
+      </span>
+      {retry && (
+        <button className="button" onClick={retry}>
+          {t('Retry', 'Повторить')}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div className="empty">
+      <Database size={25} aria-hidden="true" />
+      <strong>{title}</strong>
+      {children && <div>{children}</div>}
+    </div>
+  )
+}
+
+export function Layer({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    const previous = document.activeElement as HTMLElement | null
+    dialog?.showModal()
+    return () => {
+      dialog?.close()
+      previous?.focus()
+    }
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+    >
+      <div className="dialog-title">
+        <h2>{title}</h2>
+        <button
+          className="icon"
+          aria-label={document.documentElement.lang === 'ru' ? 'Закрыть' : 'Close'}
+          onClick={close}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {children}
+    </dialog>
+  )
+}
+
+function App() {
+  const [settings, setSettings] = useState(preferences)
+  const t: Translate = (en, ru) => (settings.language === 'ru' ? ru : en)
+  const [token, setToken] = useState('')
+  const [sample, setSample] = useState(false)
+  const [view, setView] = useState<View>('overview')
+  const [scope, setScope] = useState('global')
+  const [branch, setBranch] = useState('main')
+  const [query, setQuery] = useState('')
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const [mobile, setMobile] = useState(false)
+  const [palette, setPalette] = useState(false)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [refresh, setRefresh] = useState(0)
+  const [expired, setExpired] = useState(false)
+  const [collapsed, setCollapsed] = useState(false)
+  const [panel, setPanel] = useState(true)
+  const auth = Boolean(token || sample)
+  const reload = () => setRefresh((refresh) => refresh + 1)
+  const call = useCallback<Requester>(
+    async (path, method, body, headers, signal) => {
+      if (sample) return demo(path, method, body, headers, signal)
+      try {
+        return await request(token, path, method, body, headers, signal)
+      } catch (error) {
+        if (!signal?.aborted && error instanceof ApiError && error.status === 401) {
+          setToken((current) => (current === token ? '' : current))
+          setExpired(true)
+          setSelection(null)
+        }
+        throw error
+      }
+    },
+    [sample, token],
+  )
+  const projects = useLoad(auth ? `${sample}:${refresh}:${token}` : '', (signal) =>
+    auth ? call<string[]>('/v1/projects', 'GET', undefined, undefined, signal) : undefined,
+  )
+
+  useEffect(() => {
+    document.documentElement.lang = settings.language
+    document.documentElement.dataset.theme = settings.theme
+    document.documentElement.dataset.accent = settings.accent
+    document.documentElement.dataset.density = settings.density
+    try {
+      localStorage.setItem('memrova-appearance', JSON.stringify(settings))
+    } catch {
+      /* preference is optional */
+    }
+  }, [settings])
+  useEffect(() => {
+    const network = () => {
+      setOnline(navigator.onLine)
+      if (navigator.onLine) reload()
+    }
+    const shortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPalette((open) => !open)
+      } else if (event.key === 'Escape') setMobile(false)
+    }
+    window.addEventListener('keydown', shortcut)
+    window.addEventListener('online', network)
+    window.addEventListener('offline', network)
+    return () => {
+      window.removeEventListener('keydown', shortcut)
+      window.removeEventListener('online', network)
+      window.removeEventListener('offline', network)
+    }
+  }, [])
+
+  function navigate(next: View) {
+    setView(next)
+    setSelection(null)
+    setMobile(false)
+  }
+  function selectScope(value: string) {
+    setScope(value)
+    setSelection(null)
+    setMobile(false)
+  }
+  function leave() {
+    if (token) void request(token, '/v1/web/logout', 'POST', {}).catch(() => undefined)
+    setToken('')
+    setSample(false)
+    setExpired(false)
+    setQuery('')
+    setBranch('main')
+    setScope('global')
+    navigate('overview')
+  }
+  const title = views.find((row) => row[0] === view)!
+  const scopeName = scope === 'global' ? t('Global', 'Общая область') : scope.slice(8)
+  const active = (next: View) => (view === next ? 'active' : '')
+  return (
+    <div className={`app ${collapsed ? 'collapsed' : ''}`}>
+      {mobile && (
+        <button
+          className="overlay"
+          onClick={() => setMobile(false)}
+          aria-label={t('Dismiss navigation', 'Закрыть навигацию')}
+        />
+      )}
+      <aside
+        className={`sidebar ${mobile ? 'open' : ''}`}
+        aria-label={t('Workspace navigation', 'Навигация рабочей области')}
+      >
+        <button className="brand" onClick={() => navigate('overview')}>
+          <img src="/memrova.svg" alt="" />
+          <span>Memrova</span>
+        </button>
+        {auth && (
+          <>
+            <nav aria-label={t('Workspace', 'Рабочая область')}>
+              <div className="nav-label">{t('Workspace', 'Рабочая область')}</div>
+              {views.slice(0, 6).map(([id, en, ru, Icon]) => (
+                <button
+                  key={id}
+                  title={t(en, ru)}
+                  className={`nav-item ${active(id)}`}
+                  aria-current={view === id ? 'page' : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  <Icon size={17} />
+                  <span>{t(en, ru)}</span>
+                </button>
+              ))}
+            </nav>
+            <nav aria-label={t('Projects', 'Проекты')}>
+              <div className="nav-label">
+                {t('Projects', 'Проекты')}
+                <button
+                  className="icon"
+                  title={t('Manage projects', 'Управление проектами')}
+                  aria-label={t('Manage projects', 'Управление проектами')}
+                  onClick={() => navigate('projects')}
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </div>
+              <button
+                className={`nav-item ${scope === 'global' ? 'scope-active' : ''}`}
+                onClick={() => selectScope('global')}
+              >
+                <Globe2 size={16} />
+                <span>{t('Global', 'Общая область')}</span>
+              </button>
+              {projects.data?.map((id) => (
+                <button
+                  key={id}
+                  className={`nav-item ${scope === `project:${id}` ? 'scope-active' : ''}`}
+                  onClick={() => selectScope(`project:${id}`)}
+                  title={id}
+                >
+                  <Folder size={16} />
+                  <span>{id}</span>
+                </button>
+              ))}
+            </nav>
+            <nav aria-label={t('Management', 'Управление')}>
+              <div className="nav-label">{t('Management', 'Управление')}</div>
+              {views.slice(6).map(([id, en, ru, Icon]) => (
+                <button
+                  key={id}
+                  title={t(en, ru)}
+                  className={`nav-item ${active(id)}`}
+                  aria-current={view === id ? 'page' : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  <Icon size={17} />
+                  <span>{t(en, ru)}</span>
+                </button>
+              ))}
+            </nav>
+          </>
+        )}
+        <div className="side-bottom">
+          <button
+            className="nav-item"
+            onClick={() => setSettings({ ...settings, language: settings.language === 'ru' ? 'en' : 'ru' })}
+            title={t('Change language', 'Сменить язык')}
+          >
+            <Globe2 size={17} />
+            <span>
+              {t('English', 'Русский')} <small>{t('EN', 'RU')}</small>
+            </span>
+          </button>
+          {auth && (
+            <button
+              className="nav-item"
+              onClick={leave}
+              title={sample ? t('Exit demo', 'Выйти из демо') : t('Sign out', 'Выйти')}
+            >
+              <LogOut size={17} />
+              <span>{sample ? t('Exit demo', 'Выйти из демо') : t('Sign out', 'Выйти')}</span>
+            </button>
+          )}
+        </div>
+      </aside>
+      <div className="frame">
+        <header className="topbar">
+          <button
+            className="icon mobile-toggle"
+            onClick={() => setMobile(!mobile)}
+            aria-expanded={mobile}
+            aria-label={t('Navigation', 'Навигация')}
+          >
+            <Menu size={19} />
+          </button>
+          <button
+            className="icon desktop-toggle"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label={t('Toggle sidebar', 'Свернуть или раскрыть навигацию')}
+          >
+            <Menu size={17} />
+          </button>
+          <div className="crumb">
+            <span>{auth ? scopeName : 'Memrova'}</span>
+            {auth && (
+              <>
+                <ChevronRight size={14} />
+                <strong>{t(title[1], title[2])}</strong>
+              </>
+            )}
+          </div>
+          <div className="top-actions">
+            {auth && (
+              <button
+                className="top-search button"
+                aria-label={t('Search workspace', 'Поиск в рабочей области')}
+                onClick={() => setPalette(true)}
+              >
+                <SearchIcon size={16} />
+                <span>{t('Search workspace', 'Поиск в рабочей области')}</span>
+                <kbd>
+                  <Command size={11} /> K
+                </kbd>
+              </button>
+            )}
+            {auth && (
+              <button
+                className="icon inspector-toggle"
+                aria-pressed={panel}
+                onClick={() => setPanel(!panel)}
+                title={t('Toggle inspector', 'Показать или скрыть инспектор')}
+                aria-label={t('Toggle inspector', 'Показать или скрыть инспектор')}
+              >
+                <PanelRight size={18} />
+              </button>
+            )}
+            <span className={`connection ${online ? 'up' : ''}`}>
+              <i />
+              {!online
+                ? t('Offline', 'Нет сети')
+                : sample
+                  ? t('Demo', 'Демо')
+                  : auth
+                    ? t('Owner session', 'Сессия владельца')
+                    : t('Signed out', 'Нет сессии')}
+            </span>
+          </div>
+        </header>
+        {auth ? (
+          <>
+            {!online && (
+              <div className="notice offline" role="status">
+                {t(
+                  'The browser is offline. Refresh after reconnecting.',
+                  'Браузер вне сети. Обновите данные после подключения.',
+                )}
+              </div>
+            )}
+            <div className="work-area">
+              <main className="workspace" id="workspace">
+                <div className="page-head">
+                  <div>
+                    <h1>{t(title[1], title[2])}</h1>
+                    <p>{descriptions(t)[view]}</p>
+                  </div>
+                  {view !== 'analytics' && (
+                    <label className="branch">
+                      <GitBranch size={16} />
+                      <span className="sr-only">{t('Branch', 'Ветка')}</span>
+                      <input
+                        value={branch}
+                        maxLength={256}
+                        onChange={(event) => {
+                          setBranch(event.target.value)
+                          setSelection(null)
+                        }}
+                      />
+                    </label>
+                  )}
+                </div>
+                <Workbench
+                  key={`${sample}:${scope}:${view}`}
+                  {...{
+                    t,
+                    call,
+                    scope,
+                    branch: branch.trim() || 'main',
+                    view,
+                    query,
+                    setQuery,
+                    selection,
+                    setSelection,
+                    navigate,
+                    selectScope,
+                    projectIds: projects.data,
+                    projectError: projects.error,
+                    refresh,
+                    reload,
+                    sample,
+                    settings,
+                    setSettings,
+                  }}
+                />
+              </main>
+              {panel && (
+                <aside className="inspector" aria-label={t('Inspector', 'Инспектор')}>
+                  <div className="inspector-head">
+                    <PanelRight size={16} />
+                    <strong>{t('Inspector', 'Инспектор')}</strong>
+                    <button
+                      className="icon"
+                      onClick={() => setPanel(false)}
+                      aria-label={t('Close inspector', 'Закрыть инспектор')}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                  <div className="inspector-inner">
+                    <div className="parameter">
+                      <span>{t('Scope', 'Область')}</span>
+                      <code>{scopeName}</code>
+                    </div>
+                    <div className="parameter">
+                      <span>{t('Branch', 'Ветка')}</span>
+                      <code>{branch || 'main'}</code>
+                    </div>
+                    {selection ? (
+                      <>
+                        <div className="parameter">
+                          <span>{t('Selected object', 'Выбранный объект')}</span>
+                          <code>{selection.kind}</code>
+                        </div>
+                        <div className="inspector-selection">
+                          {selection.kind === 'source'
+                            ? (selection.message ?? selection.id)
+                            : selection.kind === 'memory'
+                              ? selection.item.payload.body
+                              : selection.id}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="inspector-empty">
+                        <CircleHelp size={18} />
+                        <p>
+                          {t(
+                            'Select a message or memory to inspect its source.',
+                            'Выберите сообщение или запись памяти, чтобы открыть источник.',
+                          )}
+                        </p>
+                      </div>
+                    )}
+                    <button className="button w-full" onClick={() => navigate('inspector')}>
+                      {t('Open context inspector', 'Открыть инспектор контекста')}
+                    </button>
+                  </div>
+                </aside>
+              )}
+            </div>
+          </>
+        ) : (
+          <main id="workspace" className="login-area">
+            <Login
+              t={t}
+              expired={expired}
+              login={(value) => {
+                setToken(value)
+                setExpired(false)
+                setQuery('')
+                setScope('global')
+                navigate('overview')
+              }}
+              openDemo={() => {
+                setSample(true)
+                setExpired(false)
+                setQuery('')
+                setScope('global')
+                navigate('overview')
+              }}
+            />
+          </main>
+        )}
+      </div>
+      {palette && auth && (
+        <Palette
+          t={t}
+          close={() => setPalette(false)}
+          search={(value) => {
+            setQuery(value)
+            navigate('search')
+            setPalette(false)
+          }}
+          navigate={(next) => {
+            navigate(next)
+            setPalette(false)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+function descriptions(t: Translate): Record<View, string> {
+  return {
+    overview: t(
+      'Continue your work with its decisions, sources, and next steps.',
+      'Продолжайте работу с сохранёнными решениями, источниками и следующими шагами.',
+    ),
+    search: t(
+      'Find messages and memory with their original evidence.',
+      'Находите сообщения и записи памяти с первоисточниками.',
+    ),
+    conversations: t(
+      'Browse history and open individual source messages.',
+      'Просматривайте историю и открывайте исходные сообщения.',
+    ),
+    memory: t(
+      'Review the decisions and facts available to this branch.',
+      'Просматривайте решения и факты, доступные в этой ветке.',
+    ),
+    graph: t(
+      'Explore relationships between available memory entries.',
+      'Изучайте связи между доступными записями памяти.',
+    ),
+    timeline: t(
+      'Review dated revisions of the selected memory entry.',
+      'Просматривайте датированные версии выбранной записи памяти.',
+    ),
+    projects: t(
+      'Choose or create an isolated workspace.',
+      'Выберите или создайте изолированное рабочее пространство.',
+    ),
+    devices: t(
+      'Manage devices authorized to access this server.',
+      'Управляйте устройствами, которым разрешён доступ к серверу.',
+    ),
+    activity: t(
+      'Review the last device contact reported by the server.',
+      'Проверьте время последнего обращения устройств к серверу.',
+    ),
+    inspector: t(
+      'Prepare or inspect context, including its delivery and limits.',
+      'Подготовьте или проверьте контекст, включая доставку и ограничения.',
+    ),
+    analytics: t(
+      'Review stored history and context delivery across the selected workspace.',
+      'Просматривайте статистику сохранённой истории и доставки контекста в выбранной области.',
+    ),
+    integrations: t('Check the features advertised by this server.', 'Проверьте доступные функции сервера.'),
+    diagnostics: t(
+      'Check the connection and search capabilities.',
+      'Проверьте подключение и возможности поиска.',
+    ),
+    settings: t(
+      'Adjust the appearance and language on this browser.',
+      'Настройте внешний вид и язык в этом браузере.',
+    ),
+  }
+}
+
+function Login({
+  t,
+  expired,
+  login,
+  openDemo,
+}: {
+  t: Translate
+  expired: boolean
+  login: (token: string) => void
+  openDemo: () => void
+}) {
+  const [password, setPassword] = useState('')
+  const [entry, setEntry] = useState(() => {
+    const values = new URLSearchParams(location.hash.slice(1))
+    const ticket = values.get('login')
+    const initData = values.get('tgWebAppData')
+    return ticket ? { ticket } : initData ? { initData } : null
+  })
+  useEffect(() => {
+    if (entry) history.replaceState(null, '', location.pathname + location.search)
+  }, [entry])
+  const [error, setError] = useState<unknown>()
+  const [busy, setBusy] = useState(false)
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const { csrf } = await request<{ csrf: string }>('', '/v1/web/login', 'POST', entry ?? { password })
+      setPassword('')
+      login(csrf)
+    } catch (error) {
+      setError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="login-card card">
+      <img className="login-logo" src="/memrova.svg" alt="" />
+      <h1>{t('Sign in to Memrova', 'Вход в Memrova')}</h1>
+      <p>
+        {t(
+          'Open your private workspace with your server owner password.',
+          'Откройте личное рабочее пространство паролем владельца сервера.',
+        )}
+      </p>
+      {expired && (
+        <div className="notice" role="status">
+          {t('Your session expired. Sign in again.', 'Сессия истекла. Войдите снова.')}
+        </div>
+      )}
+      <form onSubmit={submit}>
+        {!entry && (
+          <label>
+            {t('Owner password', 'Пароль владельца')}
+            <input
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={512}
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+        )}
+        {error !== undefined && <ErrorState t={t} error={error} />}
+        <button className="button primary w-full" disabled={busy}>
+          {busy
+            ? t('Signing in…', 'Вход…')
+            : entry
+              ? 'ticket' in entry
+                ? t('Redeem sign-in link', 'Войти по ссылке')
+                : t('Sign in with Telegram', 'Войти через Telegram')
+              : t('Sign in', 'Войти')}
+        </button>
+      </form>
+      {entry && (
+        <button className="button w-full" onClick={() => setEntry(null)}>
+          {t('Use owner password', 'Войти с паролем владельца')}
+        </button>
+      )}
+      <button className="button w-full" onClick={openDemo} disabled={busy}>
+        {t('Explore synthetic demo', 'Открыть синтетическое демо')}
+      </button>
+    </section>
+  )
+}
+
+function Palette({
+  t,
+  close,
+  search,
+  navigate,
+}: {
+  t: Translate
+  close: () => void
+  search: (value: string) => void
+  navigate: (view: View) => void
+}) {
+  const [value, setValue] = useState('')
+  return (
+    <Layer title={t('Command palette', 'Палитра команд')} close={close}>
+      <form
+        className="toolbar"
+        onSubmit={(event) => {
+          event.preventDefault()
+          search(value)
+        }}
+      >
+        <label className="sr-only" htmlFor="palette-search">
+          {t('Search workspace', 'Поиск в рабочей области')}
+        </label>
+        <input
+          id="palette-search"
+          autoFocus
+          value={value}
+          onChange={(event) => setValue(event.target.value)}
+          placeholder={t('Search or jump to a view', 'Найти запись или открыть экран')}
+        />
+        <button className="button primary">{t('Search', 'Поиск')}</button>
+      </form>
+      <div className="palette-options">
+        {views
+          .filter(([, en, ru]) => t(en, ru).toLowerCase().includes(value.toLowerCase()))
+          .map(([id, en, ru, Icon]) => (
+            <button className="nav-item" key={id} onClick={() => navigate(id)}>
+              <Icon size={16} />
+              <span>{t(en, ru)}</span>
+              <ChevronDown size={12} />
+            </button>
+          ))}
+      </div>
+    </Layer>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/memrova-sw.js').catch(() => undefined)
+}

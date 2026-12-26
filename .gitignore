@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env*
+*.db*
+*.pem
+*.key
+coverage/
+data/
+.pnpm-store/
+*.tgz
+*.mrv
+.memrova/
+*.db-journal
+*.sqlite*
+*.jsonl
+*.zip
+docker/tls/

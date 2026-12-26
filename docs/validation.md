@@ -1,0 +1,33 @@
+# Reproduction guide
+
+Use the pinned Node and pnpm versions. All tests must use synthetic inputs and dedicated homes. A passing test here does not certify external clients, operating systems or a release.
+
+| Command from the repository root | Scope |
+| --- | --- |
+| `sh tests/check-clean.sh` | Linux x64 toolchain, frozen install, build, tests, local npm package and isolated CLI |
+| `pnpm check` | Strict types, CLI, Vitest and web production build |
+| `node tests/web-auth.mjs` | Live HTTP, single-use tickets, browser cookie attributes, CSRF and logout |
+| `pnpm --filter @memrova/web test` | Playwright with Chromium at 1440, 768 and 360 px. Use CHROMIUM_PATH to select the binary |
+| `sh tests/devices-linux.sh` | Two device CLIs with a fresh D-Bus, GNOME Secret Service, Python pexpect, foreground daemons and server |
+| `pnpm benchmark` | One million synthetic archive messages and process startup, 10 warmups and 100 timed samples |
+| `pnpm exec vitest run tests/memory-search.test.ts --silent=false` | Versioned bilingual in-domain concept vocabulary versus FTS, 50 labeled queries |
+| `docker build -t memrova-local:alpha -f docker/Dockerfile .` | Local server image |
+| `docker run --rm --network none -i --entrypoint node memrova-local:alpha --input-type=module < tests/container.mjs` | Isolated container SQLite, web panel, authentication and project catalogue |
+
+For the Compose recipe, place a trusted certificate and private key readable by the node user at docker/tls/cert.pem and docker/tls/key.pem. From the repository root run `docker compose -f docker/compose.yaml run --rm memrova server setup` then `docker compose -f docker/compose.yaml up`. The host port is loopback-only by default. No certificate trust bypass is supported.
+
+See [local history checks](harness-checks.md) and [registration probes](registration.md). Actual authenticated agent sessions and a clean VPS are required by [T03](testing.md). The two process test enters a structured checkpoint through stdin and reads it through the device CLI. It cannot certify automated client behavior.
+
+## Initial Linux x64 measurements
+
+Intel Xeon Platinum 8573C, Node 24.22.3, SQLite 3.54.1. Short synthetic messages contain a fixed bilingual prefix and one of 10,000 identifiers. The initial local run wrote 1,000,000 in 6.60 seconds. Database size after checkpoint was 236,417,024 bytes. Search returns 20 of 100 exact hits. Initial cold FTS query 2.49 ms, p95 1.43 ms. CLI status including process startup and message counts was 252.82 ms cold and 381.83 ms p95. This profile does not model variable length production chats, network RTT, an idle period or constrained VPS hardware.
+
+The live device check also needs the Linux Secret Service libraries. The test creates a temporary GNOME Keyring and per-run bus with a fresh HOME, then prompts through pseudo-terminals. No keyring from an existing session should be used. The local packaging check is `npm run check:pack` after the build. It checks the archive allowlist, detects stale frontend bundles and prints the SHA-256 digest. The executable SDK entry in the local tarball is `memrova/sdk`.
+
+## Recovery regressions and repeat measurements
+
+`pnpm exec vitest run tests/sync-recovery.test.ts tests/transfer.test.ts tests/backup.test.ts` covers two file-backed devices, simulated SQLite capacity exhaustion using a page limit, lost acknowledgements, matching and inconsistent replays, a conflicting offline revision, recovery with a newer deletion journal and HTTP failure while the mirror is unavailable. The capacity tests use an in-process transport. The transfer test uses loopback HTTP. No production service or actual disk was filled.
+
+`pnpm exec vitest run tests/history*.test.ts tests/local-privacy.test.ts` checks excluded markers and a replay interrupted after its first batch. Local Only checks instrument the Node process. Independent packet capture and a moved incomplete line before its native ID becomes available remain untested.
+
+With the Docker build running, a repeat status measurement reached 631.55 ms p95. Status now counts the primary message table and probes FTS separately. On the same Linux host after the change the cold and p95 measurements were 7.81 and 6.60 ms for FTS, 473.31 and 347.82 ms for CLI status. The 10 warmup calls took 34.24 and 5905.10 ms in total respectively. This is a shared machine with variable load. These measurements cover two of the T17 objectives.

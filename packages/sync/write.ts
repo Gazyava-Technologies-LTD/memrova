@@ -1,0 +1,287 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import { historySchema } from '../adapters/schema.js'
+import { evidenceIds, isRecursive, handoffSchema, memorySchema } from '../memory/schema.js'
+import {
+  type Revision,
+  type Operation,
+  type Receipt,
+  checked,
+  idSchema,
+  operationSchema,
+  streamSchema,
+  SyncError,
+} from './protocol.js'
+import { atomic, blocked, head, materialize, parseRow, references } from './store.js'
+
+export function sequence(db: DatabaseSync, stream: string): number {
+  const row = db
+    .prepare(
+      `INSERT INTO sync_streams(stream,epoch,cursor_key,sequence)
+    VALUES(?,?,randomblob(32),1) ON CONFLICT(stream) DO UPDATE SET sequence=sequence+1
+    RETURNING sequence`,
+    )
+    .get(stream, randomUUID())
+  return Number(row!.sequence)
+}
+
+// Only merge disjoint fields from the actual common ancestor. A variant is never an ancestor.
+function merge(base: Revision, current: Revision, op: Operation): Operation | undefined {
+  const before = new Map(Object.entries(base.payload))
+  const now = new Map(Object.entries(current.payload))
+  const incoming = new Map(Object.entries(op.payload))
+  const result = new Map(now)
+  for (const key of new Set([...before.keys(), ...now.keys(), ...incoming.keys()])) {
+    if (isDeepStrictEqual(before.get(key), incoming.get(key))) continue
+    if (
+      !isDeepStrictEqual(now.get(key), before.get(key)) &&
+      !isDeepStrictEqual(now.get(key), incoming.get(key))
+    ) {
+      if (key !== 'reason') return
+    }
+    if (incoming.has(key)) result.set(key, incoming.get(key))
+    else result.delete(key)
+  }
+  return operationSchema.safeParse({ ...op, payload: Object.fromEntries(result) }).data
+}
+
+function policyError(db: DatabaseSync, stream: string, op: Operation, owner: boolean): string | undefined {
+  const p = op.payload
+  if ('redacted_text' in p) return
+  if ('body' in p) {
+    if (
+      !owner &&
+      (p.locked || p.pinned || p.verification || !['unverified', 'inferred', 'outdated'].includes(p.status))
+    )
+      return 'untrusted_claim'
+    if (isRecursive(db, stream, p.body)) return 'recursive_context'
+    for (const edge of p.edges ?? []) {
+      if (edge.target === op.entity_id || !head(db, stream, edge.target)) return 'missing_edge'
+    }
+  } else if (p.project_id && stream !== 'project:' + p.project_id) return 'wrong_project'
+  if (references(p).some((ref) => blocked(db, stream, ref))) return 'deleted_reference'
+  for (const source of evidenceIds(p)) {
+    const message = head(db, stream, source)
+    if (message?.kind !== 'message') return 'missing_evidence'
+    if (
+      db
+        .prepare('SELECT 1 FROM sync_heads WHERE stream=? AND entity_id=? AND conflicted=1')
+        .get(stream, source)
+    ) {
+      return 'conflicted_evidence'
+    }
+    if (isRecursive(db, stream, message.payload.redacted_text)) return 'recursive_context'
+    if (
+      'body' in p &&
+      p.evidence.some(
+        (e) =>
+          e.message_id === source &&
+          e.conversation_id &&
+          e.conversation_id !== message.payload.conversation_id,
+      )
+    )
+      return 'wrong_conversation'
+  }
+}
+
+function attempt(
+  db: DatabaseSync,
+  stream: string,
+  op: Operation,
+  author: string,
+  owner: boolean,
+  resolved: string | null,
+): Receipt {
+  const { entity_id: id, op_id, base_rev } = op
+  const reject = (code: string): Receipt => ({ op_id, outcome: 'rejected', code })
+  if (blocked(db, stream, id)) return reject('deleted')
+  const current = head(db, stream, id)
+  const kind = op.type === 'message.put' ? 'message' : op.type === 'handoff.save' ? 'handoff' : 'memory'
+  if (current && kind !== current.kind) return reject('kind_mismatch')
+  if (
+    resolved &&
+    (current?.revision !== base_rev ||
+      !db
+        .prepare(
+          'SELECT 1 FROM sync_conflicts WHERE stream=? AND conflict_id=? AND entity_id=? AND resolved_rev IS NULL',
+        )
+        .get(stream, resolved, id))
+  )
+    return reject('stale_resolution')
+  if (current?.kind === 'memory' && !owner && current.payload.locked) return reject('locked')
+  const fail = policyError(db, stream, op, owner)
+  if (fail) return reject(fail)
+  let conflict = false
+  let change = op
+  if (current && !resolved) {
+    const previous = current.payload
+    if (op.type === 'message.put' && 'redacted_text' in previous) {
+      // A later snapshot may add metadata but must not silently reassign an archive identity.
+      const m = op.payload
+      if (
+        m.conversation_id !== previous.conversation_id ||
+        m.source !== previous.source ||
+        m.native_key !== previous.native_key ||
+        m.native_id !== previous.native_id ||
+        m.profile !== previous.profile ||
+        m.role !== previous.role
+      )
+        return reject('identity_mismatch')
+      if (!owner && author !== current.author) conflict = true
+      if (previous.redacted_text === m.redacted_text)
+        return {
+          op_id,
+          outcome: 'duplicate',
+          revision: current.revision,
+          server_seq: current.server_seq,
+        }
+    }
+    if (isDeepStrictEqual(previous, op.payload))
+      return {
+        op_id,
+        outcome: 'duplicate',
+        revision: current.revision,
+        server_seq: current.server_seq,
+      }
+    if (
+      'body' in previous &&
+      !owner &&
+      (previous.pinned ||
+        previous.verification ||
+        ['verified', 'observed', 'user_stated', 'conflicted'].includes(previous.status))
+    )
+      conflict = true
+    if (base_rev === null) conflict = true
+    else if (current.revision !== base_rev) {
+      const row = db
+        .prepare(
+          `SELECT * FROM sync_revisions WHERE stream=? AND entity_id=?
+        AND revision=? AND conflict_id IS NULL`,
+        )
+        .get(stream, id, base_rev)
+      if (!row) return reject('invalid_base')
+      const combined = kind === 'message' ? undefined : merge(parseRow(row), current, op)
+      if (combined && !policyError(db, stream, combined, owner)) change = combined
+      else conflict = true
+    }
+    if (
+      db.prepare('SELECT 1 FROM sync_heads WHERE stream=? AND entity_id=? AND conflicted=1').get(stream, id)
+    ) {
+      conflict = true
+      const variant = db
+        .prepare(
+          `SELECT r.revision,r.server_seq,r.conflict_id FROM sync_revisions r
+        JOIN sync_conflicts c USING(stream,conflict_id)
+        WHERE r.stream=? AND r.entity_id=? AND c.resolved_rev IS NULL AND r.payload=?`,
+        )
+        .get(stream, id, JSON.stringify(op.payload))
+      if (variant)
+        return {
+          op_id,
+          outcome: 'conflict',
+          revision: Number(variant.revision),
+          server_seq: Number(variant.server_seq),
+          conflict_id: String(variant.conflict_id),
+        }
+    }
+  } else if (!current && base_rev !== null) return reject('invalid_base')
+  const next = db
+    .prepare('SELECT coalesce(max(revision),0)+1 AS rev FROM sync_revisions WHERE stream=? AND entity_id=?')
+    .get(stream, id)
+  const revision = Number(next!.rev)
+  const server_seq = sequence(db, stream)
+  const conflict_id = conflict ? randomUUID() : null
+  materialize(db, stream, {
+    entity_id: id,
+    revision,
+    kind,
+    payload: conflict ? op.payload : change.payload,
+    author,
+    parent_rev: current?.revision ?? null,
+    base_rev,
+    server_seq,
+    conflict_id,
+    resolved_id: resolved,
+    created_at: new Date().toISOString(),
+  } as Revision)
+  return conflict_id
+    ? { op_id, outcome: 'conflict', conflict_id, revision, server_seq }
+    : { op_id, outcome: 'applied', revision, server_seq }
+}
+
+export function record(
+  db: DatabaseSync,
+  stream: string,
+  op: Operation,
+  author: string,
+  owner = false,
+  resolved: string | null = null,
+): Receipt {
+  const digest = createHash('sha256')
+    .update(JSON.stringify([op, owner, resolved]))
+    .digest('hex')
+  const previous = db.prepare('SELECT * FROM sync_receipts WHERE stream=? AND op_id=?').get(stream, op.op_id)
+  if (previous) {
+    if (previous.digest !== digest || previous.author !== author) {
+      return { op_id: op.op_id, outcome: 'rejected', code: 'op_id_reused' }
+    }
+    return JSON.parse(String(previous.result)) as Receipt
+  }
+  const receipt = attempt(db, stream, op, author, owner, resolved)
+  db.prepare('INSERT INTO sync_receipts(stream,op_id,author,digest,result) VALUES(?,?,?,?,?)').run(
+    stream,
+    op.op_id,
+    author,
+    digest,
+    JSON.stringify(receipt),
+  )
+  return receipt
+}
+
+export function applyOwner(db: DatabaseSync, stream: string, operation: unknown, ownerId = 'owner'): Receipt {
+  return atomic(db, () =>
+    record(
+      db,
+      checked(streamSchema, stream),
+      checked(operationSchema, operation),
+      checked(idSchema, ownerId),
+      true,
+    ),
+  )
+}
+
+export function applyDevice(db: DatabaseSync, stream: string, operation: unknown, device: string): Receipt {
+  return atomic(db, () =>
+    record(db, checked(streamSchema, stream), checked(operationSchema, operation), checked(idSchema, device)),
+  )
+}
+
+const resolution = z.strictObject({
+  op_id: idSchema,
+  base_rev: z.int().positive(),
+  payload: z.union([memorySchema, handoffSchema, historySchema]),
+})
+
+export function resolve(
+  db: DatabaseSync,
+  stream: string,
+  conflictId: string,
+  body: unknown,
+  ownerId = 'owner',
+): Receipt {
+  checked(streamSchema, stream)
+  checked(idSchema, conflictId)
+  const input = checked(resolution, body)
+  return atomic(db, () => {
+    const row = db
+      .prepare('SELECT entity_id FROM sync_conflicts WHERE stream=? AND conflict_id=?')
+      .get(stream, conflictId)
+    if (!row) throw new SyncError(404, 'unknown_conflict')
+    const type =
+      'body' in input.payload ? 'memory.update' : 'goal' in input.payload ? 'handoff.save' : 'message.put'
+    const op = checked(operationSchema, { ...input, type, entity_id: row.entity_id })
+    return record(db, stream, op, checked(idSchema, ownerId), true, conflictId)
+  })
+}

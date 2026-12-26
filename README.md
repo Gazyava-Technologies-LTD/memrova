@@ -1,0 +1,64 @@
+# Memrova
+
+**One memory. Every agent.**
+
+Self-hosted AI agent memory by Gazyava Technologies LTD. Free under [Apache-2.0](LICENSE). [Русский](README.ru.md) · [Roadmap](ROADMAP.md) · [Current evidence](SESSION.md)
+
+Move a task between machines with a checkpoint, source message IDs and a warning about missing changes. Memrova stores the archive, revisions and work state separately. You move the actual files through your normal Git workflow.
+
+This is an unpublished development alpha. Two Linux device processes have exchanged synthetic history and checkpoints. The real Claude Code → Codex “continue” acceptance test is open. An installed MCP server does not establish automatic context delivery.
+
+![Memrova panel showing synthetic checkpoints and sources](docs/images/overview.png)
+
+## Start from source
+
+Use Node **24.22.3** LTS, pnpm **11.25.0** and OpenSSL for the TLS tests. Run these commands at the repository root. No AI account is needed.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+export MEMROVA_HOME="$(mktemp -d)"
+pnpm memrova migrate first second --json
+pnpm memrova status --json
+pnpm memrova server setup
+pnpm memrova server start --web
+```
+
+Open the loopback address printed by the server, port 3917 by default. Enter a new password of at least 12 characters in the setup terminal. The optional web panel offers English, Russian and an isolated synthetic demo. Stop the foreground server with Ctrl+C. For persistent use choose a private local directory on a persistent disk instead of the temporary directory above. Do not mount SQLite over the network.
+
+For a reproducible Linux x64 build run `sh tests/check-clean.sh`. It installs its own runtime, uses a fresh pnpm store, tests a source copy, packs locally, and runs the installed CLI. `pnpm build` builds TypeScript, `pnpm build:web` also builds and copies the UI. Use `pnpm memrova --help` for commands. Replace `memrova` in the guides with `pnpm memrova` when running from source.
+
+## Add a device
+
+Run the following on the owner machine in another terminal. Keep the one-time pairing code private. Repeat the pairing step for each device.
+
+```sh
+pnpm memrova projects add export
+pnpm memrova server pair
+```
+
+On a device with an unlocked OS keychain use a separate private data directory. On Linux this requires Secret Service. For a remote server add `--url https://your-server.example` to setup and owner commands. Start the server with `--host 0.0.0.0 --cert FILE --key FILE` and provision a trusted certificate. Trust a private CA through Node's supported CA configuration. HTTP is limited to loopback IPs.
+
+```sh
+export MEMROVA_HOME="$(mktemp -d)"
+pnpm memrova setup --name workstation
+pnpm memrova daemon --project export --root "$PWD" --branch main
+```
+
+The foreground daemon serves one approved root per home. It checks the current Git branch on each action. The explicit branch is a fallback for non-Git directories. Read [registration](docs/registration.md) before applying changes to any profile. Use `integrations list` for conservative discovery. Automatic startup requires native hook support and trust. A handoff needs to be saved from source messages by a client or through `handoff save`. There is no guarantee that a client will invoke the tools. The real-client validation procedure is [T03](docs/testing.md).
+
+## Control collection
+
+Collection is opt-in. The server can read synchronized data. This system does not provide end-to-end encryption. Restrict access to server storage, profiles and backups. Never test with real keys. Automatic masking is best effort. Use project exclusion for sensitive material.
+
+- For an offline-only workspace, use an independent home and `--local` on **both** import and daemon. This uses a separate database and requires no pairing. Agent programs can still make their own network requests.
+- To watch an authorized profile, add `--source codex` or `--source claude-code` plus `--path PROFILE_DIRECTORY --profile PROFILE_NAME` to the daemon. By default the collector skips old records. Use `--paused` or `--private` to suppress observed records and advance the cursor. Keep the collector active during private intervals. Neither option erases prior history.
+- For a one-time import use `import --source TYPE --path FILE --profile NAME --root DIR --project ID --consent`. Omit consent for a legacy SQLite preview. The legacy input is opened read-only. [File formats](docs/import-exports.md) · [Compatibility](docs/harness-checks.md).
+- `sync --project ID` runs one reconciliation. `queue --project ID` shows counts. A pending write is not a server receipt. Revocation blocks new server access and cannot erase a disconnected device.
+- No external AI billing, telemetry, Telegram polling or third-party backup transfer is enabled by default. [Security](SECURITY.md) · [Offline backups and export](docs/operations.md).
+
+## Architecture and evidence
+
+Fastify provides authenticated HTTP sync and SSE. Global and project SQLite databases use FTS5 with an optional sqlite-vec index. A device maintains its own SQLite queue. The official MCP SDK talks over stdio to a local bridge and a user-restricted POSIX socket. A limited bilingual software vocabulary supplies local vectors. Memory search falls back to FTS without a model. The server supports an explicit indexing job. See [client API](docs/client.md) and [validation](docs/validation.md).
+
+Linux x64 is the tested development platform. Windows named pipes, native service managers, automatic upgrades, online snapshots, S3, full attachment ingestion, other client integrations, live Telegram and real multi-host acceptance remain pending. The [modular specification](SPEC.md) describes the target product. Use [TASKS.md](TASKS.md) for implementation status.

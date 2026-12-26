@@ -1,0 +1,1601 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+  Check,
+  ChevronRight,
+  CircleDot,
+  Copy,
+  Database,
+  Folder,
+  GitCommit,
+  Lock,
+  MessageSquare,
+  Monitor,
+  Pin,
+  Plus,
+  Search as SearchIcon,
+  Sparkles,
+} from 'lucide-react'
+import {
+  ApiError,
+  kinds,
+  metadata,
+  statuses,
+  useLoad,
+  type Analytics,
+  type Capabilities,
+  type Conversation,
+  type Device,
+  type Handoff,
+  type Memory,
+  type Message,
+  type Packet,
+  type Page,
+  type Payload,
+  type Requester,
+  type Search,
+  type Source,
+  type Version,
+} from './api'
+import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
+
+export type View =
+  | 'overview'
+  | 'search'
+  | 'conversations'
+  | 'memory'
+  | 'graph'
+  | 'timeline'
+  | 'projects'
+  | 'devices'
+  | 'activity'
+  | 'inspector'
+  | 'analytics'
+  | 'integrations'
+  | 'diagnostics'
+  | 'settings'
+export type Selection =
+  | { kind: 'source'; id: string; message?: string; back?: View }
+  | { kind: 'memory'; item: Memory }
+  | { kind: 'context'; id: string }
+type Props = {
+  t: Translate
+  call: Requester
+  scope: string
+  branch: string
+  view: View
+  query: string
+  setQuery: (query: string) => void
+  selection: Selection | null
+  setSelection: (selection: Selection | null) => void
+  navigate: (view: View) => void
+  selectScope: (scope: string) => void
+  projectIds?: string[]
+  projectError?: unknown
+  refresh: number
+  reload: () => void
+  sample: boolean
+  settings: SettingsValue
+  setSettings: (settings: SettingsValue) => void
+}
+const url = (path: string, values: Record<string, string>) => `/v1/${path}?${new URLSearchParams(values)}`
+const short = (id: string) => (id.length > 23 ? `${id.slice(0, 12)}…${id.slice(-6)}` : id)
+const date = (value: string | null | undefined, t: Translate) =>
+  value
+    ? new Date(value).toLocaleString(t('en', 'ru'), { dateStyle: 'medium', timeStyle: 'short' })
+    : t('No data', 'Нет данных')
+const key = (props: Props, label = '') => JSON.stringify([props.scope, props.branch, props.refresh, label])
+const read = <T,>(p: Props, path: string, signal?: AbortSignal) =>
+  p.call<T>(path, 'GET', undefined, undefined, signal)
+const loadSearch = (p: Props, signal: AbortSignal, query = '') =>
+  p.call<Search>(
+    '/v1/search',
+    'POST',
+    { stream: p.scope, branch: p.branch, limit: 100, ...(query && { query }) },
+    undefined,
+    signal,
+  )
+function source(p: Props, item: Source) {
+  if (!item.conversation_id) return
+  p.navigate('conversations')
+  p.setSelection({ kind: 'source', id: item.conversation_id, message: item.message_id, back: p.view })
+}
+function Loading({ t }: { t: Translate }) {
+  return (
+    <div className="notice" role="status">
+      {t('Loading…', 'Загрузка…')}
+    </div>
+  )
+}
+function Result<T>({
+  data,
+  error,
+  p,
+  children,
+}: {
+  data?: T
+  error?: unknown
+  p: Props
+  children: (value: T) => ReactNode
+}) {
+  if (error !== undefined) return <ErrorState t={p.t} error={error} retry={p.reload} />
+  return data === undefined ? <Loading t={p.t} /> : <>{children(data)}</>
+}
+function Card({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
+  return (
+    <section className="card">
+      <div className="card-title">
+        <h2>{title}</h2>
+        {aside}
+      </div>
+      {children}
+    </section>
+  )
+}
+function readText(text: string) {
+  return text.split(/```[^\n]*\n([\s\S]*?)```/g).map((part, index) =>
+    index % 2 ? (
+      <pre key={index}>
+        <code>{part.trimEnd()}</code>
+      </pre>
+    ) : (
+      <div key={index} className="message-text">
+        {part}
+      </div>
+    ),
+  )
+}
+function download(name: string, value: string) {
+  const object = URL.createObjectURL(new Blob([value], { type: 'text/plain;charset=utf-8' }))
+  const anchor = document.createElement('a')
+  anchor.href = object
+  anchor.download = name
+  anchor.click()
+  setTimeout(() => URL.revokeObjectURL(object), 1000)
+}
+function label(value: string, t: Translate) {
+  const ru: Record<string, string> = {
+    verified: 'Проверено',
+    user_stated: 'Указано владельцем',
+    observed: 'Наблюдение',
+    inferred: 'Вывод',
+    unverified: 'Не проверено',
+    outdated: 'Устарело',
+    conflicted: 'Конфликт',
+    preference: 'Предпочтение',
+    instruction: 'Инструкция',
+    fact: 'Факт',
+    environment: 'Окружение',
+    architecture: 'Архитектура',
+    decision: 'Решение',
+    relationship: 'Связь',
+    task: 'Задача',
+    progress: 'Ход работ',
+    problem: 'Проблема',
+    solution: 'Решение проблемы',
+    mistake: 'Ошибка',
+    owner: 'Владелец',
+    user: 'Пользователь',
+    assistant: 'Ассистент',
+    system: 'Система',
+    tool: 'Инструмент',
+    developer: 'Разработчик',
+    prepared: 'Подготовлено',
+    sent: 'Отправлено',
+    acknowledged: 'Подтверждено',
+    in_progress: 'В работе',
+    blocked: 'Заблокировано',
+    done: 'Завершено',
+  }
+  return t(value.replaceAll('_', ' '), ru[value] ?? value)
+}
+
+export function Workbench(p: Props) {
+  switch (p.view) {
+    case 'overview':
+      return <Overview {...p} />
+    case 'search':
+      return <SearchView {...p} />
+    case 'conversations':
+      return <Conversations {...p} />
+    case 'memory':
+    case 'graph':
+    case 'timeline':
+      return <Memories {...p} />
+    case 'projects':
+      return <Projects {...p} />
+    case 'devices':
+    case 'activity':
+      return <Devices {...p} />
+    case 'inspector':
+      return <Inspector {...p} />
+    case 'analytics':
+      return <AnalyticsView {...p} />
+    case 'integrations':
+    case 'diagnostics':
+      return <Diagnostics {...p} />
+    case 'settings':
+      return <Appearance {...p} />
+  }
+}
+
+function Overview(p: Props) {
+  const { t } = p
+  const handoffs = useLoad(key(p), (signal) =>
+    read<Handoff[]>(p, url('handoffs', { stream: p.scope, branch: p.branch }), signal),
+  )
+  const recent = useLoad(key(p), (signal) => loadSearch(p, signal))
+  const conversations = useLoad(key(p), (signal) =>
+    read<Page<Conversation>>(p, url('conversations', { stream: p.scope, limit: '100' }), signal),
+  )
+  const devices = useLoad(key(p), (signal) => read<Device[]>(p, '/v1/devices', signal))
+  return (
+    <div className="stack">
+      <div className="metrics">
+        <button className="metric card" onClick={() => p.navigate('conversations')}>
+          <MessageSquare size={18} />
+          <span>{t('Conversations', 'Диалоги')}</span>
+          <strong>
+            {conversations.data
+              ? `${conversations.data.items.length}${conversations.data.cursor ? '+' : ''}`
+              : '—'}
+          </strong>
+        </button>
+        <button className="metric card" onClick={() => p.navigate('memory')}>
+          <Database size={18} />
+          <span>{t('Available memory', 'Доступная память')}</span>
+          <strong>
+            {recent.data
+              ? `${recent.data.memories.hits.length}${recent.data.memories.hits.length === 100 ? '+' : ''}`
+              : '—'}
+          </strong>
+        </button>
+        <button className="metric card" onClick={() => p.navigate('devices')}>
+          <Monitor size={18} />
+          <span>{t('Authorized devices', 'Устройства с доступом')}</span>
+          <strong>{devices.data?.filter((item) => !item.revoked_at).length ?? '—'}</strong>
+        </button>
+      </div>
+      {(conversations.error !== undefined || devices.error !== undefined) && (
+        <ErrorState t={t} error={conversations.error ?? devices.error} retry={p.reload} />
+      )}
+      <Card
+        title={t('Continue work', 'Продолжить работу')}
+        aside={
+          <button className="button" onClick={() => p.navigate('inspector')}>
+            {t('Prepare context', 'Подготовить контекст')} <ArrowRight size={14} />
+          </button>
+        }
+      >
+        <Result p={p} {...handoffs}>
+          {(items) =>
+            items.length ? (
+              items.map((item) => (
+                <article className="handoff" key={item.entity_id}>
+                  <GitCommit size={21} />
+                  <div>
+                    <div className="meta">
+                      <span className="badge">{label(item.payload.lifecycle ?? 'in_progress', t)}</span>{' '}
+                      <code>{item.payload.branch}</code>
+                    </div>
+                    <h3>{item.payload.goal}</h3>
+                    <p>{item.payload.next}</p>
+                    {item.payload.pending.length > 0 && (
+                      <ul>
+                        {item.payload.pending.map((entry, index) => (
+                          <li key={index}>{entry}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </article>
+              ))
+            ) : (
+              <Empty
+                title={t('No active handoffs on this branch', 'В этой ветке нет активных передач задачи')}
+              />
+            )
+          }
+        </Result>
+      </Card>
+      <Card
+        title={t('Recent memory', 'Последние записи памяти')}
+        aside={
+          <button className="button" onClick={() => p.navigate('memory')}>
+            {t('View memory', 'Открыть память')} <ArrowRight size={14} />
+          </button>
+        }
+      >
+        <Result p={p} {...recent}>
+          {(result) =>
+            result.memories.hits.length ? (
+              result.memories.hits.slice(0, 5).map((item) => (
+                <button
+                  className="record"
+                  key={item.entity_id}
+                  onClick={() => {
+                    p.navigate('memory')
+                    p.setSelection({ kind: 'memory', item })
+                  }}
+                >
+                  <BookOpen size={17} />
+                  <div>
+                    <strong>{item.payload.body}</strong>
+                    <small>
+                      {label(item.payload.kind, t)} · {label(item.payload.status, t)}
+                    </small>
+                  </div>
+                  <ChevronRight size={16} />
+                </button>
+              ))
+            ) : (
+              <Empty title={t('No memory available', 'Нет доступных записей памяти')} />
+            )
+          }
+        </Result>
+      </Card>
+    </div>
+  )
+}
+
+function SearchView(p: Props) {
+  const { t } = p
+  const [draft, setDraft] = useState(p.query)
+  const [model, setModel] = useState('')
+  const [status, setStatus] = useState('')
+  const [since, setSince] = useState('')
+  const [ask, setAsk] = useState(false)
+  const query = p.query.trim()
+  const result = useLoad(key(p, query), (signal) => (query ? loadSearch(p, signal, query) : undefined))
+  function submit(event: FormEvent) {
+    event.preventDefault()
+    p.setQuery(draft.trim())
+    p.reload()
+  }
+  return (
+    <div className="stack">
+      <Card title={t('Search workspace', 'Поиск в рабочей области')}>
+        <form className="toolbar" onSubmit={submit}>
+          <label className="sr-only" htmlFor="query">
+            {t('Search query', 'Поисковый запрос')}
+          </label>
+          <input
+            id="query"
+            value={draft}
+            maxLength={512}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={t('Search in English or Russian', 'Поиск на русском или английском')}
+          />
+          <button className="button primary">
+            <SearchIcon size={16} />
+            {t('Search', 'Найти')}
+          </button>
+        </form>
+        <div className="toolbar filters">
+          <label>
+            {t('Model', 'Модель')}
+            <input
+              value={model}
+              onChange={(event) => setModel(event.target.value)}
+              placeholder={t('Any', 'Любая')}
+            />
+          </label>
+          <label>
+            {t('Memory status', 'Статус памяти')}
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">{t('Any', 'Любой')}</option>
+              {statuses.map((value) => (
+                <option key={value} value={value}>
+                  {label(value, t)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t('Messages since', 'Сообщения с')}
+            <input type="date" value={since} onChange={(event) => setSince(event.target.value)} />
+          </label>
+          <button className="button" disabled={!query} onClick={() => setAsk(!ask)} aria-pressed={ask}>
+            <Sparkles size={16} />
+            Ask Memory
+          </button>
+        </div>
+      </Card>
+      {query ? (
+        <Result p={p} {...result}>
+          {(data) => {
+            const messages = data.messages.filter(
+              (item) =>
+                (!model || metadata(item).model?.toLowerCase().includes(model.toLowerCase())) &&
+                (!since || (metadata(item).occurred_at ?? '') >= since),
+            )
+            const hits = data.memories.hits.filter(
+              (item) =>
+                (!status || item.payload.status === status) &&
+                (!model || item.payload.model?.toLowerCase().includes(model.toLowerCase())),
+            )
+            return (
+              <>
+                <Card
+                  title={ask ? t('Cited memory excerpts', 'Цитаты из памяти') : t('Matches', 'Совпадения')}
+                  aside={<span className="badge">{data.memories.mode}</span>}
+                >
+                  {ask && (
+                    <p className="meta">
+                      {t(
+                        'The panel shows retrieved excerpts and their citations.',
+                        'Панель показывает найденные выдержки и ссылки на их источники.',
+                      )}
+                    </p>
+                  )}
+                  {hits.length || messages.length ? (
+                    <>
+                      <div className="meta">
+                        {t(
+                          `${hits.length} memory records · ${messages.length} messages in the returned page`,
+                          `В полученном списке: записей памяти ${hits.length}, сообщений ${messages.length}`,
+                        )}
+                      </div>
+                      {hits.map((item) => (
+                        <article className="search-hit" key={item.entity_id}>
+                          <div className="meta">{item.reasons.join(' · ')}</div>
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              p.navigate('memory')
+                              p.setSelection({ kind: 'memory', item })
+                            }}
+                          >
+                            {item.payload.body}
+                          </button>
+                          <Evidence p={p} list={item.payload.evidence} />
+                        </article>
+                      ))}
+                      {!ask &&
+                        messages.map((item) => (
+                          <article className="search-hit" key={item.id}>
+                            <div className="meta">
+                              {t('FTS5 phrase match', 'Совпадение фразы FTS5')} ·{' '}
+                              {metadata(item).model ?? t('Model unknown', 'Модель неизвестна')} ·{' '}
+                              {date(metadata(item).occurred_at, t)}
+                            </div>
+                            <button
+                              className="text-button"
+                              onClick={() =>
+                                source(p, { conversation_id: item.conversation_id, message_id: item.id })
+                              }
+                            >
+                              {item.redacted_text}
+                            </button>
+                          </article>
+                        ))}
+                    </>
+                  ) : (
+                    <Empty title={t('No matching records', 'Совпадений нет')} />
+                  )}
+                  {data.memories.fallback && (
+                    <p className="meta">
+                      {t('Lexical search', 'Лексический поиск')} · {data.memories.fallback}
+                    </p>
+                  )}
+                </Card>
+              </>
+            )
+          }}
+        </Result>
+      ) : (
+        <Empty title={t('Find a decision or a conversation', 'Найдите решение или диалог')} />
+      )}
+    </div>
+  )
+}
+
+function Evidence({ p, list }: { p: Props; list: Source[] }) {
+  return (
+    <div className="evidence">
+      {list.map((entry) =>
+        entry.conversation_id ? (
+          <button
+            className="button"
+            key={`${entry.conversation_id}:${entry.message_id}`}
+            onClick={() => source(p, entry)}
+          >
+            <MessageSquare size={14} />
+            {p.t('Open source', 'Открыть источник')} <code>{short(entry.message_id)}</code>
+          </button>
+        ) : (
+          <span className="badge" key={entry.message_id}>
+            {p.t('Message', 'Сообщение')} <code>{short(entry.message_id)}</code>
+          </span>
+        ),
+      )}
+    </div>
+  )
+}
+
+function Conversations(p: Props) {
+  const { t, selection } = p
+  const selected = selection?.kind === 'source' ? selection : null
+  return selected ? <Thread key={selected.id} p={p} chosen={selected} /> : <ConversationList {...p} />
+}
+
+function ConversationList(p: Props) {
+  const { t } = p
+  const [cursor, setCursor] = useState('')
+  const page = useLoad(key(p, cursor), (signal) =>
+    read<Page<Conversation>>(p, url('conversations', { stream: p.scope, ...(cursor && { cursor }) }), signal),
+  )
+  return (
+    <Card title={t('Conversation history', 'История диалогов')}>
+      <Result p={p} {...page}>
+        {(data) =>
+          data.items.length ? (
+            <>
+              {data.items.map((item) => (
+                <button
+                  className="record"
+                  key={item.conversation_id}
+                  onClick={() => p.setSelection({ kind: 'source', id: item.conversation_id })}
+                >
+                  <MessageSquare size={18} />
+                  <div>
+                    <strong>
+                      <code>{short(item.conversation_id)}</code>
+                    </strong>
+                    <small>
+                      {item.messages} {t('messages', 'сообщений')}
+                    </small>
+                  </div>
+                  <ChevronRight size={16} />
+                </button>
+              ))}
+              <div className="toolbar">
+                {cursor && (
+                  <button className="button" onClick={() => setCursor('')}>
+                    {t('First page', 'Первая страница')}
+                  </button>
+                )}
+                {data.cursor && (
+                  <button className="button" onClick={() => setCursor(data.cursor!)}>
+                    {t('Next page', 'Следующая страница')}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <Empty title={t('No conversations in this workspace', 'В этой области нет диалогов')} />
+          )
+        }
+      </Result>
+    </Card>
+  )
+}
+
+function Thread({ p, chosen }: { p: Props; chosen: Extract<Selection, { kind: 'source' }> }) {
+  const { t } = p
+  const [cursor, setCursor] = useState('')
+  const [copied, setCopied] = useState('')
+  const [copyError, setCopyError] = useState(false)
+  const target = useRef<HTMLElement>(null)
+  const page = useLoad(key(p, cursor), async (signal) => {
+    let next = cursor
+    do {
+      const page = await read<Page<Message>>(
+        p,
+        url(`conversations/${encodeURIComponent(chosen.id)}/messages`, {
+          stream: p.scope,
+          limit: '100',
+          ...(next && { cursor: next }),
+        }),
+        signal,
+      )
+      if (cursor || !chosen.message || page.items.some((item) => item.id === chosen.message) || !page.cursor)
+        return page
+      next = page.cursor
+    } while (next)
+    throw new ApiError(404, 'source_unavailable')
+  })
+  useEffect(() => {
+    if (target.current) {
+      target.current.scrollIntoView({ block: 'center' })
+      target.current.focus({ preventScroll: true })
+    }
+  }, [page.data])
+  return (
+    <div className="stack">
+      <button
+        className="button self-start"
+        onClick={() => (chosen.back ? p.navigate(chosen.back) : p.setSelection(null))}
+      >
+        <ArrowLeft size={16} />
+        {t('Back', 'Назад')}
+      </button>
+      <Card
+        title={
+          page.data?.items.map(metadata).find((item) => item.title)?.title ?? t('Conversation', 'Диалог')
+        }
+        aside={<code>{short(chosen.id)}</code>}
+      >
+        <Result {...page} p={p}>
+          {(data) => (
+            <>
+              {chosen.message && !cursor && !data.items.some((item) => item.id === chosen.message) && (
+                <div className="notice" role="status">
+                  {t(
+                    'The requested source message is unavailable.',
+                    'Запрошенное исходное сообщение недоступно.',
+                  )}
+                </div>
+              )}
+              {copyError && (
+                <div className="notice" role="status">
+                  {t('Clipboard unavailable.', 'Буфер обмена недоступен.')}
+                </div>
+              )}
+              {data.items.length ? (
+                <>
+                  {data.items.map((message) => {
+                    const info = metadata(message)
+                    const highlighted = chosen.message === message.id
+                    return (
+                      <article
+                        className={`message ${highlighted ? 'highlighted' : ''}`}
+                        key={message.id}
+                        ref={highlighted ? target : undefined}
+                        tabIndex={highlighted ? -1 : undefined}
+                        aria-label={`${t('Message', 'Сообщение')} ${short(message.id)}`}
+                      >
+                        <div className="message-head">
+                          <strong>{label(info.role ?? t('Unknown role', 'Роль неизвестна'), t)}</strong>
+                          <small>
+                            {[info.source, info.model, date(info.occurred_at, t)].filter(Boolean).join(' · ')}
+                          </small>
+                          <button
+                            className="icon"
+                            aria-label={t('Copy message', 'Копировать сообщение')}
+                            onClick={() => {
+                              setCopyError(false)
+                              void navigator.clipboard
+                                .writeText(message.redacted_text)
+                                .then(() => setCopied(message.id))
+                                .catch(() => setCopyError(true))
+                            }}
+                          >
+                            {copied === message.id ? <Check size={16} /> : <Copy size={16} />}
+                          </button>
+                        </div>
+                        {info.parent_id && (
+                          <div className="meta">
+                            {t('Parent', 'Родительское сообщение')} <code>{short(info.parent_id)}</code>
+                          </div>
+                        )}
+                        {readText(message.redacted_text)}
+                      </article>
+                    )
+                  })}
+                  <div className="toolbar">
+                    <button
+                      className="button"
+                      onClick={() => download('conversation-page.json', JSON.stringify(data.items, null, 2))}
+                    >
+                      <ArrowDownToLine size={16} />
+                      {t('Export this page', 'Экспорт страницы')}
+                    </button>
+                    {data.cursor && (
+                      <button className="button" onClick={() => setCursor(data.cursor!)}>
+                        {t('Next page', 'Следующая страница')}
+                      </button>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <Empty title={t('No messages found', 'Сообщения не найдены')} />
+              )}
+            </>
+          )}
+        </Result>
+      </Card>
+    </div>
+  )
+}
+
+function Memories(p: Props) {
+  const { t } = p
+  const data = useLoad(key(p), (signal) => loadSearch(p, signal))
+  const [filter, setFilter] = useState('')
+  const [status, setStatus] = useState('')
+  const [edit, setEdit] = useState<Memory | 'new' | null>(null)
+  const item = p.selection?.kind === 'memory' ? p.selection.item : null
+  const historical = p.view === 'timeline'
+  return (
+    <div className="stack">
+      {item && (
+        <MemoryDetail
+          key={`${item.entity_id}:${item.revision}`}
+          p={p}
+          item={item}
+          edit={() => setEdit(item)}
+        />
+      )}
+      <Card
+        title={
+          p.view === 'graph'
+            ? t('Relationships', 'Связи')
+            : historical
+              ? t('Choose a record to review revisions', 'Выберите запись для просмотра версий')
+              : t('Memory records', 'Записи памяти')
+        }
+        aside={
+          p.view === 'memory' &&
+          !p.sample && (
+            <button className="button primary" onClick={() => setEdit('new')}>
+              <Plus size={16} />
+              {t('New record', 'Новая запись')}
+            </button>
+          )
+        }
+      >
+        <div className="toolbar filters">
+          <label>
+            {t('Filter available records', 'Фильтр доступных записей')}
+            <input value={filter} onChange={(event) => setFilter(event.target.value)} />
+          </label>
+          <label>
+            {t('Status', 'Статус')}
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              <option value="">{t('Any', 'Любой')}</option>
+              {statuses.map((value) => (
+                <option value={value} key={value}>
+                  {label(value, t)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <Result p={p} {...data}>
+          {(result) => {
+            const entries = result.memories.hits.filter(
+              (entry) =>
+                entry.payload.body.toLowerCase().includes(filter.toLowerCase()) &&
+                (!status || entry.payload.status === status),
+            )
+            if (!entries.length)
+              return <Empty title={t('No matching memory records', 'Подходящих записей памяти нет')} />
+            return (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('Record', 'Запись')}</th>
+                      <th>{t('Status', 'Статус')}</th>
+                      <th>{p.view === 'graph' ? t('Relationships', 'Связи') : t('Revision', 'Версия')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {entries.map((entry) => (
+                      <tr key={entry.entity_id}>
+                        <td>
+                          <button
+                            className="text-button"
+                            onClick={() => p.setSelection({ kind: 'memory', item: entry })}
+                          >
+                            {entry.payload.body}
+                          </button>
+                          <small>
+                            {label(entry.payload.kind, t)}{' '}
+                            {entry.payload.pinned && <Pin size={13} aria-label={t('Pinned', 'Закреплено')} />}{' '}
+                            {entry.payload.locked && (
+                              <Lock size={13} aria-label={t('Locked', 'Заблокировано')} />
+                            )}
+                          </small>
+                        </td>
+                        <td>
+                          <span className="badge">{label(entry.payload.status, t)}</span>
+                        </td>
+                        <td>
+                          {p.view === 'graph' ? (
+                            (entry.payload.edges?.map((edge) => (
+                              <div key={`${edge.relation}:${edge.target}`}>
+                                <small>{edge.relation}</small>
+                                {result.memories.hits.find(
+                                  (candidate) => candidate.entity_id === edge.target,
+                                ) ? (
+                                  <button
+                                    className="text-button"
+                                    onClick={() =>
+                                      p.setSelection({
+                                        kind: 'memory',
+                                        item: result.memories.hits.find(
+                                          (candidate) => candidate.entity_id === edge.target,
+                                        )!,
+                                      })
+                                    }
+                                  >
+                                    <code>{short(edge.target)}</code>
+                                  </button>
+                                ) : (
+                                  <code>{short(edge.target)}</code>
+                                )}
+                              </div>
+                            )) ?? '—')
+                          ) : (
+                            <code>r{entry.revision}</code>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )
+          }}
+        </Result>
+      </Card>
+      {edit && <MemoryEditor p={p} item={edit === 'new' ? null : edit} close={() => setEdit(null)} />}
+    </div>
+  )
+}
+
+function MemoryDetail({ p, item, edit }: { p: Props; item: Memory; edit: () => void }) {
+  const { t } = p
+  const [show, setShow] = useState(p.view === 'timeline')
+  const [cursor, setCursor] = useState('')
+  const [older, setOlder] = useState<Version | null>(null)
+  const versions = useLoad(key(p, `${show}:${item.entity_id}:${cursor}`), (signal) =>
+    show
+      ? read<Page<Version>>(
+          p,
+          url(`memories/${encodeURIComponent(item.entity_id)}/versions`, {
+            stream: p.scope,
+            ...(cursor && { cursor }),
+          }),
+          signal,
+        )
+      : undefined,
+  )
+  return (
+    <Card
+      title={t('Memory details', 'Сведения о записи')}
+      aside={<span className="badge">r{item.revision}</span>}
+    >
+      <p className="memory-body">{item.payload.body}</p>
+      <div className="meta">
+        {label(item.payload.kind, t)} · {label(item.payload.status, t)}
+        {item.payload.pinned && ` · ${t('Pinned', 'Закреплено')}`}
+        {item.payload.locked && ` · ${t('Locked', 'Заблокировано')}`}
+      </div>
+      {item.payload.reason && <p>{item.payload.reason}</p>}
+      {item.payload.verification && (
+        <div className="notice">
+          <code>{item.payload.verification.command}</code>
+          <span>
+            {item.payload.verification.result} · {item.payload.verification.head}
+          </span>
+        </div>
+      )}
+      <Evidence p={p} list={item.payload.evidence} />
+      <div className="toolbar">
+        {!p.sample && p.view === 'memory' && (
+          <button className="button primary" onClick={edit}>
+            {t('Edit record', 'Изменить запись')}
+          </button>
+        )}
+        <button className="button" onClick={() => setShow(!show)} aria-pressed={show}>
+          {t('Versions', 'Версии')}
+        </button>
+        <button
+          className="button"
+          onClick={() => download('memory-record.json', JSON.stringify(item, null, 2))}
+        >
+          <ArrowDownToLine size={16} />
+          {t('Export record', 'Экспорт записи')}
+        </button>
+      </div>
+      {show && (
+        <Result p={p} {...versions}>
+          {(page) => (
+            <>
+              <div className="historical">
+                <strong>{t('Revision history', 'История версий')}</strong>
+                {page.items.map((version) => (
+                  <button className="record" key={version.revision} onClick={() => setOlder(version)}>
+                    <GitCommit size={17} />
+                    <div>
+                      <strong>
+                        r{version.revision} · {date(version.created_at, t)}
+                      </strong>
+                      <small>
+                        {label(version.author, t)} {version.conflict_id && `· ${t('Conflict', 'Конфликт')}`}
+                      </small>
+                    </div>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+                {page.cursor && (
+                  <button className="button" onClick={() => setCursor(page.cursor!)}>
+                    {t('Next page', 'Следующая страница')}
+                  </button>
+                )}
+              </div>
+              {older && (
+                <section className="comparison">
+                  <div>
+                    <strong>
+                      {t('Historical revision', 'Историческая версия')} r{older.revision}
+                    </strong>
+                    <p>{older.payload.body}</p>
+                    <Evidence p={p} list={older.payload.evidence} />
+                  </div>
+                  <div>
+                    <strong>
+                      {t('Selected revision', 'Выбранная версия')} r{item.revision}
+                    </strong>
+                    <p>{item.payload.body}</p>
+                  </div>
+                </section>
+              )}
+            </>
+          )}
+        </Result>
+      )}
+    </Card>
+  )
+}
+
+function MemoryEditor({ p, item, close }: { p: Props; item: Memory | null; close: () => void }) {
+  const { t } = p
+  const [body, setBody] = useState(item?.payload.body ?? '')
+  const [kind, setKind] = useState(item?.payload.kind ?? 'fact')
+  const [reason, setReason] = useState(item?.payload.reason ?? '')
+  const [message, setMessage] = useState('')
+  const [conversation, setConversation] = useState('')
+  const [pinned, setPinned] = useState(item?.payload.pinned ?? false)
+  const [locked, setLocked] = useState(item?.payload.locked ?? false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const pending = useRef<{ payload: string; id: string; operation: string }>(null)
+  async function save(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    const payload: Payload = {
+      kind,
+      status: 'user_stated',
+      evidence: [{ message_id: message, ...(conversation && { conversation_id: conversation }) }],
+      ...item?.payload,
+      body: body.trim(),
+      pinned,
+      locked,
+    }
+    payload.kind = kind
+    if (reason.trim()) payload.reason = reason.trim()
+    else delete payload.reason
+    if (item && body.trim() !== item.payload.body) {
+      payload.status = 'user_stated'
+      delete payload.verification
+    }
+    const serialized = JSON.stringify(payload)
+    if (pending.current?.payload !== serialized)
+      pending.current = {
+        payload: serialized,
+        id: item?.entity_id ?? crypto.randomUUID(),
+        operation: crypto.randomUUID(),
+      }
+    const { id, operation } = pending.current
+    setBusy(true)
+    setError(undefined)
+    try {
+      const result = await p.call<{ outcome: string; revision?: number; code?: string }>(
+        item ? `/v1/memories/${encodeURIComponent(id)}` : '/v1/memories',
+        item ? 'PATCH' : 'POST',
+        { stream: p.scope, base_rev: item?.revision ?? null, entity_id: id, op_id: operation, payload },
+        item ? { 'if-match': `"${item.revision}"` } : undefined,
+      )
+      if (!['applied', 'duplicate'].includes(result.outcome))
+        throw new ApiError(409, result.code ?? result.outcome)
+      p.setSelection({
+        kind: 'memory',
+        item: { entity_id: id, revision: result.revision ?? 1, payload, score: 0, reasons: [] },
+      })
+      p.reload()
+      close()
+    } catch (error) {
+      setError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Layer
+      title={item ? t('Edit memory', 'Изменить запись памяти') : t('Create memory', 'Создать запись памяти')}
+      close={busy ? () => undefined : close}
+    >
+      <form className="stack" onSubmit={save}>
+        <label>
+          {t('Record text', 'Текст записи')}
+          <textarea
+            value={body}
+            required
+            maxLength={8192}
+            onChange={(event) => setBody(event.target.value)}
+          />
+        </label>
+        <label>
+          {t('Category', 'Категория')}
+          <select value={kind} onChange={(event) => setKind(event.target.value)}>
+            {kinds.map((value) => (
+              <option key={value} value={value}>
+                {label(value, t)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {!item && (
+          <>
+            <label>
+              {t('Source message ID', 'ID исходного сообщения')}
+              <input
+                required
+                maxLength={128}
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('Source conversation ID', 'ID исходного диалога')}
+              <input
+                maxLength={128}
+                value={conversation}
+                onChange={(event) => setConversation(event.target.value)}
+              />
+            </label>
+          </>
+        )}
+        <label>
+          {t('Reason', 'Причина')}
+          <input value={reason} maxLength={1024} onChange={(event) => setReason(event.target.value)} />
+        </label>
+        <div className="toolbar">
+          <label className="check">
+            <input type="checkbox" checked={pinned} onChange={(event) => setPinned(event.target.checked)} />
+            {t('Pin', 'Закрепить')}
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={locked} onChange={(event) => setLocked(event.target.checked)} />
+            {t('Lock', 'Заблокировать')}
+          </label>
+        </div>
+        {error !== undefined && <ErrorState t={t} error={error} />}
+        <button className="button primary" disabled={busy}>
+          {t('Save record', 'Сохранить запись')}
+        </button>
+      </form>
+    </Layer>
+  )
+}
+
+function Projects(p: Props) {
+  const { t } = p
+  const [id, setId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  async function create(event: FormEvent) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      await p.call('/v1/projects', 'POST', { id })
+      p.reload()
+      p.selectScope(`project:${id}`)
+      setId('')
+    } catch (error) {
+      setError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card title={t('Workspaces', 'Рабочие пространства')}>
+      <Result p={p} data={p.projectIds} error={p.projectError}>
+        {(ids) => (
+          <>
+            {['global', ...ids.map((id) => `project:${id}`)].map((scope) => (
+              <button className="record" key={scope} onClick={() => p.selectScope(scope)}>
+                <Folder size={17} />
+                <div>
+                  <strong>{scope === 'global' ? t('Global', 'Общая область') : scope.slice(8)}</strong>
+                  <small>{scope}</small>
+                </div>
+                {p.scope === scope && <Check size={16} aria-label={t('Selected', 'Выбрано')} />}
+              </button>
+            ))}
+            {!p.sample && (
+              <form className="toolbar filters" onSubmit={create}>
+                <label>
+                  {t('New project ID', 'ID нового проекта')}
+                  <input
+                    required
+                    pattern="[a-z0-9][a-z0-9_\-]{0,63}"
+                    maxLength={64}
+                    value={id}
+                    onChange={(event) => setId(event.target.value)}
+                    placeholder="project-id"
+                  />
+                </label>
+                <button className="button primary" disabled={busy}>
+                  <Plus size={16} />
+                  {t('Create project', 'Создать проект')}
+                </button>
+              </form>
+            )}
+            {error !== undefined && <ErrorState t={t} error={error} />}
+          </>
+        )}
+      </Result>
+    </Card>
+  )
+}
+
+function Devices(p: Props) {
+  const { t } = p
+  const data = useLoad(key(p), (signal) => read<Device[]>(p, '/v1/devices', signal))
+  const [pairing, setPairing] = useState<{ code: string; expires_at: string }>()
+  const [revoke, setRevoke] = useState<Device>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const [updated, setUpdated] = useState(false)
+  const manage = !p.sample && p.view === 'devices'
+  async function operate(device?: Device) {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    setUpdated(false)
+    try {
+      if (device) {
+        await p.call(`/v1/devices/${encodeURIComponent(device.id)}/revoke`, 'POST', {})
+        p.reload()
+        setRevoke(undefined)
+        setUpdated(true)
+      } else setPairing(await p.call('/v1/pairings', 'POST', {}))
+    } catch (error) {
+      setError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Card
+      title={t('Registered devices', 'Зарегистрированные устройства')}
+      aside={
+        manage && (
+          <button className="button primary" disabled={busy} onClick={() => void operate()}>
+            <Plus size={16} />
+            {t('Pair device', 'Привязать устройство')}
+          </button>
+        )
+      }
+    >
+      <Result {...data} p={p}>
+        {(items) =>
+          items.length ? (
+            items.map((item) => (
+              <article key={item.id} className="record">
+                <Monitor size={18} />
+                <div>
+                  <strong>{item.name}</strong>
+                  <small>
+                    {t('Last contact', 'Последняя связь')} · {date(item.last_seen, t)} · v{item.version}
+                  </small>
+                  <small>
+                    {item.revoked_at
+                      ? `${t('Revoked', 'Отозвано')} · ${date(item.revoked_at, t)}`
+                      : t('Authorized · live status unknown', 'Доступ разрешён · текущий статус неизвестен')}
+                  </small>
+                </div>
+                {manage && !item.revoked_at && (
+                  <button className="button" onClick={() => setRevoke(item)}>
+                    {t('Revoke access', 'Отозвать доступ')}
+                  </button>
+                )}
+              </article>
+            ))
+          ) : (
+            <Empty title={t('No devices registered', 'Нет зарегистрированных устройств')} />
+          )
+        }
+      </Result>
+      {error !== undefined && !revoke && <ErrorState t={t} error={error} />}
+      {updated && (
+        <div role="status" className="notice">
+          {t('Device access revoked.', 'Доступ устройства отозван.')}
+        </div>
+      )}
+      {pairing && (
+        <Layer title={t('Pair a device', 'Привязка устройства')} close={() => setPairing(undefined)}>
+          <p>
+            {t(
+              'Enter this single-use code in the Memrova CLI.',
+              'Введите этот одноразовый код в Memrova CLI.',
+            )}
+          </p>
+          <pre>
+            <code>{pairing.code}</code>
+          </pre>
+          <p>
+            {t('Expires', 'Действует до')} · {date(pairing.expires_at, t)}
+          </p>
+        </Layer>
+      )}
+      {revoke && (
+        <Layer
+          title={t('Revoke device access', 'Отозвать доступ устройства')}
+          close={
+            busy
+              ? () => undefined
+              : () => {
+                  setError(undefined)
+                  setRevoke(undefined)
+                }
+          }
+        >
+          <p>
+            {revoke.name} ·{' '}
+            {t(
+              'The device loses server access and its event connection ends.',
+              'Устройство потеряет доступ к серверу. Получение событий прекратится.',
+            )}
+          </p>
+          {error !== undefined && <ErrorState t={t} error={error} />}
+          <button className="button danger" disabled={busy} onClick={() => void operate(revoke)}>
+            {t('Confirm revocation', 'Подтвердить отзыв доступа')}
+          </button>
+        </Layer>
+      )}
+    </Card>
+  )
+}
+
+function Inspector(p: Props) {
+  const { t } = p
+  const [budget, setBudget] = useState('4000')
+  const [id, setId] = useState('')
+  const [packet, setPacket] = useState<Packet>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  async function load(event: FormEvent, inspect: boolean) {
+    event.preventDefault()
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const next = inspect
+        ? await read<Packet>(p, url(`context/${encodeURIComponent(id)}`, { stream: p.scope }))
+        : await p.call<Packet>('/v1/context', 'POST', {
+            stream: p.scope,
+            branch: p.branch,
+            budget: Number(budget),
+          })
+      setPacket(next)
+      setId(next.context_id)
+      p.setSelection({ kind: 'context', id: next.context_id })
+    } catch (error) {
+      setError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="stack">
+      <Card title={t('Context packet', 'Пакет контекста')}>
+        <form className="toolbar filters" onSubmit={(event) => void load(event, false)}>
+          <label>
+            {t('Context budget', 'Бюджет контекста')}
+            <input
+              type="number"
+              min="0"
+              max="100000"
+              required
+              value={budget}
+              onChange={(event) => setBudget(event.target.value)}
+            />
+          </label>
+          <button className="button primary" disabled={busy}>
+            {t('Prepare context', 'Подготовить контекст')}
+          </button>
+        </form>
+        <form className="toolbar filters" onSubmit={(event) => void load(event, true)}>
+          <label>
+            {t('Context ID', 'ID контекста')}
+            <input value={id} required maxLength={128} onChange={(event) => setId(event.target.value)} />
+          </label>
+          <button className="button" disabled={busy}>
+            {t('Inspect saved context', 'Проверить сохранённый контекст')}
+          </button>
+        </form>
+        {error !== undefined && <ErrorState t={t} error={error} />}
+      </Card>
+      {packet && (
+        <Card
+          title={t('Delivery and limits', 'Доставка и ограничения')}
+          aside={<span className="badge">{label(packet.delivery, t)}</span>}
+        >
+          <div className="parameter">
+            <span>{t('Estimated tokens / budget', 'Оценка токенов / бюджет')}</span>
+            <code>
+              {packet.estimated_tokens} / {packet.budget}
+            </code>
+          </div>
+          <div className="parameter">
+            <span>{t('Counting method', 'Метод подсчёта')}</span>
+            <code>{packet.counter}</code>
+          </div>
+          {packet.warnings.length > 0 && <p className="notice">{packet.warnings.join(' · ')}</p>}
+          {[
+            { name: t('Included', 'Включено'), values: packet.included },
+            { name: t('Skipped', 'Пропущено'), values: packet.skipped },
+          ].map((group) => (
+            <section key={group.name}>
+              <h3>
+                {group.name} ({group.values.length})
+              </h3>
+              {group.values.map((item) => (
+                <div className="parameter" key={`${item.entity_id}:${item.revision}`}>
+                  <code>
+                    {short(item.entity_id)} · r{item.revision}
+                  </code>
+                  <span>{item.reason}</span>
+                </div>
+              ))}
+            </section>
+          ))}
+          {packet.text && (
+            <>
+              <pre>{packet.text}</pre>
+              <button className="button" onClick={() => download('memrova-context.txt', packet.text!)}>
+                <ArrowDownToLine size={16} />
+                {t('Export context', 'Экспорт контекста')}
+              </button>
+            </>
+          )}
+        </Card>
+      )}
+    </div>
+  )
+}
+
+function Diagnostics(p: Props) {
+  const { t } = p
+  const data = useLoad(key(p), (signal) => read<Capabilities>(p, '/v1/capabilities', signal))
+  return (
+    <Card
+      title={t('Server capabilities', 'Возможности сервера')}
+      aside={
+        <button className="button" onClick={p.reload}>
+          {t('Refresh', 'Обновить')}
+        </button>
+      }
+    >
+      <Result {...data} p={p}>
+        {(value) => (
+          <>
+            <div className="parameter">
+              <span>{t('Protocol', 'Протокол')}</span>
+              <code>{value.protocol}</code>
+            </div>
+            <div className="parameter">
+              <span>FTS5</span>
+              <strong>{value.fts5 ? t('Available', 'Доступен') : t('Unavailable', 'Недоступен')}</strong>
+            </div>
+            <div className="parameter">
+              <span>sqlite-vec</span>
+              <code>{value.vectorVersion ?? t('Unavailable', 'Недоступен')}</code>
+            </div>
+            <div className="evidence">
+              {value.features.map((feature) => (
+                <span className="badge" key={feature}>
+                  <CircleDot size={13} />
+                  {feature}
+                </span>
+              ))}
+            </div>
+          </>
+        )}
+      </Result>
+    </Card>
+  )
+}
+
+function AnalyticsView(p: Props) {
+  const { t } = p
+  const data = useLoad(JSON.stringify([p.scope, p.refresh]), (signal) =>
+    read<Analytics>(p, url('analytics', { stream: p.scope }), signal),
+  )
+  const number = new Intl.NumberFormat(t('en', 'ru'))
+  const day = new Intl.DateTimeFormat(t('en', 'ru'), { dateStyle: 'medium', timeZone: 'UTC' })
+  const noData = t('No data', 'Нет данных')
+  const row = (name: string, value: number | null) => (
+    <div className="parameter" key={name}>
+      <span>{name}</span>
+      <strong>{value === null ? noData : number.format(value)}</strong>
+    </div>
+  )
+  const breakdown = (title: string, groups: Analytics['sources']) => (
+    <Card title={title}>
+      {groups.length ? (
+        <>
+          <p>
+            {t(
+              'Up to 12 groups by message count, including missing metadata.',
+              'До 12 групп по числу сообщений с учётом отсутствующих метаданных.',
+            )}
+          </p>
+          {groups.map((item) => (
+            <div className="parameter" key={JSON.stringify(item.name)}>
+              <span>{item.name ?? t('Unknown', 'Неизвестно')}</span>
+              <strong>{number.format(item.messages)}</strong>
+            </div>
+          ))}
+        </>
+      ) : (
+        <Empty title={t('No recorded messages', 'Нет сохранённых сообщений')} />
+      )}
+    </Card>
+  )
+  return (
+    <div className="stack">
+      <Result {...data} p={p}>
+        {(value) => (
+          <>
+            <Card
+              title={t('Stored history', 'Сохранённая история')}
+              aside={
+                <button className="button" onClick={p.reload}>
+                  {t('Refresh', 'Обновить')}
+                </button>
+              }
+            >
+              {row(t('Conversations', 'Диалоги'), value.totals.conversations)}
+              {row(t('Messages', 'Сообщения'), value.totals.messages)}
+              {row(t('Tool calls', 'Вызовы инструментов'), value.totals.tool_calls)}
+              {row(t('Tool results', 'Результаты инструментов'), value.totals.tool_results)}
+              {row(t('Messages without dates', 'Сообщения без даты'), value.totals.undated_messages)}
+            </Card>
+            {breakdown(t('Messages by harness', 'Сообщения по средам запуска'), value.sources)}
+            {breakdown(t('Messages by model', 'Сообщения по моделям'), value.models)}
+            <Card title={t('Daily activity (UTC)', 'Активность по дням (UTC)')}>
+              {value.activity.length ? (
+                <>
+                  <p>
+                    {t(
+                      'Latest 30 days with dated messages.',
+                      'До 30 последних дней с датированными сообщениями.',
+                    )}
+                  </p>
+                  {value.activity.map((item) => (
+                    <div className="record" key={item.day}>
+                      <div>
+                        <strong>
+                          <time dateTime={item.day}>{day.format(new Date(item.day))}</time>
+                        </strong>
+                        <small>
+                          {t('Messages', 'Сообщения')} · {number.format(item.messages)}
+                        </small>
+                      </div>
+                      <Evidence p={p} list={[item]} />
+                    </div>
+                  ))}
+                </>
+              ) : (
+                <Empty title={t('No dated activity', 'Нет датированной активности')} />
+              )}
+            </Card>
+            <Card
+              title={t('Context delivery', 'Доставка контекста')}
+              aside={
+                <button className="button" onClick={() => p.navigate('inspector')}>
+                  {t('Open inspector', 'Открыть инспектор')} <ArrowRight size={14} />
+                </button>
+              }
+            >
+              {row(t('Prepared', 'Подготовлено'), value.context.prepared)}
+              {row(t('Sent', 'Отправлено'), value.context.sent)}
+              {row(t('Acknowledged', 'Подтверждено'), value.context.acknowledged)}
+              {row(
+                t(
+                  'Estimated context tokens (UTF-8 upper bound)',
+                  'Оценка токенов контекста (верхняя граница по UTF-8)',
+                ),
+                value.context.estimated_tokens,
+              )}
+            </Card>
+            <Card title={t('Usage and storage', 'Расход и хранилище')}>
+              {row(t('Provider token usage', 'Расход токенов поставщика'), value.usage.provider_tokens)}
+              {row(t('Cost', 'Стоимость'), value.usage.cost)}
+              {row(t('Disk usage over time', 'История использования диска'), value.usage.storage_history)}
+            </Card>
+          </>
+        )}
+      </Result>
+    </div>
+  )
+}
+
+function Appearance({ t, settings, setSettings }: Props) {
+  return (
+    <Card title={t('Appearance', 'Внешний вид')}>
+      <div className="settings-grid">
+        <label>
+          {t('Language', 'Язык')}
+          <select
+            aria-label={t('Language', 'Язык')}
+            value={settings.language}
+            onChange={(event) =>
+              setSettings({ ...settings, language: event.target.value as SettingsValue['language'] })
+            }
+          >
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+          </select>
+        </label>
+        <label>
+          {t('Theme', 'Тема')}
+          <select
+            aria-label={t('Theme', 'Тема')}
+            value={settings.theme}
+            onChange={(event) =>
+              setSettings({ ...settings, theme: event.target.value as SettingsValue['theme'] })
+            }
+          >
+            <option value="dark">{t('Dark', 'Тёмная')}</option>
+            <option value="light">{t('Light', 'Светлая')}</option>
+            <option value="system">{t('System', 'Системная')}</option>
+          </select>
+        </label>
+        <label>
+          {t('Accent', 'Акцент')}
+          <select
+            aria-label={t('Accent', 'Акцент')}
+            value={settings.accent}
+            onChange={(event) =>
+              setSettings({ ...settings, accent: event.target.value as SettingsValue['accent'] })
+            }
+          >
+            <option value="violet">{t('Violet', 'Фиолетовый')}</option>
+            <option value="mint">{t('Mint', 'Мятный')}</option>
+            <option value="blue">{t('Blue', 'Синий')}</option>
+            <option value="amber">{t('Amber', 'Янтарный')}</option>
+          </select>
+        </label>
+        <label>
+          {t('Density', 'Плотность')}
+          <select
+            aria-label={t('Density', 'Плотность')}
+            value={settings.density}
+            onChange={(event) =>
+              setSettings({ ...settings, density: event.target.value as SettingsValue['density'] })
+            }
+          >
+            <option value="comfortable">{t('Comfortable', 'Обычная')}</option>
+            <option value="compact">{t('Compact', 'Компактная')}</option>
+          </select>
+        </label>
+      </div>
+      <button
+        className="button"
+        onClick={() =>
+          setSettings({
+            theme: 'dark',
+            accent: 'violet',
+            language: settings.language,
+            density: 'comfortable',
+          })
+        }
+      >
+        {t('Reset appearance', 'Сбросить внешний вид')}
+      </button>
+    </Card>
+  )
+}

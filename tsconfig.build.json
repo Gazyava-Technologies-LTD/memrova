@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "declaration": true },
+  "include": ["apps/cli/**/*.ts", "apps/daemon/**/*.ts", "apps/server/**/*.ts", "packages/**/*.ts"]
+}

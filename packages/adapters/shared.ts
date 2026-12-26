@@ -1,0 +1,169 @@
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { allowed, redact, type Policy } from './privacy.js'
+import { historySchema, slug, type HistoryMessage } from './schema.js'
+
+export type Accept = (message: HistoryMessage) => boolean | void
+export interface ImportOptions extends Policy {
+  path: string
+  importExisting?: boolean
+  since?: number
+}
+
+type Outcome = 'added' | 'known' | 'updated' | 'excluded' | 'errors'
+type Counts = Record<Outcome | 'read', number>
+const counts = (): Counts => ({ read: 0, added: 0, known: 0, updated: 0, excluded: 0, errors: 0 })
+export function report() {
+  return {
+    ...counts(),
+    bySourceRole: Object.create(null) as Record<string, Counts>,
+    from: null as string | null,
+    to: null as string | null,
+    outsideProject: 0,
+    attachmentsSkipped: 0,
+    stopped: null as null | 'unknown_format' | 'partial_line' | 'line_limit',
+  }
+}
+export type Report = ReturnType<typeof report>
+
+export function hash(...values: unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(values)).digest('hex')
+}
+
+export function prepareCache(db: DatabaseSync, options: ImportOptions) {
+  if (!slug.safeParse(options.profile).success || !options.project || !options.root) {
+    throw new Error('Provide an explicit profile name, project and local root')
+  }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS import_seen (
+      project TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, origin TEXT NOT NULL,
+      PRIMARY KEY (project, id, origin)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS import_denied (id TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE IF NOT EXISTS import_offsets (
+      source_key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, signature TEXT NOT NULL,
+      seq INTEGER NOT NULL, skip_partial INTEGER NOT NULL, context_pos INTEGER NOT NULL
+    ) STRICT;
+  `)
+}
+
+export function atomic(db: DatabaseSync, work: () => void) {
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    work()
+    db.exec('COMMIT')
+  } catch (error) {
+    if (db.isTransaction) db.exec('ROLLBACK')
+    throw error
+  }
+}
+
+export interface SourceRecord {
+  source: string
+  conversation: string
+  cwd: string
+  key: string
+  seq: number
+  time: unknown
+  role: string
+  kind: HistoryMessage['kind']
+  origin: HistoryMessage['origin_type']
+  text: string
+  branch?: string
+  model?: string
+  title?: string
+  parent?: string
+  skip?: boolean
+}
+
+export function canonicalSource(name: string) {
+  if (name === 'claude' || name === 'claude_code') return 'claude-code'
+  return name
+}
+
+function metadata(value: unknown) {
+  return typeof value === 'string' && !/[\u0000-\u001f]/.test(value) ? redact(value).slice(0, 512) : undefined
+}
+
+function timestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return
+  const raw = typeof value === 'string' && /^\d{10,13}$/.test(value) ? Number(value) : value
+  const date = new Date(typeof raw === 'number' && raw < 1e11 ? raw * 1000 : raw)
+  if (Number.isFinite(date.valueOf())) return date.toISOString()
+}
+
+// The sink must synchronously store the permitted message and enqueue it on
+// this same connection. No raw text, titles or local paths go into the ledger.
+export function ingest(
+  db: DatabaseSync,
+  options: ImportOptions,
+  row: SourceRecord,
+  result: Report,
+  accept: Accept,
+) {
+  const role = historySchema.shape.role.safeParse(row.role)
+  const source = slug.safeParse(canonicalSource(row.source))
+  const bucket = [source.success ? source.data : 'unknown', role.success ? role.data : 'unknown'].join(':')
+  const group = (result.bySourceRole[bucket] ??= counts())
+  const finish = (outcome: Outcome) => {
+    result.read++
+    result[outcome]++
+    group.read++
+    group[outcome]++
+  }
+  if (!source.success || !row.conversation || !row.key) return finish('errors')
+  const conversation_id = hash(source.data, options.profile, row.conversation)
+  const id = hash(conversation_id, row.key)
+  if (!allowed(options, row.cwd, row.conversation)) {
+    result.outsideProject++
+    // A project mismatch can be resolved later. A private interval must
+    // survive rotation, a second copy, and a later historical import.
+    if (options.paused || options.privateMode) {
+      db.prepare('INSERT OR IGNORE INTO import_denied VALUES (?)').run(id)
+    }
+    return finish('excluded')
+  }
+  if (
+    row.skip ||
+    !row.text.trim() ||
+    /<memrova-(?:context|internal)\b/i.test(row.text) ||
+    db.prepare('SELECT 1 FROM import_denied WHERE id=?').get(id)
+  )
+    return finish('excluded')
+  const parsed = historySchema.safeParse({
+    id,
+    conversation_id,
+    source: source.data,
+    profile: options.profile,
+    native_id: hash(row.conversation),
+    native_key: hash(row.key),
+    seq: row.seq,
+    role: row.role,
+    kind: row.kind,
+    occurred_at: timestamp(row.time),
+    redacted_text: redact(row.text),
+    origin_type: row.origin,
+    branch: metadata(row.branch),
+    model: metadata(row.model),
+    title: metadata(row.title),
+    parent_id: row.parent ? hash(conversation_id, row.parent) : undefined,
+  })
+  if (!parsed.success) return finish('errors')
+  const value = parsed.data
+  if (options.since !== undefined && Date.parse(value.occurred_at) < options.since) return finish('excluded')
+  if (!result.from || result.from > value.occurred_at) result.from = value.occurred_at
+  if (!result.to || result.to < value.occurred_at) result.to = value.occurred_at
+  const digest = hash(value.role, value.redacted_text)
+  const known = db
+    .prepare('SELECT digest, origin FROM import_seen WHERE project=? AND id=?')
+    .all(options.project, id)
+  const same = known.some((prev) => prev.digest === digest)
+  if (!same && accept(value) === false) return finish('excluded')
+  db.prepare('INSERT OR REPLACE INTO import_seen VALUES (?, ?, ?, ?)').run(
+    options.project,
+    id,
+    digest,
+    row.origin,
+  )
+  finish(same ? 'known' : known.length ? 'updated' : 'added')
+}

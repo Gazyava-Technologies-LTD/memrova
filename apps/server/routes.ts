@@ -1,0 +1,209 @@
+import { analytics } from './analytics.js'
+import { openapi, searchRequest, contextRequest } from '../../packages/core/openapi.js'
+import { workers } from './workers.js'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { DatabaseSync } from 'node:sqlite'
+import { statfsSync } from 'node:fs'
+import { z } from 'zod'
+import { createHash } from 'node:crypto'
+import { connect, file, validProject } from '../../packages/database/index.js'
+import { searchMessages } from '../../packages/database/messages.js'
+import {
+  SyncError,
+  applyOwner,
+  applyDevice,
+  resolve,
+  push,
+  pull,
+  deleteEntity,
+  previewDeletion,
+  operationSchema,
+  streamSchema,
+} from '../../packages/sync/index.js'
+import { idSchema } from '../../packages/sync/protocol.js'
+import {
+  localConcepts,
+  contextInput,
+  prepareContext,
+  searchInput,
+  searchMemories,
+  getHandoffs,
+  inspectContext,
+  markDelivery,
+} from '../../packages/memory/index.js'
+import { verify } from './auth.js'
+
+const target = z.object({ stream: streamSchema })
+const deletion = target.extend({ entity_id: idSchema }).strict()
+const page = target
+  .extend({
+    limit: z.coerce.number().int().min(1).max(100).default(25),
+    cursor: z.string().max(512).optional(),
+  })
+  .strict()
+const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+export function routes(
+  app: FastifyInstance,
+  home: string,
+  global: DatabaseSync,
+  identity: (req: FastifyRequest) => string,
+  owner: (req: FastifyRequest) => void,
+  notify: (stream: string) => void,
+  limit: (ip: string) => void,
+  mirror?: () => void,
+) {
+  const open = new Map<string, DatabaseSync>()
+  app.addHook('onClose', async () => {
+    for (const db of open.values()) db.close()
+  })
+  function database(stream: string) {
+    if (stream === 'global') return global
+    const id = stream.slice(8)
+    if (!validProject.test(id) || !global.prepare('SELECT 1 FROM projects WHERE id=?').get(id))
+      throw new SyncError(404, 'unknown_project')
+    if (!open.has(id)) open.set(id, connect(file(home, id)).db)
+    return open.get(id)!
+  }
+  workers(app, home, global, database, identity, owner)
+  function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
+    const { bavail, bsize } = statfsSync(home)
+    if (bavail * bsize < 16 * 1024 * 1024) throw new SyncError(503, 'storage_reserve')
+    const result = fn(database(stream))
+    notify(stream)
+    return result
+  }
+  app.get('/v1/analytics', async (req) => {
+    owner(req)
+    const { stream } = target.strict().parse(req.query)
+    return analytics(database(stream), stream)
+  })
+  app.get('/v1/openapi.json', async () => openapi())
+  app.post('/v1/sync/push', async (req) => {
+    const { stream } = target.parse(req.body)
+    return write(stream, (db) => push(db, identity(req), req.body))
+  })
+  app.get('/v1/sync/pull', async (req) => pull(database(target.parse(req.query).stream), req.query))
+  app.post('/v1/search', async (req) => {
+    const { stream, ...scope } = searchRequest.parse(req.body)
+    const db = database(stream)
+    return {
+      messages: scope.query ? searchMessages(db, scope.query, scope.limit, stream) : [],
+      memories: searchMemories(db, stream, { ...scope, device: identity(req) }, localConcepts),
+    }
+  })
+  app.post('/v1/context', async (req, reply) => {
+    const { stream, ...scope } = contextRequest.parse(req.body)
+    const db = database(stream)
+    const packet = prepareContext(db, stream, { ...scope, device: identity(req) }, localConcepts)
+    reply.raw.once('finish', () => {
+      if (db.isOpen) markDelivery(db, packet.context_id, 'sent')
+    })
+    return packet
+  })
+  app.get('/v1/context/:id', async (req) => {
+    const { id } = z.object({ id: z.uuid() }).parse(req.params)
+    const stream = target.strict().parse(req.query).stream
+    const result = inspectContext(database(stream), id)
+    if (!result || result.stream !== stream) throw new SyncError(404, 'unknown_context')
+    return result
+  })
+  app.get('/v1/handoffs', async (req) => {
+    const { stream, ...scope } = target
+      .extend({ branch: z.string(), task_id: idSchema.optional(), worktree: z.string().optional() })
+      .strict()
+      .parse(req.query)
+    return getHandoffs(database(stream), stream, scope)
+  })
+  function save(req: FastifyRequest, type: string) {
+    const { stream, ...fields } = z.record(z.string(), z.unknown()).parse(req.body)
+    const op = operationSchema.parse({ ...fields, type })
+    const name = streamSchema.parse(stream)
+    const author = identity(req)
+    return write(name, (db) =>
+      author === 'owner' ? applyOwner(db, name, op) : applyDevice(db, name, op, author),
+    )
+  }
+  app.post('/v1/handoffs', async (req) => save(req, 'handoff.save'))
+  app.post('/v1/memories', async (req) => save(req, 'memory.create'))
+  app.patch('/v1/memories/:id', async (req) => {
+    const { id } = z.object({ id: idSchema }).parse(req.params)
+    const { entity_id, base_rev } = z
+      .object({ entity_id: idSchema, base_rev: z.int().positive() })
+      .parse(req.body)
+    if (entity_id !== id || req.headers['if-match'] !== '"' + base_rev + '"')
+      throw new SyncError(412, 'revision_required')
+    return save(req, 'memory.update')
+  })
+  app.post('/v1/conflicts/:id/resolve', async (req) => {
+    owner(req)
+    const { id } = z.object({ id: idSchema }).parse(req.params)
+    const { stream, ...op } = target.loose().parse(req.body)
+    return write(stream, (db) => resolve(db, stream, id, op))
+  })
+  app.post('/v1/deletions/preview', async (req) => {
+    const { stream, entity_id } = deletion.parse(req.body)
+    const ids = previewDeletion(database(stream), stream, entity_id)
+    return { ids, confirmation: hash([stream, entity_id, ids]) }
+  })
+  app.post('/v1/deletions/confirm', async (req) => {
+    owner(req)
+    limit(req.ip)
+    const { stream, entity_id, password, confirmation } = deletion
+      .extend({ password: z.string().max(512), confirmation: z.string() })
+      .parse(req.body)
+    if (!(await verify(global, password))) throw new SyncError(401, 'unauthorized')
+    const db = database(stream)
+    if (hash([stream, entity_id, previewDeletion(db, stream, entity_id)]) !== confirmation)
+      throw new SyncError(409, 'preview_changed')
+    const result = deleteEntity(db, stream, entity_id)
+    // The local barrier remains authoritative even if independent storage is down.
+    try {
+      mirror?.()
+    } catch {
+      throw new SyncError(503, 'deletion_journal_pending')
+    } finally {
+      notify(stream)
+    }
+    return result
+  })
+  for (const route of ['/v1/conversations', '/v1/conversations/:id/messages', '/v1/memories/:id/versions']) {
+    app.get(route, async (req) => {
+      const { stream, limit, cursor } = page.parse(req.query)
+      const db = database(stream)
+      const id = z.object({ id: idSchema.optional() }).parse(req.params).id
+      const queryKey = hash([route, stream, id])
+      let offset = 0
+      if (cursor) {
+        try {
+          const obj = JSON.parse(Buffer.from(cursor, 'base64url').toString())
+          if (obj.key !== queryKey) throw Error()
+          offset = z.int().nonnegative().parse(obj.offset)
+        } catch {
+          throw new SyncError(400, 'invalid_cursor')
+        }
+      }
+      const rows = !id
+        ? db
+            .prepare(
+              'SELECT conversation_id,count(*) messages FROM messages WHERE stream=? GROUP BY conversation_id ORDER BY conversation_id LIMIT ? OFFSET ?',
+            )
+            .all(stream, limit + 1, offset)
+        : db
+            .prepare(
+              route.endsWith('/versions')
+                ? "SELECT * FROM sync_revisions WHERE stream=? AND entity_id=? AND kind='memory' ORDER BY revision LIMIT ? OFFSET ?"
+                : 'SELECT * FROM messages WHERE stream=? AND conversation_id=? ORDER BY seq,id LIMIT ? OFFSET ?',
+            )
+            .all(stream, id, limit + 1, offset)
+      return {
+        items: rows
+          .slice(0, limit)
+          .map((r) => (r.payload ? { ...r, payload: JSON.parse(String(r.payload)) } : r)),
+        cursor:
+          rows.length > limit
+            ? Buffer.from(JSON.stringify({ key: queryKey, offset: offset + limit })).toString('base64url')
+            : null,
+      }
+    })
+  }
+}

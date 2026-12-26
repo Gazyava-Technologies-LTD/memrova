@@ -1,0 +1,255 @@
+import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { object } from './records.js'
+import {
+  atomic,
+  ingest,
+  prepareCache,
+  report,
+  type Accept,
+  type ImportOptions,
+  type Report,
+  type SourceRecord,
+} from './shared.js'
+
+export interface ExportOptions extends ImportOptions {
+  source: 'generic' | 'chatgpt-web' | 'claude-web'
+}
+
+type ExportRecord = Omit<SourceRecord, 'source' | 'origin' | 'kind' | 'cwd'> & {
+  cwd?: string
+}
+
+const decoder = new TextDecoder('utf-8', { fatal: true })
+const maxBytes = 64 * 1024 * 1024
+const maxLine = 4 * 1024 * 1024
+
+function snapshot(path: string) {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile() || info.size > maxBytes) throw new Error('Expected a bounded export file')
+    const data = Buffer.alloc(info.size)
+    for (let offset = 0; offset < data.length; ) {
+      const count = readSync(fd, data, offset, data.length - offset, offset)
+      if (!count) throw new Error('Export changed during read')
+      offset += count
+    }
+    const after = fstatSync(fd)
+    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs)
+      throw new Error('Export changed during read')
+    return data
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function array(value: unknown): unknown[] {
+  if (!Array.isArray(value)) throw new Error('Expected array')
+  return value
+}
+
+function required(value: unknown) {
+  if (typeof value !== 'string' || value.length === 0) throw new Error('Expected string')
+  return value
+}
+
+function text(value: unknown) {
+  if (typeof value !== 'string') throw new Error('Expected message text')
+  return value
+}
+
+function optional(value: unknown) {
+  return typeof value === 'string' ? value : undefined
+}
+
+class LineLimit extends Error {}
+
+function* generic(data: Buffer): Generator<ExportRecord> {
+  let seq = 0
+  for (let start = 0; start < data.length; ) {
+    const next = data.indexOf(10, start)
+    const end = next === -1 ? data.length : next
+    if (end - start > maxLine) throw new LineLimit()
+    const line = decoder.decode(data.subarray(start, end)).trim()
+    start = end + 1
+    if (!line) continue
+    const row = object(JSON.parse(line))
+    if (row.version !== 1) throw new Error('Unknown export record version')
+    yield {
+      conversation: required(row.conversation_id),
+      key: required(row.message_id),
+      role: required(row.role),
+      time: row.timestamp,
+      text: text(row.text),
+      cwd: row.cwd === undefined ? undefined : required(row.cwd),
+      parent: optional(row.parent_id),
+      title: optional(row.title),
+      model: optional(row.model),
+      branch: optional(row.branch),
+      seq: typeof row.seq === 'number' ? row.seq : seq,
+    }
+    seq++
+  }
+}
+
+function* chatgpt(data: unknown, result: Report): Generator<ExportRecord> {
+  for (const raw of array(data)) {
+    const entry = object(raw)
+    const conversation = required(entry.conversation_id ?? entry.id)
+    const mapping = object(entry.mapping)
+    if (entry.current_node === null) continue
+    const visited = new Set<string>()
+    const path: string[] = []
+    for (let key: string | undefined = required(entry.current_node); key; ) {
+      if (visited.has(key) || !Object.hasOwn(mapping, key)) throw new Error('Invalid conversation tree')
+      visited.add(key)
+      path.push(key)
+      const node = object(mapping[key])
+      key = node.parent === null ? undefined : required(node.parent)
+    }
+    let parent: string | undefined
+    let seq = 0
+    for (const key of path.reverse()) {
+      const rawMessage = object(mapping[key]).message
+      if (rawMessage === null) continue
+      const message = object(rawMessage)
+      const role = object(message.author).role
+      if (role !== 'user' && role !== 'assistant') continue
+      const metadata = message.metadata == null ? {} : object(message.metadata)
+      if (
+        metadata.is_visually_hidden_from_conversation ||
+        metadata.is_user_system_message ||
+        (message.recipient != null && message.recipient !== 'all')
+      )
+        continue
+      const content = object(message.content)
+      if (content.content_type !== 'text' && content.content_type !== 'multimodal_text') {
+        result.attachmentsSkipped++
+        continue
+      }
+      if (Array.isArray(metadata.attachments)) result.attachmentsSkipped += metadata.attachments.length
+      const parts: string[] = []
+      for (const part of array(content.parts)) {
+        if (typeof part === 'string') parts.push(part)
+        else result.attachmentsSkipped++
+      }
+      const text = parts.join('\n')
+      if (!text.trim()) continue
+      yield {
+        conversation,
+        key,
+        role,
+        time: message.create_time,
+        text,
+        seq: seq++,
+        parent,
+        title: optional(entry.title),
+        model: optional(metadata.model_slug),
+      }
+      parent = key
+    }
+  }
+}
+
+function* claude(data: unknown, result: Report): Generator<ExportRecord> {
+  for (const raw of array(data)) {
+    const entry = object(raw)
+    const conversation = required(entry.uuid)
+    let parent: string | undefined
+    let seq = 0
+    for (const rawMessage of array(entry.chat_messages)) {
+      const message = object(rawMessage)
+      const key = required(message.uuid)
+      const role = message.sender === 'human' ? 'user' : message.sender
+      if (role !== 'user' && role !== 'assistant') continue
+      for (const list of [message.attachments, message.files]) {
+        if (Array.isArray(list)) result.attachmentsSkipped += list.length
+      }
+      const parts: string[] = []
+      if (message.content === undefined) {
+        parts.push(text(message.text))
+      } else {
+        for (const item of array(message.content)) {
+          const block = object(item)
+          if (block.type === 'text') parts.push(text(block.text))
+          else result.attachmentsSkipped++
+        }
+      }
+      const body = parts.join('\n')
+      if (!body.trim()) continue
+      yield {
+        conversation,
+        key,
+        role,
+        time: message.created_at,
+        text: body,
+        seq: seq++,
+        parent,
+        title: optional(entry.name),
+      }
+      parent = key
+    }
+  }
+}
+
+function* records(data: Buffer, source: ExportOptions['source'], result: Report) {
+  if (source === 'generic') yield* generic(data)
+  else {
+    const payload: unknown = JSON.parse(decoder.decode(data))
+    yield* source === 'chatgpt-web' ? chatgpt(payload, result) : claude(payload, result)
+  }
+}
+
+export function importExport(db: DatabaseSync, options: ExportOptions, accept: Accept) {
+  if (options.importExisting !== true) throw new RangeError('Existing history import requires explicit consent')
+  if (!['generic', 'chatgpt-web', 'claude-web'].includes(options.source))
+    throw new RangeError('Unsupported export source')
+  if (!isAbsolute(options.root) || !statSync(options.root, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new RangeError('Provide an existing local project directory')
+  }
+  prepareCache(db, options)
+  let data: Buffer
+  try {
+    data = snapshot(options.path)
+  } catch {
+    throw new RangeError('Cannot read export file. Choose an uncompressed file up to 64 MiB')
+  }
+  const result = report()
+  const stream = records(data, options.source, result)
+  for (;;) {
+    const batch: ExportRecord[] = []
+    try {
+      while (batch.length < 128) {
+        const item = stream.next()
+        if (item.done) break
+        batch.push(item.value)
+      }
+    } catch (error) {
+      result.read++
+      result.errors++
+      result.stopped = error instanceof LineLimit ? 'line_limit' : 'unknown_format'
+    }
+    if (batch.length) {
+      atomic(db, () => {
+        for (const row of batch) {
+          ingest(
+            db,
+            options,
+            {
+              ...row,
+              source: options.source,
+              cwd: row.cwd ?? options.root,
+              kind: row.role === 'tool' ? 'tool_result' : 'text',
+              origin: 'export',
+            },
+            result,
+            accept,
+          )
+        }
+      })
+    }
+    if (batch.length < 128) return result
+  }
+}

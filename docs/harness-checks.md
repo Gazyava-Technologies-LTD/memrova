@@ -1,0 +1,39 @@
+# Local history compatibility
+
+Checked on 2026-12-26 with Linux x64 and Node 24.22.3. Only synthetic sessions were used. No account, model request, subscription, chat database migration or live registration was needed.
+
+| Component | Evidence | Limit |
+| --- | --- | --- |
+| Codex CLI 0.172.0-alpha.2 | Official `codex app-server generate-ts` declarations for `ResponseItem` and `ContentItem` matched the message block types. The CLI classified the fixture as eligible in a dry run of `migrate-rollouts`. Memrova read both records. | The dry run processed zero bytes. This checks legacy rollout discovery only. No claim about native paginated history or automatic injection. |
+| Claude Code 2.1.358 | Isolated Linux CLI version and help. Official Claude Agent SDK 0.3.358 documentation in `sdk.d.ts` describes JSONL parent links and `getSessionMessages`. Both SDK and adapter read both records in the synthetic transcript. | The fixture was generated locally. Claude Code did not generate the conversation. |
+| Antigravity CLI 1.6.4 | Isolated Linux CLI version, help, native MCP configuration commands and [registration probe](registration.md). | The saved conversation list provides metadata. Transcript fields, stable IDs and hook timing remain unverified. No native collector. |
+
+The network returned HTTP 403 for [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works.md) and [Antigravity](https://antigravity.google/docs/agent). Recheck the online contracts and real, authorized client output before any broader compatibility claim. These checks do not establish T03 or T04.
+
+The Antigravity team [describes passive transcript reading and hook metadata](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602) and cautions that internal log formats can change. Interactive ACP session loading has side effects. An authenticated interactive session and a version-specific synthetic transcript are still needed to verify the history adapter. No internal service or account credential files were accessed.
+
+## Reproduce
+
+Run from the repository after installing the locked workspace dependencies. The optional last three commands require the exact Codex version and a new empty directory on Linux x64. No inference takes place.
+
+```bash
+pnpm exec vitest run tests/history*.test.ts
+pnpm build
+sandbox=$(mktemp -d)
+npm install --prefix "$sandbox" --ignore-scripts --no-fund --no-audit @anthropic-ai/claude-code@2.1.358 @anthropic-ai/claude-agent-sdk@0.3.358
+node tests/history-harness.mjs "$sandbox"
+```
+
+Codex may warn about skipping helper aliases under the temporary directory. The test only inspects the designated synthetic thread without applying any migration. No installed profile is needed.
+
+## Collection contract
+
+Use an explicit local root, an opaque project ID and a nonsecret profile alias. Use a distinct alias for each account. The server can read shared data. Keep highly sensitive work out of collection entirely. Secret detection is best effort. A pause only covers records the collector observes while paused. Third-party logs are unchanged.
+
+- `scanLog` checkpoints complete JSONL lines. `scanProfile` walks `sessions` and `archived_sessions` for Codex or `projects` for Claude Code. `watchProfile` adds file notifications and periodic reconciliation. Each job requires a synchronous sink on the same cache connection, normally `enqueueMessage`.
+- By default a first scan establishes a baseline. Newly discovered profile files also use event timestamps to exclude older records, so clock skew can affect selection. Set `importExisting: true` only with consent. A fresh replay of previously scanned lines requires `rescan: true` as well. Denied private IDs persist. Keep collection running during private intervals.
+- The collector checks directory containment, exclusions and deny patterns in `.memoryignore` from the project root through the event working directory. Unknown roots are excluded and counted. Negation is unsupported and fails closed. Attachments and opaque tool arguments are skipped. Message text is limited to 65,536 characters, lines to 4 MiB, compressed files to 64 MiB and uncompressed archive contents to 128 MiB. Gzip and Zstandard are supported.
+- Unknown entries stop that source at its checkpoint. Other files continue. Diagnostic counters never include raw lines. Append-only rotation detection samples the first and last 4 KiB of the consumed prefix. In-place changes outside those samples require an explicit replay. Without a stable native key, deduplication is limited to the same sequence, timestamp, role and text.
+- `previewLegacy` and `importLegacy` use a read-only SQLite connection and the backup API. The temporary unfiltered snapshot is sensitive. Use a protected local temporary directory with enough disk space. Normal completion and caught failures clean it up. After abrupt termination, check for leftover `memrova-legacy-*` directories. Import needs explicit consent. Rows in unknown projects require follow-up mapping. Reconciliation counts and ISO date bounds are returned per run. A matching native ID and key permit deduplication across logs and a snapshot.
+
+The automated tests cover subsets of T02, T05 and T08, including WAL snapshots, source and role counts, filtered FTS, retry after insertion failure, and blocked socket/fetch calls during local collection. They do not prove application-wide network isolation, every active log format or every platform.

@@ -1,0 +1,46 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { strict as assert } from 'node:assert'
+const destination = mkdtempSync(join(tmpdir(), 'memrova-pack-'))
+try {
+  const [archive] = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [process.env.npm_execpath, 'pack', '--json', '--pack-destination', destination],
+      { encoding: 'utf8' },
+    ),
+  )
+  const files = archive.files.map((file) => file.path)
+  assert.equal(
+    files.filter((path) => /^dist\/apps\/web\/dist\/assets\/index-.*\.js$/.test(path)).length,
+    1,
+    'Stale web assets',
+  )
+  for (const path of files)
+    assert.match(
+      path,
+      /^(?:package\.json|LICENSE|(?:SECURITY|CHANGELOG|ROADMAP)\.md|docs\/(?:[\w-]+\.md|images\/overview\.png)|README(?:\.ru)?\.md|skills\/memrova\/SKILL\.md|dist\/(?:apps|packages)\/[\w./-]+\.(?:js|ts|svg|html|css|webmanifest))$/,
+    )
+  for (const required of [
+    'LICENSE',
+    'skills/memrova/SKILL.md',
+    'dist/apps/cli/index.js',
+    'dist/packages/sdk/index.d.ts',
+    'dist/apps/web/dist/index.html',
+  ])
+    assert(files.includes(required), required)
+  const bytes = readFileSync(join(destination, archive.filename))
+  console.log(
+    JSON.stringify({
+      name: archive.filename,
+      files: files.length,
+      size: bytes.length,
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    }),
+  )
+} finally {
+  rmSync(destination, { recursive: true, force: true })
+}

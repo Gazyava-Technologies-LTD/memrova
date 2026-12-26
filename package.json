@@ -1,0 +1,60 @@
+{
+  "name": "memrova",
+  "description": "One memory. Every agent.",
+  "author": "Gazyava Technologies LTD",
+  "license": "Apache-2.0",
+  "private": true,
+  "version": "0.1.0-alpha.0",
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": {
+    "node": "24.22.3"
+  },
+  "bin": {
+    "memrova": "./dist/apps/cli/index.js"
+  },
+  "files": [
+    "dist/apps",
+    "dist/packages",
+    "README.ru.md",
+    "skills",
+    "docs/*.md",
+    "docs/images/overview.png",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "ROADMAP.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "memrova": "node dist/apps/cli/index.js",
+    "check": "pnpm typecheck && pnpm build && pnpm test && pnpm build:web && node tests/web-auth.mjs",
+    "build:web": "pnpm --filter @memrova/web build && node -e \"const fs=require('node:fs');fs.rmSync('dist/apps/web/dist',{recursive:true,force:true});fs.cpSync('apps/web/dist','dist/apps/web/dist',{recursive:true})\"",
+    "benchmark": "node tests/scale.mjs",
+    "test:browser": "node tests/web-panel.mjs && node tests/site.mjs",
+    "check:pack": "node tests/pack.mjs"
+  },
+  "dependencies": {
+    "@inquirer/password": "7.0.3",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "2.1.3",
+    "fastify": "5.12.10",
+    "zod": "4.6.7"
+  },
+  "optionalDependencies": {
+    "sqlite-vec": "0.1.9"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "prettier": "3.7.4",
+    "typescript": "5.9.3",
+    "vitest": "5.1.2"
+  },
+  "exports": {
+    "./sdk": {
+      "types": "./dist/packages/sdk/index.d.ts",
+      "import": "./dist/packages/sdk/index.js"
+    }
+  }
+}

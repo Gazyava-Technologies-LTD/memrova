@@ -1,0 +1,58 @@
+import { it, expect } from 'vitest'
+import { randomUUID, createHmac } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { migrate, file, connect } from '../packages/database/index.js'
+import { replyTo, bot, validateMiniApp } from '../apps/server/telegram.js'
+import { redeem } from '../apps/server/tickets.js'
+
+it('accepts fresh owner messages and Mini App data only once, without network access', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'memrova-bot-'))
+  migrate(home)
+  const { db } = connect(file(home))
+  const config = { owner: 123, token: randomUUID(), url: 'https://synthetic.invalid' }
+  const now = Date.now()
+  const message = {
+    date: Math.floor(now / 1000),
+    from: { id: 123 },
+    chat: { type: 'private', id: 123 },
+    text: '/login',
+  }
+  const input = { update_id: 1, message }
+  try {
+    expect(replyTo(db, config, { ...input, message: { ...message, from: { id: 321 } } }, now)).toBeUndefined()
+    expect(
+      replyTo(db, config, { ...input, message: { ...message, chat: { type: 'group', id: 123 } } }, now),
+    ).toBeUndefined()
+    const issue = () => replyTo(db, config, input, now)!.split('#login=')[1]
+    const ticket = issue()
+    expect(redeem(db, ticket, now)).toBe(true)
+    expect(redeem(db, ticket, now)).toBe(false)
+    expect(redeem(db, issue(), now + 60000)).toBe(false)
+    const user = JSON.stringify({ id: 123 })
+    const key = createHmac('sha256', 'WebAppData').update(config.token).digest()
+    const hash = createHmac('sha256', key)
+      .update('auth_date=' + message.date + '\nuser=' + user)
+      .digest('hex')
+    const data = new URLSearchParams({ user, auth_date: String(message.date), hash }).toString()
+    expect(validateMiniApp(db, { ...config, owner: 321 }, data, now)).toBe(false)
+    expect(validateMiniApp(db, config, data, now + 60000)).toBe(false)
+    expect(validateMiniApp(db, config, data, now)).toBe(true)
+    expect(validateMiniApp(db, config, data, now)).toBe(false)
+    let called = 0
+    const stop = bot(db, config, async () => {
+      called++
+      throw Error()
+    })
+    await new Promise((resolve) => setImmediate(resolve))
+    stop()
+    expect(called).toBe(1)
+    expect(replyTo(db, config, { ...input, message: { ...message, text: '/status' } }, now)).toContain(
+      'online',
+    )
+  } finally {
+    db.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+})

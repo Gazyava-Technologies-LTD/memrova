@@ -1,0 +1,30 @@
+# Integration discovery
+
+Run `memrova integrations list` to see the integration matrix and command candidates on this machine. Add `--json` for compact JSON.
+
+Discovery checks file metadata for known command names in absolute `PATH` entries. On Windows it checks drive-qualified entries and `.exe`, `.com`, `.cmd` and `.bat` suffixes. It ignores empty and relative entries, so it does not search the working directory implicitly. It does not execute programs, inspect profile contents, connect to clients, or report filesystem paths. Version and configuration checks need a separate, isolated run.
+
+| Discovery status | Meaning |
+| --- | --- |
+| `candidate_found` | The report includes the command name. The file may be an alias, wrapper or another program with the same name. |
+| `not_detected` | No candidate was found in the searched entries. Apps installed outside `PATH` can still be available. |
+| `inspection_incomplete` | No candidate was found and at least one path probe failed with an unexpected error. |
+| `not_applicable` | The generic integration needs a separate MCP client of your choice. |
+
+`installation.version` is `null` because the command does not launch a version probe. `testedVersion` identifies the harness release associated with earlier synthetic tests. Profiles are `not_checked` for native clients and `not_applicable` for the generic integration.
+
+## Compatibility matrix
+
+The results below describe the repository’s evidence. The checked harness versions ran on Linux x64 using Node 24.22.3 and synthetic data. A capability is `verified` only for the test described in its evidence, `limited` when only part of the capability was exercised, `unsupported` when Memrova lacks the stated implementation, and `unverified` where the repository has no qualifying check.
+
+| Harness | PATH candidates | Native history | MCP | Skills | Startup hook | Evidence and documentation |
+| --- | --- | --- | --- | --- | --- | --- |
+| Codex `0.172.0-alpha.2` | `codex` | Limited to synthetic legacy rollouts | Verified registration and stdio handshake | Verified native listing | Limited to native listing and direct hook probe | [History checks](harness-checks.md) · [Registration checks](registration.md) · [Codex configuration](https://developers.openai.com/codex/config-reference/) |
+| Claude Code `2.1.358` | `claude` | Limited to synthetic JSONL | Verified registration and stdio handshake | Limited to registration | Limited to registration and direct hook probe | [History checks](harness-checks.md) · [Registration checks](registration.md) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
+| Antigravity CLI `1.6.4` | `agy`, `antigravity` | No built-in collector | Limited to native listing and independent stdio probe | Unverified | Unverified | [CLI checks](harness-checks.md) · [Registration](registration.md) · [Antigravity CLI](https://antigravity.google/docs/cli/overview) |
+| Cursor | `cursor`, `cursor-agent`, `agent` | No built-in collector | Unverified | Unverified | Unverified | [Cursor documentation](https://cursor.com/docs/) |
+| OpenCode | `opencode` | No built-in collector | Unverified | Unverified | Unverified | [OpenCode documentation](https://opencode.ai/docs/) |
+| Gemini CLI | `gemini` | No built-in collector | Unverified | Unverified | Unverified | [Gemini CLI documentation](https://geminicli.com/docs/) |
+| Generic | — | Unverified | Verified with a synthetic stdio client | Portable skill available | Unverified | [Stdio test](../tests/mcp.test.ts) · [Skill](../skills/memrova/SKILL.md) · [MCP specification](https://modelcontextprotocol.io/specification/) |
+
+Completion hooks, plugins, attachments, usage metadata and delivery acknowledgment are unverified across this matrix. Automatic context delivery in native sessions remains unverified. For Codex and Claude Code, use the registration guide to inspect a selected test profile explicitly. The generic MCP client can request saved context with `context_get`. [Local harness registration](registration.md)

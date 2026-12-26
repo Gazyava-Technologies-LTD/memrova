@@ -1,0 +1,20 @@
+services:
+  memrova:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    init: true
+    command: ["server","start","--web","--host","0.0.0.0","--key","/tls/key.pem","--cert","/tls/cert.pem"]
+    ports:
+      - "127.0.0.1:3917:3917"
+    volumes:
+      - data:/data
+      - ./tls:/tls:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  data:

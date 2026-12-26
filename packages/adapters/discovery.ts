@@ -1,0 +1,143 @@
+import { constants } from 'node:fs'
+import { access, stat } from 'node:fs/promises'
+import { delimiter, isAbsolute, join } from 'node:path'
+
+const capabilityNames = [
+  'history', 'mcp', 'skills', 'startupHook', 'completionHook', 'plugins',
+  'attachments', 'usageMetadata', 'deliveryAcknowledgment',
+] as const
+
+type Capability = (typeof capabilityNames)[number]
+
+type Evidence = {
+  status: 'verified' | 'limited' | 'unsupported' | 'unverified'
+  detail?: string
+  reference?: string
+}
+
+type Harness = {
+  id: string
+  name: string
+  commands: readonly string[]
+  documentation: string
+  testedVersion?: string
+  evidence?: Partial<Record<Capability, Evidence>>
+}
+
+const history = 'docs/harness-checks.md'
+const registration = 'docs/registration.md'
+const noCollector: Evidence = {
+  status: 'unsupported',
+  detail: 'Memrova has no built-in collector for this harness’s native history.',
+}
+
+const harnesses: readonly Harness[] = [
+  {
+    id: 'codex', name: 'Codex', commands: ['codex'],
+    documentation: 'https://developers.openai.com/codex/config-reference/',
+    testedVersion: '0.172.0-alpha.2',
+    evidence: {
+      history: { status: 'limited', detail: 'Synthetic legacy rollout only.', reference: history },
+      mcp: { status: 'verified', detail: 'Native registration and local stdio handshake.', reference: registration },
+      skills: { status: 'verified', detail: 'Native skill listing in an isolated profile.', reference: registration },
+      startupHook: { status: 'limited', detail: 'Native listing and standalone hook probe. Native execution requires trust and is unverified.', reference: registration },
+    },
+  },
+  {
+    id: 'claude-code', name: 'Claude Code', commands: ['claude'],
+    documentation: 'https://code.claude.com/docs/en/hooks',
+    testedVersion: '2.1.358',
+    evidence: {
+      history: { status: 'limited', detail: 'Synthetic JSONL transcript compared with the Agent SDK.', reference: history },
+      mcp: { status: 'verified', detail: 'Native registration and local stdio handshake.', reference: registration },
+      skills: { status: 'limited', detail: 'Registration writes the skill. Native discovery is unverified.', reference: registration },
+      startupHook: { status: 'limited', detail: 'Isolated registration and standalone hook probe. Native execution is unverified.', reference: registration },
+    },
+  },
+  {
+    id: 'antigravity', name: 'Antigravity', commands: ['agy', 'antigravity'],
+    documentation: 'https://antigravity.google/docs/cli/overview', testedVersion: '1.6.4',
+    evidence: {
+      history: noCollector,
+      mcp: { status: 'limited', detail: 'Native configuration listing and standalone stdio probe. Native tool calls are unverified.', reference: registration },
+    },
+  },
+  {
+    id: 'cursor', name: 'Cursor', commands: ['cursor', 'cursor-agent', 'agent'],
+    documentation: 'https://cursor.com/docs/', evidence: { history: noCollector },
+  },
+  {
+    id: 'opencode', name: 'OpenCode', commands: ['opencode'],
+    documentation: 'https://opencode.ai/docs/', evidence: { history: noCollector },
+  },
+  {
+    id: 'gemini-cli', name: 'Gemini CLI', commands: ['gemini'],
+    documentation: 'https://geminicli.com/docs/', evidence: { history: noCollector },
+  },
+  {
+    id: 'generic', name: 'Generic', commands: [],
+    documentation: 'https://modelcontextprotocol.io/specification/',
+    evidence: {
+      mcp: { status: 'verified', detail: 'Local stdio with a synthetic client using the official SDK.', reference: 'tests/mcp.test.ts' },
+      skills: { status: 'limited', detail: 'Portable skill available. Loading depends on the client.', reference: 'skills/memrova/SKILL.md' },
+    },
+  },
+]
+
+type Installation = {
+  status: 'candidate_found' | 'not_detected' | 'inspection_incomplete' | 'not_applicable'
+  command?: string
+  version: null
+}
+
+export type DiscoveryReport = {
+  id: string
+  name: string
+  installation: Installation
+  profiles: 'not_checked' | 'not_applicable'
+  documentation: string
+  testedVersion: string | null
+  capabilities: Record<Capability, Evidence>
+}
+
+async function findCommand(commands: readonly string[], directories: readonly string[]): Promise<Installation> {
+  if (!commands.length) return { status: 'not_applicable', version: null }
+  const extensions = process.platform === 'win32' ? ['.exe', '.com', '.cmd', '.bat'] : ['']
+  let incomplete = false
+  for (const directory of directories) {
+    for (const command of commands) {
+      for (const extension of extensions) {
+        const candidate = join(directory, command + extension)
+        try {
+          if (!(await stat(candidate)).isFile()) continue
+          if (process.platform !== 'win32') await access(candidate, constants.X_OK)
+          return { status: 'candidate_found', command, version: null }
+        } catch (error) {
+          const { code, syscall } = error as NodeJS.ErrnoException
+          if (code === 'ENOENT' || code === 'ENOTDIR' || (code === 'EACCES' && syscall === 'access')) continue
+          incomplete = true
+        }
+      }
+    }
+  }
+  return { status: incomplete ? 'inspection_incomplete' : 'not_detected', version: null }
+}
+
+export async function discover(): Promise<DiscoveryReport[]> {
+  // Absolute PATH entries suffice for hints. There is no shell or file-content probe.
+  const absolute = (entry: string) => process.platform === 'win32'
+    ? /^[a-z]:[\\/]/i.test(entry)
+    : isAbsolute(entry)
+  const directories = [...new Set((process.env.PATH ?? '').split(delimiter).filter(absolute))]
+  return Promise.all(harnesses.map(async (harness) => ({
+    id: harness.id,
+    name: harness.name,
+    installation: await findCommand(harness.commands, directories),
+    profiles: harness.commands.length ? 'not_checked' : 'not_applicable',
+    documentation: harness.documentation,
+    testedVersion: harness.testedVersion ?? null,
+    capabilities: Object.fromEntries(capabilityNames.map((name) => [
+      name, { ...(harness.evidence?.[name] ?? { status: 'unverified' }) },
+    ])) as Record<Capability, Evidence>,
+  })))
+}

@@ -1,0 +1,308 @@
+#!/usr/bin/env node
+import { homedir, hostname } from 'node:os'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { migrate, status } from '../../packages/database/index.js'
+
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync, realpathSync, writeFileSync, lstatSync } from 'node:fs'
+process.umask(0o077)
+
+async function hidden(label: string) {
+  if (!process.stdin.isTTY || !process.stderr.isTTY)
+    throw new RangeError('A terminal is required for secret input')
+  const { default: password } = await import('@inquirer/password')
+  return password({ message: label }, { output: process.stderr })
+}
+function recoveryKey(keyFile: string) {
+  const info = lstatSync(keyFile)
+  if (
+    !info.isFile() ||
+    info.size > 128 ||
+    (process.getuid && (info.uid !== process.getuid() || (info.mode & 0o077) !== 0))
+  )
+    throw new RangeError('Private recovery key file required')
+  const hex = readFileSync(keyFile, 'utf8').trim()
+  if (!/^[a-f0-9]{64}$/i.test(hex)) throw new RangeError('Check --path and --key-file')
+  return Buffer.from(hex, 'hex')
+}
+async function main() {
+  const str = { type: 'string' } as const
+  const {
+    values: v,
+    positionals: [cmd, ...args],
+  } = parseArgs({
+    allowPositionals: true,
+    options: {
+      json: { type: 'boolean' },
+      url: str,
+      name: str,
+      host: str,
+      port: str,
+      cert: str,
+      key: str,
+      home: str,
+      branch: str,
+      root: str,
+      project: str,
+      source: str,
+      path: str,
+      profile: str,
+      target: str,
+      journal: str,
+      'key-file': str,
+      'telegram-owner': str,
+      help: { type: 'boolean', short: 'h' },
+      lang: str,
+      web: { type: 'boolean' },
+      local: { type: 'boolean' },
+      consent: { type: 'boolean' },
+      paused: { type: 'boolean' },
+      private: { type: 'boolean' },
+    },
+  })
+  const home = resolve(v.home || process.env.MEMROVA_HOME || join(homedir(), '.memrova'))
+  const root = realpathSync(v.root ?? process.cwd())
+  const [action, id] = args
+  const ru = (v.lang ?? process.env.LANG)?.startsWith('ru')
+  if (v.help || cmd === 'help')
+    return {
+      name: 'Memrova — One memory. Every agent.',
+      note: ru
+        ? 'Для изоляции используйте отдельный --home и флаг --local при запуске службы и импорте.'
+        : 'Use a separate --home and --local for isolated daemon and imports.',
+      commands: [
+        'status | doctor | migrate [project IDs]',
+        'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE] | server pair',
+        'setup [--url URL] [--name NAME]',
+        'projects [add ID] | devices [revoke ID] | admin login-link',
+        'daemon --project ID --root DIR [--local] [--branch NAME]',
+        'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
+        'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
+        'sync --project ID | queue --project ID',
+        'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
+        'backup keygen|create|verify|journal | restore | export | data import',
+      ],
+    }
+  if (cmd === 'integrations' && action === 'list')
+    return (await import('../../packages/adapters/discovery.js')).discover()
+  if (cmd === 'integrations' || cmd === 'uninstall') {
+    const source = v.source
+    const operation = cmd === 'uninstall' ? 'uninstall' : (action ?? 'plan')
+    if (
+      !v.root ||
+      !v.path ||
+      (source !== 'codex' && source !== 'claude-code' && source !== 'antigravity') ||
+      !['plan', 'apply', 'verify', 'uninstall'].includes(operation)
+    )
+      throw new RangeError('Provide --source codex|claude-code|antigravity, --root and --path')
+    const { register } = await import('../../packages/registration/index.js')
+    return register(operation as Parameters<typeof register>[0], {
+      source,
+      profilePath: v.path,
+      root,
+      home,
+      cli: realpathSync(process.argv[1]),
+    })
+  }
+  if (['backup', 'restore', 'export', 'data'].includes(cmd!)) {
+    const api = await import('../../packages/backup/index.js')
+    const path = v.path,
+      target = v.target,
+      keyFile = v['key-file']
+    if (cmd === 'export' && target) return api.exportData(home, target)
+    if (!keyFile) throw new RangeError('Provide --key-file outside the storage directory')
+    if (action === 'keygen' && cmd === 'backup') {
+      writeFileSync(keyFile, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
+      return { created: true }
+    }
+    if (!path) throw new RangeError('Provide --path')
+    const key = recoveryKey(keyFile)
+    if (cmd === 'backup') {
+      if (action === 'create') return api.createBackup(home, path, key)
+      if (action === 'verify') return api.verifyBackup(path, key)
+      if (action === 'journal') return api.createDeletionJournal(home, path, key)
+    }
+    if (v.journal && target) {
+      if (cmd === 'restore') return api.restoreBackup(path, target, key, v.journal)
+      if (cmd === 'data' && action === 'import') return api.importData(path, target, { path: v.journal, key })
+    }
+    throw new RangeError('Check operation, --target and --journal')
+  }
+  if (cmd === 'mcp') {
+    await (await import('../../packages/mcp/index.js')).mcp(home, root)
+    return
+  }
+  if (cmd === 'daemon') return (await import('../daemon/index.js')).daemon(home, v)
+  if (cmd === 'import') return (await import('../daemon/cache.js')).collect(home, v)
+  if (cmd === 'hook') {
+    const event = JSON.parse(readFileSync(0, 'utf8'))
+    if (
+      event.hook_event_name !== 'SessionStart' ||
+      typeof event.cwd !== 'string' ||
+      realpathSync(event.cwd) !== root
+    )
+      return {}
+    const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_get', {})
+    const context = packet.result
+    if (context && typeof context === 'object' && 'text' in context && context.text) {
+      const age = packet.local ? 'local only' : 'last pull ' + (packet.last_pull ?? 'unknown')
+      return {
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: 'Memrova (' + age + ')\n' + context.text,
+        },
+      }
+    }
+    return {}
+  }
+  if (cmd === 'sync' || cmd === 'queue') {
+    const { cache, scope } = await import('../daemon/cache.js')
+    const { queueStatus, sync } = await import('../../packages/sync/index.js')
+    const stream = scope(v.project)
+    if (v.local && cmd === 'sync') throw new RangeError('Local Only does not sync')
+    const db = cache(home, v.local)
+    try {
+      if (cmd === 'queue') return queueStatus(db, stream)
+      return await sync(db, stream, await (await import('../daemon/device.js')).device(home))
+    } finally {
+      db.close()
+    }
+  }
+  if (['search', 'context', 'memory', 'handoff'].includes(cmd!)) {
+    const { invoke } = await import('../daemon/ipc.js')
+    if (cmd === 'search') return invoke(home, root, 'search_chats', { query: args.join(' ') })
+    if (cmd === 'context') return invoke(home, root, 'context_get', { task_id: action })
+    if (cmd === 'memory' && action === 'list') return invoke(home, root, 'memory_search', { query: id })
+    if (cmd === 'handoff' && action === 'get') return invoke(home, root, 'handoff_get', { task_id: id })
+    if (cmd === 'memory' && action === 'forget') return invoke(home, root, 'memory_forget_preview', { id })
+    if (cmd === 'memory' && (action === 'add' || action === 'edit'))
+      return invoke(
+        home,
+        root,
+        action === 'add' ? 'memory_remember' : 'memory_update',
+        JSON.parse(readFileSync(0, 'utf8')),
+      )
+    if (cmd === 'handoff' && action === 'save')
+      return invoke(home, root, 'handoff_save', JSON.parse(readFileSync(0, 'utf8')))
+  }
+  const url = v.url ?? 'http://127.0.0.1:3917'
+  const password = () => hidden(ru ? 'Пароль владельца (от 12 символов)' : 'Owner password (12+ characters)')
+  if (cmd === 'status' || cmd === 'doctor') {
+    const client = existsSync(join(home, 'device.json'))
+      ? (await import('../daemon/device.js')).deviceConfig(home)
+      : null
+    return { ...status(home), device: client?.id ?? null, autostart: false, node: process.version }
+  }
+  if (
+    v.local &&
+    (cmd === 'setup' ||
+      cmd === 'devices' ||
+      cmd === 'projects' ||
+      cmd === 'admin' ||
+      (cmd === 'server' && action === 'pair'))
+  )
+    throw new RangeError('Local Only does not contact a server')
+  if (cmd === 'migrate') {
+    const release = (await import('../../packages/backup/lock.js')).acquireWriter(home)
+    try {
+      migrate(home, args)
+      return status(home)
+    } finally {
+      release()
+    }
+  }
+  if (cmd === 'server' && action === 'setup') {
+    if (!!v.key !== !!v.cert) throw new RangeError('Provide both --cert and --key')
+    if (v.key && v.cert) {
+      const { createSecureContext } = await import('node:tls')
+      createSecureContext({ key: readFileSync(v.key), cert: readFileSync(v.cert) })
+    }
+    const checks = await (
+      await import('../server/preflight.js')
+    ).preflight(home, v.host ?? '127.0.0.1', Number(v.port ?? 3917), !!v.cert)
+    const account = await (await import('../server/auth.js')).setup(home, await password())
+    return { ...account, checks, next: 'server start --web', login_link: 'admin login-link' }
+  }
+  if (cmd === 'server' && action === 'start') {
+    if (!!v.key !== !!v.cert) throw new RangeError('Provide both --cert and --key')
+    const tls = v.key && v.cert ? { key: v.key, cert: v.cert } : undefined
+    if (!!v.journal !== !!v['key-file']) throw new RangeError('Provide both --journal and --key-file')
+    let journal
+    if (v.journal && v['key-file']) {
+      const { separate } = await import('../../packages/backup/files.js')
+      separate(home, v['key-file'])
+      journal = { path: resolve(v.journal), key: recoveryKey(v['key-file']) }
+    }
+    let telegram
+    if (v['telegram-owner']) {
+      const owner = Number(v['telegram-owner'])
+      if (
+        !tls ||
+        v.local ||
+        !v.web ||
+        !Number.isSafeInteger(owner) ||
+        owner < 1 ||
+        !url.startsWith('https://')
+      )
+        throw new RangeError('Telegram requires --web, TLS, HTTPS --url, numeric owner and remote mode')
+      const address = (await import('../../packages/core/protocol.js')).endpoint(url)
+      const token = await hidden('Telegram bot token')
+      if (!/^\d+:[\w-]+$/.test(token)) throw new RangeError('Invalid bot token')
+      telegram = { url: address, token, owner }
+    }
+    const running = await (
+      await import('../server/index.js')
+    ).start({ home, tls, web: v.web, telegram, journal }, v.host, Number(v.port ?? 3917))
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void running.app.close())
+    return { listening: running.url }
+  }
+  const { Client } = await import('../../packages/sdk/index.js')
+  if (cmd === 'admin' && action === 'login-link') {
+    const client = new Client(url)
+    const value = await password()
+    const owner = await client.login(value)
+    const { ticket } = await owner.request('/v1/web/login-link', { password: value })
+    return { url: client.url + '/#login=' + ticket, expires_seconds: 60 }
+  }
+  if (cmd === 'setup')
+    return (await import('../daemon/device.js')).pair(home, new Client(url), v.name ?? hostname(), () =>
+      hidden(ru ? 'Одноразовый код' : 'One-time code'),
+    )
+  if (cmd === 'devices' || cmd === 'projects' || (cmd === 'server' && action === 'pair')) {
+    const owner = await new Client(url).login(await password())
+    if (cmd === 'server') return owner.request('/v1/pairings', {})
+    if (cmd === 'devices' && action === 'revoke' && id)
+      return owner.request('/v1/devices/' + encodeURIComponent(id) + '/revoke', {})
+    if (cmd === 'projects' && action === 'add' && id) return owner.request('/v1/projects', { id })
+    if (!action) return owner.request('/v1/' + cmd)
+  }
+  throw new RangeError(
+    'Usage: memrova status | migrate [IDs] | server setup|start|pair | setup | devices [revoke ID] | projects [add ID]',
+  )
+}
+try {
+  const result = await main()
+  if (result !== undefined) console.log(JSON.stringify(result, null, process.argv.includes('--json') ? 0 : 2))
+} catch (e) {
+  const { SyncError } = await import('../../packages/sync/protocol.js')
+  const status = e instanceof SyncError ? e.statusCode : 0
+  const params =
+    e instanceof RangeError || String((e as NodeJS.ErrnoException).code).startsWith('ERR_PARSE_ARGS')
+  console.error(
+    e instanceof RangeError
+      ? e.message
+      : status
+        ? 'Server returned HTTP ' + status
+        : 'Operation failed. Check settings, OS keychain and service availability.',
+  )
+  process.exitCode = params
+    ? 2
+    : [401, 403].includes(status)
+      ? 3
+      : status === 409
+        ? 5
+        : status >= 500 || e instanceof TypeError
+          ? 4
+          : 1
+}

@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Memrova is a self-hosted project memory for coding agents. Explore a synthetic handoff and build the alpha from source.">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="./memrova.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./site.js"></script>
+  <title>Memrova · One memory. Every agent.</title>
+</head>
+<body>
+  <header class="frame bar">
+    <a class="brand" href="./"><img src="./memrova.svg" alt="" width="34" height="34"> Memrova</a>
+    <nav aria-label="Main navigation">
+      <a href="#demo"><span lang="en">Demo</span><span lang="ru">Демо</span></a>
+      <a href="#docs"><span lang="en">Docs</span><span lang="ru">Документация</span></a>
+      <a href="#install"><span lang="en">Install</span><span lang="ru">Установка</span></a>
+    </nav>
+    <div class="language" hidden>
+      <button type="button" lang="en" aria-label="English" aria-pressed="true" data-language="en">EN</button>
+      <button type="button" lang="ru" aria-label="Русский" aria-pressed="false" data-language="ru">RU</button>
+    </div>
+  </header>
+  <main>
+    <section class="frame hero" aria-labelledby="headline">
+      <div class="eyebrow"><span class="dot"></span><span lang="en">SELF-HOSTED ALPHA</span><span lang="ru">АЛЬФА ДЛЯ САМОСТОЯТЕЛЬНОГО РАЗВЁРТЫВАНИЯ</span></div>
+      <h1 id="headline"><span lang="en">One memory.<br><em>Every agent.</em></span><span lang="ru">Одна память.<br><em>Для всех агентов.</em></span></h1>
+      <p class="lead">
+        <span lang="en">Carry your goal, decisions, and next steps from one coding session to another, with links back to the source.</span>
+        <span lang="ru">Переносите цель, решения и следующие шаги между сессиями агентов со ссылками на источники.</span>
+      </p>
+      <div class="actions">
+        <a class="action primary" href="#demo"><span lang="en">Try the handoff</span><span lang="ru">Попробовать перенос</span><span aria-hidden="true">↓</span></a>
+        <a class="action secondary" href="#install"><span lang="en">Build from source</span><span lang="ru">Собрать из исходников</span></a>
+      </div>
+    </section>
+    <section class="frame section" id="demo" aria-labelledby="demo-title">
+      <div class="section-title">
+        <div>
+          <p class="eyebrow"><span lang="en">BROWSER DEMO</span><span lang="ru">ДЕМО В БРАУЗЕРЕ</span></p>
+          <h2 id="demo-title"><span lang="en">Pick up where you left off.</span><span lang="ru">Продолжите с того же места.</span></h2>
+        </div>
+        <p><span lang="en">Synthetic data. Runs locally in this page.</span><span lang="ru">Синтетические данные. Всё в этой странице.</span></p>
+      </div>
+      <div class="flow">
+        <article class="stage">
+          <div class="stage-label"><span class="glyph" aria-hidden="true">C</span> Claude Code</div>
+          <p class="meta">moonbase / feature / csv-export</p>
+          <h3><span lang="en">Add CSV export</span><span lang="ru">Добавить экспорт CSV</span></h3>
+          <ul class="facts">
+            <li><span lang="en">API response agreed</span><span lang="ru">Формат ответа API согласован</span></li>
+            <li><span lang="en">Escaping tests passed</span><span lang="ru">Тесты экранирования прошли</span></li>
+          </ul>
+          <details id="synthetic-source">
+            <summary><span lang="en">Read synthetic source</span><span lang="ru">Открыть источник из демо</span></summary>
+            <p><span lang="en">Message 12 · “Escaping tests pass. Add a test for an empty export next.”</span><span lang="ru">Сообщение 12 · «Тесты экранирования прошли. Добавьте тест для пустого экспорта».</span></p>
+          </details>
+        </article>
+        <div class="bridge" aria-hidden="true"><img src="./memrova.svg" alt="" width="38" height="38"></div>
+        <article class="stage destination">
+          <div class="stage-label"><span class="glyph" aria-hidden="true">&gt;_</span> Codex</div>
+          <p class="meta"><span lang="en">Second device</span><span lang="ru">Второе устройство</span></p>
+          <div id="handoff-result" aria-live="polite">
+            <p id="waiting"><span lang="en">Ready to retrieve the task context.</span><span lang="ru">Можно запросить контекст задачи.</span></p>
+            <div id="received" hidden>
+              <h3><span lang="en">Next: test an empty export</span><span lang="ru">Дальше: проверить пустой экспорт</span></h3>
+              <p><span lang="en">Reuse the agreed response format. </span><span lang="ru">Используйте согласованный формат ответа. </span><a href="#synthetic-source" id="source-link"><span lang="en">Open message 12</span><span lang="ru">Открыть сообщение 12</span></a></p>
+              <p class="warning" id="missing-notice" hidden><span lang="en">Missing worktree changes in <code>src/export.ts</code>. Transfer this file before editing.</span><span lang="ru">Изменения в <code>src/export.ts</code> отсутствуют. Перенесите файл перед правками.</span></p>
+            </div>
+          </div>
+          <div class="demo-actions" hidden>
+            <label><input id="missing" type="checkbox" checked><span lang="en">Simulate missing edits</span><span lang="ru">Смоделировать отсутствие правок</span></label>
+            <button type="button" class="action primary" id="continue"><span lang="en">Continue</span><span lang="ru">Продолжай</span><span aria-hidden="true">→</span></button>
+            <button type="button" class="reset" id="reset" hidden><span lang="en">Reset</span><span lang="ru">Сбросить</span></button>
+          </div>
+          <noscript><p>Enable JavaScript to run the handoff example.</p></noscript>
+        </article>
+      </div>
+      <p class="note"><span lang="en">Memrova carries task context. Use Git or your own file transfer to move code and uncommitted changes. Automatic handoff between live agents is still unverified.</span><span lang="ru">Memrova передаёт контекст задачи. Код и незакоммиченные правки переносите через Git или другим способом. Автоматический перенос между реальными агентами пока не подтверждён.</span></p>
+    </section>
+    <section class="frame section" id="docs" aria-labelledby="docs-title">
+      <p class="eyebrow"><span lang="en">PROJECT RESOURCES</span><span lang="ru">МАТЕРИАЛЫ ПРОЕКТА</span></p>
+      <h2 id="docs-title"><span lang="en">Documentation</span><span lang="ru">Документация</span></h2>
+      <div class="links">
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/ARCHITECTURE.md"><strong><span lang="en">Architecture</span><span lang="ru">Архитектура</span></strong><span class="link-note" lang="en">Storage and data flow</span><span class="link-note" lang="ru">Хранилище и потоки данных</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/registration.md"><strong><span lang="en">Integrations</span><span lang="ru">Интеграции</span></strong><span class="link-note" lang="en">Version checks and registration</span><span class="link-note" lang="ru">Проверки версий и регистрация</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/ROADMAP.md"><strong><span lang="en">Roadmap</span><span lang="ru">Дорожная карта</span></strong><span class="link-note" lang="en">Milestones and acceptance criteria</span><span class="link-note" lang="ru">Этапы и критерии приёмки</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/security.md"><strong><span lang="en">Security</span><span lang="ru">Безопасность</span></strong><span class="link-note" lang="en">Trust and privacy boundaries</span><span class="link-note" lang="ru">Границы доверия и приватности</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/CHANGELOG.md"><strong><span lang="en">Changelog</span><span lang="ru">Список изменений</span></strong><span class="link-note" lang="en">Alpha changes</span><span class="link-note" lang="ru">Изменения в альфа-версии</span></a>
+      </div>
+    </section>
+    <section class="frame section install" id="install" aria-labelledby="install-title">
+      <div>
+        <p class="eyebrow"><span lang="en">INSTALLATION</span><span lang="ru">УСТАНОВКА</span></p>
+        <h2 id="install-title"><span lang="en">Build the alpha.</span><span lang="ru">Соберите альфа-версию.</span></h2>
+        <p><span lang="en">From a local copy of the repository, use Node.js 24.22.3 and pnpm 11.25.0. The shell example checks status with a temporary storage directory.</span><span lang="ru">В локальной копии репозитория используйте Node.js 24.22.3 и pnpm 11.25.0. Пример для командной оболочки проверяет статус во временном каталоге.</span></p>
+        <p class="note"><span lang="en">Start with synthetic data. Full platform coverage, live automatic handoff, and Antigravity support remain open.</span><span lang="ru">Начните с синтетических данных. Полная матрица платформ, автоматический перенос между реальными агентами и поддержка Antigravity пока не готовы.</span></p>
+      </div>
+      <pre><code>pnpm install --frozen-lockfile
+pnpm build
+pnpm memrova status --home "$(mktemp -d)"</code></pre>
+    </section>
+  </main>
+  <footer class="frame footer">
+    <span>Memrova · Apache-2.0</span>
+    <a href="https://github.com/Gazyava-Technologies-LTD/memrova">GitHub</a>
+  </footer>
+</body>
+</html>
