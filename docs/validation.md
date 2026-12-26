@@ -14,6 +14,8 @@ Use the pinned Node and pnpm versions. All tests must use synthetic inputs and d
 | `docker build -t memrova-local:alpha -f docker/Dockerfile .` | Local server image |
 | `docker run --rm --network none -i --entrypoint node memrova-local:alpha --input-type=module < tests/container.mjs` | Isolated container SQLite, web panel, authentication and project catalogue |
 
+For a registry behind a trusted private CA, add `--secret id=registry_ca,src=/path/to/trusted-public-ca-bundle.crt` to the BuildKit build. The optional certificate bundle is mounted during dependency installation. Use a PEM file containing public certificates only.
+
 For the Compose recipe, place a trusted certificate and private key readable by the node user at docker/tls/cert.pem and docker/tls/key.pem. From the repository root run `docker compose -f docker/compose.yaml run --rm memrova server setup` then `docker compose -f docker/compose.yaml up`. The host port is loopback-only by default. No certificate trust bypass is supported.
 
 See [local history checks](harness-checks.md) and [registration probes](registration.md). Actual authenticated agent sessions and a clean VPS are required by [T03](testing.md). The two process test enters a structured checkpoint through stdin and reads it through the device CLI. It cannot certify automated client behavior.
@@ -55,3 +57,7 @@ On the same Linux x64 host with two CLI daemons, GNOME Secret Service 48 and loo
 | Context over IPC | 11.19 | 109.64 | 19.82 |
 
 The highest observed delivery time was 244.03 ms. This small project used a synthetic Claude Code transcript and one portable decision. These figures do not predict WAN latency. Run `pnpm exec vitest run tests/daemon-events.test.ts` for revocation, retries, split frames, interrupted streams and fallback behavior.
+
+## Linux repeat on the integrated alpha
+
+A second development host reported AMD EPYC 9V45, Linux x64, a four-core CPU quota and 16 GiB memory limit. With Node 24.22.3 and SQLite 3.54.1, `pnpm benchmark` inserted 1,000,000 short synthetic messages in 4,128.721 ms. The database occupied 236,417,024 bytes. FTS returned 20 matching records per probe. Cold, total time for 10 warmups and p95 of 100 timed calls were 0.725, 2.660 and 0.232 ms for FTS. CLI status on the same database measured 62.986, 526.533 and 57.787 ms respectively. The CLI test uses built JavaScript with process startup. This hardware and corpus differ from the target VPS and normal conversations. See [the idle experiment](idle.md) for a separate process measurement.

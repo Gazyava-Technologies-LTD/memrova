@@ -1,9 +1,13 @@
 FROM node:24.22.3-bookworm-slim AS build
 WORKDIR /app
-RUN npm install -g pnpm@11.25.0
+RUN --mount=type=secret,id=registry_ca \
+    if [ -f /run/secrets/registry_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/registry_ca; fi && \
+    npm install -g pnpm@11.25.0
 COPY . .
-RUN pnpm install --frozen-lockfile && pnpm build && pnpm --filter @memrova/web build
-RUN CI=true pnpm install --prod --frozen-lockfile
+RUN --mount=type=secret,id=registry_ca \
+    if [ -f /run/secrets/registry_ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/registry_ca; fi && \
+    pnpm install --frozen-lockfile && pnpm build && pnpm --filter @memrova/web build && \
+    CI=true pnpm install --prod --frozen-lockfile
 FROM node:24.22.3-bookworm-slim
 WORKDIR /app
 COPY --from=build --chown=node:node /app/package.json /app/LICENSE ./

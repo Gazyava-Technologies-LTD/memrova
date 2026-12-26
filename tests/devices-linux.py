@@ -136,6 +136,21 @@ try:
         raise RuntimeError("No handoff received")
     if benchmark:
         subprocess.run(["node", "tests/device-latency.mjs", url, source], check=True, timeout=100)
+    if os.environ.get("MEMROVA_IDLE") == "1":
+        from idle import await_indexing, idle_sample
+
+        if not benchmark:
+            fact = dict(entity_id="idle-format", op_id="idle-format", payload=dict(
+                kind="decision", status="unverified", body="Export JSONL data",
+                evidence=[{"message_id": source}]))
+            subprocess.run(cmd(a, "memory", "add", "--root", str(project)), text=True,
+                           input=json.dumps(fact), check=True, stdout=subprocess.DEVNULL)
+        paths = {"server": Path(server) / "projects" / "demo.db",
+                 "device_a": Path(a) / "cache.db", "device_b": Path(b) / "cache.db"}
+        print(json.dumps({"idle_fixture": await_indexing(paths, url, password)}), flush=True)
+        time.sleep(5)
+        print(json.dumps(idle_sample(dict(zip(paths, [proc.pid for proc in procs], strict=True)))),
+              flush=True)
 finally:
     for proc in reversed(procs):
         proc.terminate()

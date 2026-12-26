@@ -1,0 +1,33 @@
+# Development alpha acceptance report
+
+The current build is a private development alpha. It has no published release or paid service requirement. All measured scenarios used synthetic data. The [acceptance plan](testing.md) remains the reference for outstanding tests.
+
+## Verified paths and limits
+
+| Tests | Evidence | Still open |
+| --- | --- | --- |
+| T01 | [Registration](registration.md) and [Linux unit management](autostart.md) cover repeated operations and edited files. | Actual service activation on login and other operating systems. |
+| T02, T08 | [Native history](harness-checks.md), [import formats](import-exports.md) and the privacy tests cover selective collection, replay, rejection and local queues. | Antigravity history, more release formats, attachment storage and independent network monitoring for Local Only. |
+| T03 | Two real CLI binaries, a local synthetic provider, two Git clones and a local Memrova server. The [native transport check](registration.md#native-client-transport-check) distinguishes delivery from model behavior. | Two separate machines, a clean VPS, live compatible model sessions, a real disconnection and observation of the answer before edits. |
+| T04 | The native transport test checks a linked worktree, fork, branch change, detached HEAD and two task choices. [Package roots](checkout.md) have a separate regression suite. | A real model choosing correctly or asking for clarification. Automatic multi-project setup remains limited. |
+| T05–T07 | [Recovery tests](validation.md) cover partial failures, lost acknowledgements, offline conflicts, stale cursors and deletion recovery. | More filesystem and host fault testing, including live process termination at each write boundary. |
+| T09, T14, T15 | [Knowledge validation](knowledge-validation.md) records synthetic budget, scope, lock, duplicate suppression and refusal checks. | End-to-end behavior and reconciliation with authorized live providers. |
+| T10, T11 | [Backup and transfer](operations.md) covers a consistent online boundary, verified restore, local move, rollback and portable JSONL replay. | Attached blobs, S3, large archives, coordinated cutover on two real hosts. |
+| T12 | [Panel tests](panel.md) in Chromium cover RU/EN, navigation, focus, errors, offline, timeline, themes, source export and backup operations. | Physical phone, full accessibility review, synchronized preferences and complete analytics. |
+| T13 | [Sign-in modes](client.md) and [notification tests](telegram-notifications.md) use synthetic signatures and a local transport replacement. | Live bot, Telegram WebView, all event types and remote sync requests. |
+| T16 | [Lifecycle](lifecycle.md) exercises installation, upgrade, same-schema rollback and reinstall from local npm archives. | Schema-changing upgrades, login startup, ARM, macOS and Windows. |
+| T17 | [Benchmarks](validation.md) cover FTS, process startup, delivery, hybrid search and context. [Idle sampling](idle.md) reports service and server resource use. | Representative message sizes, constrained VPS hardware, WAN and a large semantic index. |
+
+## Reproduce the core build
+
+Use a separate Linux x64 checkout. The clean test installs the pinned Node and pnpm versions in temporary storage, verifies the frozen lockfile, builds the server and panel, runs automated tests and installs the resulting local npm archive. No package is published. For the optional native systemd validation, set `MEMROVA_SYSTEMD_ANALYZE=1` on a Linux host with Bubblewrap and systemd-analyze.
+
+```sh
+sh tests/check-clean.sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test:browser
+pnpm benchmark
+```
+
+[Validation commands](validation.md) document Chromium, GNOME Secret Service and the isolated container check. Native application checks require the separate version-pinned harnesses documented above. Running the hosted cross-platform workflow and publishing packages are separate operations.

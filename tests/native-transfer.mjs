@@ -15,7 +15,8 @@ import { serve, invoke } from '../dist/apps/daemon/ipc.js'
 import { recoveryQueue } from '../dist/apps/daemon/recovery.js'
 import { scanProfile } from '../dist/packages/adapters/index.js'
 import { register } from '../dist/packages/registration/index.js'
-import { inspectContext } from '../dist/packages/memory/index.js'
+import { action } from '../dist/apps/daemon/actions.js'
+import { inspectContext, normalizeRemote, resolveProject } from '../dist/packages/memory/index.js'
 import { connect, file } from '../dist/packages/database/index.js'
 import { enqueue, sync, queueStatus } from '../dist/packages/sync/index.js'
 import { Client } from '../dist/packages/sdk/index.js'
@@ -295,6 +296,7 @@ trust_level = "trusted"
   assert(!updated.warnings.includes('dirty_files_require_review'))
   assert(updated.warnings.includes('head_unconfirmed'))
   await reconcile(writer, reader, owner, sources[0].id)
+  await verifyScope(writer, reader, sources[0].id)
   assert.equal((await register('uninstall', opts)).changed, true)
   console.log(
     'Claude Code wrote the exchange. The untrusted Codex hook sent no context. The trusted hook delivered the two source IDs, missing file and unverified quotes with the single user prompt. Inspector recorded sent.',
@@ -376,4 +378,85 @@ async function reconcile(writer, reader, owner, source) {
   } finally {
     disk.close()
   }
+}
+
+async function verifyScope(writer, reader, source) {
+  const tree = join(HOME, 'linked'),
+    fork = join(HOME, 'fork')
+  await run('git', ['worktree', 'add', '-q', '-b', 'topic', tree], b)
+  await run('git', ['clone', '-q', '--template=', '--no-hardlinks', b, fork], HOME)
+  await run('git', ['remote', 'set-url', 'origin', 'https://example.invalid/another/demo.git'], fork)
+  const remote = (dir) => run('git', ['config', '--get', 'remote.origin.url'], dir)
+  const bindings = [
+    {
+      device: 'A',
+      profile: 'fixture',
+      root: a,
+      remote_key: normalizeRemote(await remote(a)),
+      project_id: 'demo',
+    },
+  ]
+  async function identify(root) {
+    return resolveProject({ root, remotes: [await remote(root)], device: 'B', profile: 'fixture' }, bindings)
+  }
+  assert.equal((await identify(tree)).project_id, 'demo')
+  assert.equal((await identify(fork)).state, 'new')
+  const pkg = join(tree, 'packages', 'client')
+  mkdirSync(pkg, { recursive: true })
+  bindings.push({
+    device: 'B',
+    profile: 'fixture',
+    root: pkg,
+    project_id: 'subproject',
+    explicit_override: true,
+  })
+  assert.equal((await identify(pkg)).project_id, 'subproject')
+  const scoped = { stream, root: tree, local: false, branch: 'main' }
+  assert.equal(action(second, scoped, 'context_get', {}).result.state, 'no-task')
+  assert.equal(action(second, scoped, 'search_chats', { query: 'Canary27' }).result.length, 0)
+  await run('git', ['switch', '-q', '--detach'], tree)
+  assert.throws(() => action(second, scoped, 'context_get', {}), /No current branch/)
+  await run('git', ['switch', '-q', '-c', 'another'], b)
+  assert.equal((await invoke(home, b, 'context_get', {})).result.state, 'no-task')
+  await run('git', ['switch', '-q', 'main'], b)
+  for (const name of ['task-alpha', 'task-beta']) {
+    const proposal = await invoke(home, b, 'handoff_save', {
+      entity_id: name,
+      op_id: randomUUID(),
+      base_rev: null,
+      payload: {
+        task_id: name,
+        branch: 'main',
+        goal: 'Confidential detail for ' + name,
+        done: [],
+        checks: [],
+        pending: [],
+        failed_attempts: [],
+        dirty_paths: [],
+        next: 'Review ' + name,
+        sources: [source],
+      },
+    })
+    assert.equal(proposal.result.outcome, 'pending')
+  }
+  assert.equal((await sync(second, stream, reader)).pending, 0)
+  await sync(first, stream, writer)
+  const ambiguous = (await invoke(home, b, 'context_get', {})).result
+  assert.equal(ambiguous.state, 'choose')
+  assert(ambiguous.warnings.includes('ambiguous_task'))
+  received = undefined
+  await run('codex', ['exec', '--json', 'продолжай'], b)
+  const choices = JSON.stringify(received.input)
+  assert(
+    choices.includes('Ask which task to continue before editing.') &&
+      choices.includes('task-alpha') &&
+      choices.includes('task-beta'),
+  )
+  assert(!choices.includes('Confidential detail') && !choices.includes(question))
+  const selected = (await invoke(home, b, 'context_get', { task_id: 'task-beta' })).result
+  assert.equal(selected.state, 'resume')
+  assert(selected.text.includes('Confidential detail for task-beta') && !selected.text.includes('task-alpha'))
+  console.log(
+    'A linked worktree, detached HEAD, fork, explicit package scope and branch switch stayed isolated. Native Codex received two choices without task details.',
+  )
 }
