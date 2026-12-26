@@ -50,6 +50,7 @@ async function main() {
       profile: str,
       target: str,
       journal: str,
+      'backup-dir': str,
       'key-file': str,
       'telegram-owner': str,
       'telegram-notifications': { type: 'boolean' },
@@ -76,8 +77,9 @@ async function main() {
         : 'Use a separate --home and --local for isolated daemon and imports.',
       commands: [
         'status | doctor | migrate [project IDs]',
-        'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE] | server pair',
+        'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE [--backup-dir DIR]] | server pair',
         'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
+        'admin backup start|status [--url URL]',
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
@@ -239,6 +241,13 @@ async function main() {
       separate(home, v['key-file'])
       journal = { path: resolve(v.journal), key: recoveryKey(v['key-file']) }
     }
+    const backupDirectory = v['backup-dir'] && resolve(v['backup-dir'])
+    if (v['backup-dir'] !== undefined) {
+      if (!backupDirectory || !journal || !v['key-file'])
+        throw new RangeError('Provide --backup-dir, --journal and --key-file')
+      const { separate } = await import('../../packages/backup/files.js')
+      separate(backupDirectory, v['key-file'])
+    }
     let telegram
     if (v['telegram-notifications'] && !v['telegram-owner'])
       throw new RangeError('--telegram-notifications requires --telegram-owner')
@@ -260,11 +269,15 @@ async function main() {
     }
     const running = await (
       await import('../server/index.js')
-    ).start({ home, tls, web: v.web, telegram, journal }, v.host, Number(v.port ?? 3917))
+    ).start({ home, tls, web: v.web, telegram, journal, backupDirectory }, v.host, Number(v.port ?? 3917))
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void running.app.close())
     return { listening: running.url }
   }
   const { Client } = await import('../../packages/sdk/index.js')
+  if (cmd === 'admin' && action === 'backup' && args.length === 2 && (id === 'start' || id === 'status')) {
+    const owner = await new Client(url).login(await password())
+    return id === 'start' ? owner.startBackup() : owner.getBackupStatus()
+  }
   if (cmd === 'admin' && action === 'web' && id === 'mode') {
     const choice = args[2]
     if (!['password', 'link', 'mini'].includes(choice) || args.length !== 3)

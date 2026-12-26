@@ -46,6 +46,21 @@ type Route = {
   errors?: number[]
 }
 const routes: Route[] = [
+  {
+    path: '/v1/backups',
+    method: 'get',
+    operationId: 'getBackupStatus',
+    auth: 'owner',
+    response: http.backupStatus,
+  },
+  {
+    path: '/v1/backups',
+    method: 'post',
+    operationId: 'startBackup',
+    auth: 'owner',
+    response: http.backupStatus,
+    errors: [409, 429, 503],
+  },
   { path: '/health', method: 'get', operationId: 'health', auth: 'public', response: http.okResult },
   {
     path: '/v1/login',

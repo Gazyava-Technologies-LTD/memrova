@@ -35,3 +35,7 @@ Link mode only accepts single-use tickets. Mini mode only accepts fresh validate
 To recover when the bot is unavailable, stop the server, run `memrova admin web mode password --home DIR`, then restart. This clears pending login links. In link or password mode the stopped server can also issue a single-use ticket with `memrova admin login-link --offline --home DIR --url https://panel.example`. Restart and use it within 60 seconds. Keep the returned URL private. Online `admin login-link` uses owner password login and requires password mode.
 
 Run `node tests/web-modes.mjs` after building both the backend and web client. The test uses Fastify injection and synthetic signed input. No Telegram account, live bot or public server was used. Hosted Mini App behavior remains unverified.
+
+## Backup operations
+
+See [live backups](operations.md#scheduled-and-manual-online-backups) for the owner API, CLI and Telegram command. [Security notifications](telegram-notifications.md) are disabled by default.

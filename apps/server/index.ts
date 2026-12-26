@@ -1,3 +1,5 @@
+import { backups } from './backups.js'
+import { onlineDirectory } from '../../packages/backup/online.js'
 import { mirrorJournal, type JournalMirror } from '../../packages/backup/mirror.js'
 import { panel } from './web.js'
 import { bot, validateMiniApp, type BotConfig } from './telegram.js'
@@ -24,6 +26,7 @@ import { SyncError } from '../../packages/sync/protocol.js'
 type Options = {
   home: string
   journal?: JournalMirror
+  backupDirectory?: string
   telegram?: BotConfig
   web?: boolean
   clock?: () => number
@@ -40,7 +43,7 @@ export function createServer(options: Options) {
     throw e
   }
 }
-function build({ home, journal, web, telegram: botConfig, clock = Date.now, tls }: Options) {
+function build({ home, journal, backupDirectory, web, telegram: botConfig, clock = Date.now, tls }: Options) {
   const telegram = botConfig && { ...botConfig }
   migrate(home)
   const { db, vectorVersion } = connect(file(home))
@@ -60,6 +63,11 @@ function build({ home, journal, web, telegram: botConfig, clock = Date.now, tls 
   }
   const mirror = journal ? () => mirrorJournal(home, journal) : undefined
   try {
+    if (backupDirectory !== undefined) {
+      if (!journal || !backupDirectory)
+        throw new RangeError('Online backups require a directory and deletion journal')
+      backupDirectory = onlineDirectory(home, backupDirectory, journal)
+    }
     mirror?.()
   } catch (error) {
     db.close()
@@ -161,6 +169,7 @@ function build({ home, journal, web, telegram: botConfig, clock = Date.now, tls 
     )
       throw new SyncError(401, 'unauthorized')
   })
+  const requestBackup = backups(app, home, owner, backupDirectory, journal)
   routes(
     app,
     home,
@@ -293,7 +302,7 @@ function build({ home, journal, web, telegram: botConfig, clock = Date.now, tls 
   })
   if (telegram) {
     app.addHook('onListen', async () => {
-      telegramBot = bot(db, { ...telegram, mode })
+      telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup)
     })
     app.addHook('onClose', async () => telegramBot?.stop())
   }

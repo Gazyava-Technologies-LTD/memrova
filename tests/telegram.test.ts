@@ -25,6 +25,28 @@ it('accepts fresh owner messages and Mini App data only once, without network ac
     expect(
       replyTo(db, config, { ...input, message: { ...message, chat: { type: 'group', id: 123 } } }, now),
     ).toBeUndefined()
+    let requested = 0
+    const backup = () => {
+      requested++
+      return 'Scheduled'
+    }
+    const job = { ...input, message: { ...message, text: '/backup' } }
+    expect(replyTo(db, config, job, now + 61000, backup)).toBeUndefined()
+    expect(
+      replyTo(db, config, { ...job, message: { ...job.message, from: { id: 444 } } }, now, backup),
+    ).toBeUndefined()
+    expect(
+      replyTo(
+        db,
+        config,
+        { ...job, message: { ...job.message, chat: { type: 'group', id: 123 } } },
+        now,
+        backup,
+      ),
+    ).toBeUndefined()
+    expect(requested).toBe(0)
+    expect(replyTo(db, config, job, now, backup)).toBe('Scheduled')
+    expect(requested).toBe(1)
     const issue = () => replyTo(db, config, input, now)!.split('#login=')[1]
     const ticket = issue()
     expect(redeem(db, ticket, now, { ...config, owner: 321 })).toBe(false)

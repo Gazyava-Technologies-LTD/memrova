@@ -240,3 +240,18 @@ export const manualContextResult = z.strictObject({
   sources: z.array(messageSource),
   text: z.string().optional(),
 })
+
+export const backupStatus = z.strictObject({
+  state: z.enum(['disabled', 'idle', 'running', 'verified', 'failed']),
+  kind: z.enum(['daily', 'manual']).nullable(),
+  started_at: timestamp.nullable(),
+  finished_at: timestamp.nullable(),
+  latest: z
+    .strictObject({
+      archive: z.string().regex(/^[a-z0-9-]+\.mrv$/),
+      captured_at: timestamp,
+      databases: z.int().positive(),
+      created: z.boolean(),
+    })
+    .nullable(),
+})

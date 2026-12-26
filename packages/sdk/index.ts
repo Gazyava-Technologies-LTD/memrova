@@ -132,6 +132,12 @@ export class Client {
   claim(name: string, code: string) {
     return this.json(grantSchema, '/v1/pairings/claim', { code, name, version })
   }
+  getBackupStatus() {
+    return this.json(http.backupStatus, '/v1/backups')
+  }
+  startBackup() {
+    return this.json(http.backupStatus, '/v1/backups', undefined, 'POST')
+  }
   issuePairing() {
     return this.json(http.pairingResult, '/v1/pairings', undefined, 'POST')
   }

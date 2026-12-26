@@ -1,6 +1,6 @@
 # Backup, recovery, and data transfer
 
-The server and offline maintenance commands share a writer lock. Stop the server and any direct database writers before creating a snapshot, exporting data, or capturing the deletion journal. A maintenance command exits if the storage is in use. If the process crashed, confirm that every writer has stopped, then remove the empty `.memrova-writer` directory before retrying. Treat a destination left behind by an interrupted restore or import as incomplete and use a fresh path for the retry.
+The server and offline maintenance commands share a writer lock. Stop the server and any direct database writers before using offline snapshot, export or deletion journal commands. For a running server, use the online facility below. A maintenance command exits if the storage is in use. If the process crashed, confirm that every writer has stopped, then remove the empty `.memrova-writer` directory before retrying. Treat a destination left behind by an interrupted restore or import as incomplete and use a fresh path for the retry.
 
 ## Encrypted server snapshots
 
@@ -15,6 +15,29 @@ memrova backup verify --path /private/recovery/snapshot.mrv --key-file /private/
 A snapshot contains the global and catalogued project databases at the same offline boundary. Creation publishes the AES-256-GCM archive after checking the encrypted package, database checksums, stream epochs and sequences, schema versions, and SQLite integrity. Verification uses a private temporary directory. Set `TMPDIR` to a private, suitable volume if the default temporary filesystem is unsuitable. The archive format limits the combined payload to 128 MiB. The current schema has no attachment store to verify, so nonempty `blobs` directories cause an error.
 
 Maintain independent copies of verified archives and separate authenticated deletion journals. Retain the previous verified archive until a new snapshot passes verification. Deletions committed after the latest independently preserved journal may be unknown during disaster recovery. Operations staff must establish the freshness of the journal before opening a destination for writes.
+
+## Scheduled and manual online backups
+
+Create a private backup directory owned by the service account. Store the recovery key and the deletion journal outside that directory and the server home. Keep the current journal on independent storage. Run the server as the sole writer, with local WAL databases and private temporary space.
+
+```sh
+mkdir -m 700 /private/backups
+memrova server start --home /srv/memrova --journal /separate/latest-deletions.mrv \
+  --key-file /private/keys/memrova.key --backup-dir /private/backups
+```
+
+With this opt-in flag, startup checks the daily archive, creating it if needed. Rotation runs at UTC midnight, retries a failure after 15 minutes, and uses the 7/4/6 schedule under `daily/`. The server validates existing managed archives on restart. A manual request creates a separate `manual-*.mrv` file at the top level. Manual archives stay until the operator removes them. Monitor free space. The daily policy cannot prune manual archives.
+
+```sh
+memrova admin backup start --url https://memrova.example
+memrova admin backup status --url https://memrova.example
+```
+
+The owner API uses POST and GET on `/v1/backups`, or SDK methods `startBackup()` and `getBackupStatus()`. No path, key, archive, or message content crosses this API. A running job coalesces requests. Check the returned kind, start time, and final state. A scheduled job already running takes precedence and a separate manual request can be sent after it finishes. Manual starts are limited to one per minute. Server status is in memory. A failed job preserves the previous verified result under `latest`. An enabled Telegram bot also accepts `/backup` from its configured owner in private chat. A chat reply reports start or unavailability only. The operator checks the server for completion.
+
+The server pins a read transaction for every database before yielding to another request. The SQLite backup API copies these WAL views incrementally. A worker compacts the private staging copy, seals and verifies the archive, and performs daily retention. Shutdown waits for a running job. Temporary plaintext SQLite copies need private disk space. Keep the recovery key separate. At present the source page total and archive payload must each fit 128 MiB. The server checks free space, WAL mode, database integrity and source identity. External writers and nonempty attachment stores are unsupported. Local archives do not protect against a lost host. S3 upload and automatic failover remain unavailable.
+
+`node tests/online-backup.mjs` after building tests a global and two project databases, parallel writes, owner-only access, same-day restart, failed snapshot isolation, restoration and a local move with rollback. The test stops the old process before starting the new one and takes a new snapshot before switching back. It uses synthetic data and separate directories on one host.
 
 ## Rotate encrypted snapshots
 
