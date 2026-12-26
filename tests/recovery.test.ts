@@ -194,3 +194,91 @@ it('scopes archive lookups and MCP evidence to the current branch after a checko
     db.close()
   }
 })
+
+it('bridges only recognized Claude Code 2.1.358 metadata across incremental scans without ingesting it', () => {
+  const { base, db, ws, queue, line } = environment(false)
+  const path = join(base, 'synthetic.jsonl')
+  const metadata = (type: string) =>
+    JSON.stringify({ type, message: { role: 'user', content: 'INTERNAL_CANARY' } }) + '\n'
+  const attachment = (uuid: string, parent: string, kind: string) =>
+    line(uuid, 'attachment', 'INTERNAL_CANARY', parent, {
+      version: '2.1.358',
+      attachment: { type: kind, value: 'INTERNAL_CANARY' },
+    })
+  const options = {
+    root: ws.root,
+    path,
+    profile: 'mock',
+    source: 'claude-code' as const,
+    project: 'example',
+    importExisting: true,
+  }
+  const starting =
+    metadata('api-request-route') +
+    line('u', 'user', 'Export', undefined, { version: '2.1.358' }) +
+    attachment('a', 'u', 'environment') +
+    metadata('atis-latch') +
+    attachment('b', 'a', 'model') +
+    attachment('c', 'b', 'session_context')
+  try {
+    writeFileSync(path, starting)
+    expect(scanLog(db, options, queue.accept)).toMatchObject({
+      stopped: null,
+      added: 1,
+      attachmentsSkipped: 3,
+    })
+    writeFileSync(
+      path,
+      starting +
+        attachment('d', 'c', 'date') +
+        attachment('e', 'd', 'prompt_snapshot') +
+        metadata('api-request-shape') +
+        metadata('api-request-blob') +
+        metadata('api-request') +
+        line('r', 'assistant', 'Use JSONL', 'e', { version: '2.1.358' }) +
+        metadata('cost-state'),
+    )
+    expect(scanLog(db, options, queue.accept)).toMatchObject({
+      stopped: null,
+      added: 1,
+      attachmentsSkipped: 2,
+    })
+    expect(queue.flush()).toEqual({ queued: 1, skipped: 0, failed: 0 })
+    expect(db.prepare('SELECT count(*) n FROM messages').get()!.n).toBe(2)
+    expect(JSON.stringify(db.prepare('SELECT * FROM outbox').all())).not.toContain('INTERNAL_CANARY')
+    expect(scanLog(db, { ...options, rescan: true }, queue.accept)).toMatchObject({
+      stopped: null,
+      known: 2,
+      added: 0,
+    })
+    expect(queue.flush().queued).toBe(0)
+  } finally {
+    db.close()
+  }
+})
+
+it.each(['unrecognized', 'other branch', 'other conversation', 'version mismatch', 'other directory'])(
+  'does not bridge a Claude attachment with %s',
+  (reason) => {
+    const { db, queue, line, collect } = environment(false)
+    try {
+      const attachment = line('a', 'attachment', 'ignored', 'u', {
+        version: reason === 'version mismatch' ? '2.1.359' : '2.1.358',
+        attachment: { type: reason === 'unrecognized' ? 'unknown' : 'environment' },
+        ...(reason === 'other branch' ? { gitBranch: 'main' } : {}),
+        ...(reason === 'other conversation' ? { sessionId: 'other' } : {}),
+        ...(reason === 'other directory' ? { cwd: '/outside' } : {}),
+      })
+      expect(
+        collect(
+          line('u', 'user', 'Export', undefined, { version: '2.1.358' }) +
+            attachment +
+            line('r', 'assistant', 'Use JSONL', 'a', { version: '2.1.358' }),
+        ).added,
+      ).toBe(2)
+      expect(queue.flush()).toMatchObject({ queued: 0, skipped: 1 })
+    } finally {
+      db.close()
+    }
+  },
+)

@@ -100,6 +100,7 @@ export function ingest(
   row: SourceRecord,
   result: Report,
   accept: Accept,
+  linkedParent?: string,
 ) {
   const role = historySchema.shape.role.safeParse(row.role)
   const source = slug.safeParse(canonicalSource(row.source))
@@ -146,7 +147,7 @@ export function ingest(
     branch: metadata(row.branch),
     model: metadata(row.model),
     title: metadata(row.title),
-    parent_id: row.parent ? hash(conversation_id, row.parent) : undefined,
+    parent_id: linkedParent ?? (row.parent ? hash(conversation_id, row.parent) : undefined),
   })
   if (!parsed.success) return finish('errors')
   const value = parsed.data
@@ -166,4 +167,5 @@ export function ingest(
     row.origin,
   )
   finish(same ? 'known' : known.length ? 'updated' : 'added')
+  return id
 }

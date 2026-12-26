@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { zstdDecompressSync, gunzipSync } from 'node:zlib'
 import type { DatabaseSync } from 'node:sqlite'
 import { atomic, hash, ingest, prepareCache, report, type Accept, type ImportOptions } from './shared.js'
+import { claudeLinks } from './claude-links.js'
 import { claude, codex, object, session } from './records.js'
 
 export interface LogOptions extends ImportOptions {
@@ -87,10 +88,13 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
       meta = decode(lines(input, 0).next().value!.line)
       if (cursor.context_pos) turn = decode(lines(input, cursor.context_pos).next().value!.line)
     }
+    const links =
+      options.source === 'claude-code' ? claudeLinks(cache, options, file, cursor.bytes > 0) : undefined
     const stream = lines(input, cursor.bytes)
     let done = false
     while (!done) {
       atomic(cache, () => {
+        if (cursor.bytes === 0) links?.clear()
         for (let count = 0; count < 128; count++) {
           const item = stream.next()
           if (item.done) {
@@ -112,9 +116,9 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
             done = true
             break
           }
-          let row
+          let row, value
           try {
-            const value = decode(line)
+            value = decode(line)
             if (options.source === 'claude-code') row = claude(value, result, cursor.seq)
             else if (cursor.bytes === 0) {
               meta = value
@@ -132,8 +136,12 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
           if (row) {
             if (initialSkip || cursor.skip_partial === 1) row.skip = true
             const policy = cursor.skip_partial === 2 ? { ...options, privateMode: true } : options
-            ingest(cache, policy, row, result, accept)
+            const id = ingest(cache, policy, row, result, accept, links?.parent(value))
+            links?.accepted(value, id)
             cursor.seq++
+          } else if (links && value.type === 'attachment') {
+            if (initialSkip || cursor.skip_partial) links.clear()
+            else links.attachment(value)
           }
           cursor.skip_partial = 0
           cursor.bytes += line.length + 1

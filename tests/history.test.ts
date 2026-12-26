@@ -286,3 +286,40 @@ it('retains the private partial-line barrier across a failed multi-batch histori
   expect(messages.map((m) => m.redacted_text)).not.toContain('private tail')
   expect(result).toMatchObject({ added: 2, known: 128, excluded: 1 })
 })
+
+it('imports Codex CLI 0.172.0-alpha.2 user turns and skips runtime instructions, state and usage records', () => {
+  const meta = {
+    type: 'session_meta',
+    payload: { id: 's', cwd: root, git: { branch: 'main' }, cli_version: '0.172.0-alpha.2' },
+  }
+  const msg = (role: string, text: string) => ({
+    type: 'response_item',
+    timestamp,
+    payload: {
+      type: 'message',
+      role,
+      content: [{ type: role === 'assistant' ? 'output_text' : 'input_text', text }],
+    },
+  })
+  const rows = [
+    meta,
+    msg('developer', '<skills_instructions>DO_NOT_LOG</skills_instructions>'),
+    msg('user', '<environment_context>DO_NOT_LOG</environment_context>'),
+    { type: 'world_state', payload: { full: true, state: { private: 'DO_NOT_LOG' } } },
+    { type: 'turn_context', payload: { cwd: root, model: 'fixture' } },
+    msg('developer', 'Memrova (last pull)\n<memrova-context>DO_NOT_LOG</memrova-context>'),
+    msg('user', 'продолжай'),
+    msg('assistant', 'Ready'),
+    { type: 'token_usage_record', payload: { data: 'DO_NOT_LOG' } },
+  ]
+  writeFileSync(path, jsonl(...rows))
+  expect(scanLog(cache, { ...log, source: 'codex' }, accept)).toMatchObject({
+    stopped: null,
+    added: 2,
+    excluded: 3,
+  })
+  expect(messages.map((x) => x.redacted_text)).toEqual(['продолжай', 'Ready'])
+  expect(JSON.stringify(messages)).not.toContain('DO_NOT_LOG')
+  appendFileSync(path, jsonl({ type: 'unrecognized_record', payload: {} }))
+  expect(scanLog(cache, { ...log, source: 'codex' }, accept).stopped).toBe('unknown_format')
+})

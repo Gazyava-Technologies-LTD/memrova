@@ -1,0 +1,379 @@
+import { strict as assert } from 'node:assert'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { createServer } from 'node:http'
+import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { networkInterfaces } from 'node:os'
+import { join } from 'node:path'
+
+import { randomUUID, createHash } from 'node:crypto'
+import { setup } from '../dist/apps/server/auth.js'
+import { start } from '../dist/apps/server/index.js'
+import { cache, sink } from '../dist/apps/daemon/cache.js'
+import { serve, invoke } from '../dist/apps/daemon/ipc.js'
+import { recoveryQueue } from '../dist/apps/daemon/recovery.js'
+import { scanProfile } from '../dist/packages/adapters/index.js'
+import { register } from '../dist/packages/registration/index.js'
+import { inspectContext } from '../dist/packages/memory/index.js'
+import { connect, file } from '../dist/packages/database/index.js'
+import { enqueue, sync, queueStatus } from '../dist/packages/sync/index.js'
+import { Client } from '../dist/packages/sdk/index.js'
+import { checkCodexDiscovery } from './codex-discovery.mjs'
+
+const { HOME, CODEX_HOME, CLAUDE_CONFIG_DIR } = process.env
+assert.equal(HOME, '/home/test')
+assert.equal(process.execPath, '/tools/node')
+assert.deepEqual(Object.keys(networkInterfaces()), ['lo'])
+const a = join(HOME, 'first'),
+  b = join(HOME, 'second')
+const exec = promisify(execFile)
+const run = async (cli, args, cwd = a, env = {}) => {
+  const child = exec(cli, args, { cwd, env: { ...process.env, ...env }, timeout: 24000 })
+  child.child.stdin.end()
+  return (await child).stdout.trim()
+}
+for (const dir of [a, b, CODEX_HOME, CLAUDE_CONFIG_DIR]) mkdirSync(dir)
+// A real, disposable pair of clones. Network access is disabled.
+async function commit(name) {
+  await run(
+    'git',
+    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', name],
+    a,
+  )
+}
+await run('git', ['init', '-q', '--template=', '-b', 'main'], a)
+writeFileSync(join(a, 'format.ts'), 'export const format = "JSONL"\n')
+await run('git', ['add', 'format.ts'], a)
+await commit('Select export format')
+await run('git', ['clone', '-q', '--no-hardlinks', '--template=', a, b], HOME)
+for (const dir of [a, b]) {
+  await run('git', ['config', 'remote.origin.url', 'https://example.invalid/team/demo.git'], dir)
+}
+assert.equal(await run('git', ['rev-parse', 'HEAD'], a), await run('git', ['rev-parse', 'HEAD'], b))
+assert.equal(await run('claude', ['--version']), '2.1.358 (Claude Code)')
+assert.equal(await run('codex', ['--version']), 'codex-cli 0.172.0-alpha.2')
+writeFileSync(join(a, 'export.ts'), 'synthetic')
+const question = 'Implement export for project Canary27.'
+const reply = 'Use JSONL. Rejected full buffering. Unit checks passed. Test empty project.'
+function anthropic(res) {
+  const usage = { input_tokens: 10, output_tokens: 1 }
+  const msg = {
+    id: 'msg_fixture',
+    type: 'message',
+    role: 'assistant',
+    content: [],
+    model: 'claude-sonnet-4-6',
+    stop_reason: null,
+    stop_sequence: null,
+    usage,
+  }
+  const events = [
+    { type: 'message_start', message: msg },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } },
+    { type: 'content_block_stop', index: 0 },
+    {
+      type: 'message_delta',
+      delta: { stop_reason: 'end_turn', stop_sequence: null },
+      usage: { output_tokens: 16 },
+    },
+    { type: 'message_stop' },
+  ]
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  for (const event of events) res.write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n')
+  res.end()
+}
+let received
+function openai(res, data) {
+  received = JSON.parse(data)
+  const output = {
+    id: 'msg_synthetic',
+    type: 'message',
+    role: 'assistant',
+    content: [{ type: 'output_text', text: 'Recorded.', annotations: [] }],
+    status: 'completed',
+  }
+  const events = [
+    { type: 'response.created', response: { id: 'resp_synthetic', status: 'in_progress', output: [] } },
+    {
+      type: 'response.output_item.added',
+      output_index: 0,
+      item: { ...output, content: [], status: 'in_progress' },
+    },
+    {
+      type: 'response.output_text.delta',
+      item_id: output.id,
+      output_index: 0,
+      content_index: 0,
+      delta: 'Recorded.',
+    },
+    { type: 'response.output_item.done', item: output, output_index: 0 },
+    {
+      type: 'response.completed',
+      response: {
+        id: 'resp_synthetic',
+        status: 'completed',
+        output: [output],
+        usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 },
+      },
+    },
+  ]
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  for (const event of events) res.write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n')
+  res.end()
+}
+const fixture = createServer(async (req, res) => {
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const data = Buffer.concat(chunks).toString()
+
+  if (req.url.startsWith('/v1/messages?') || req.url === '/v1/messages') return anthropic(res)
+  if (req.url === '/v1/responses') return openai(res, data)
+  res.writeHead(404).end()
+})
+fixture.listen(0, '127.0.0.1')
+await once(fixture, 'listening')
+const url = 'http://127.0.0.1:' + fixture.address().port
+const first = cache(join(HOME, 'deviceA'))
+const home = join(HOME, 'deviceB')
+const second = cache(home)
+const storage = join(HOME, 'server')
+const stream = 'project:demo'
+const password = randomUUID()
+await setup(storage, password)
+const server = await start({ home: storage }, '127.0.0.1', 0)
+const service = await serve(home, second, { root: b, stream, local: false })
+try {
+  const anon = new Client(server.url)
+  const owner = await anon.login(password)
+  await owner.createProject('demo')
+  async function device(name) {
+    const grant = await anon.claim(name, (await owner.issuePairing()).code)
+    return new Client(server.url, grant.token)
+  }
+  const writer = await device('First'),
+    reader = await device('Second')
+  for (const [client, root] of [
+    [writer, a],
+    [reader, b],
+  ]) {
+    await client.bindProject({
+      profile: 'fixture',
+      project_id: 'demo',
+      root_hash: createHash('sha256').update(root).digest('hex'),
+      remote: await run('git', ['config', '--get', 'remote.origin.url'], root),
+    })
+  }
+  const options = {
+    root: a,
+    profile: 'fixture',
+    project: 'demo',
+    source: 'claude-code',
+    path: CLAUDE_CONFIG_DIR,
+  }
+  const queue = recoveryQueue(first, { root: a, stream, local: false }, options.profile, sink(first, stream))
+  assert.equal(scanProfile(first, options, queue.accept).read, 0)
+  const result = await run(
+    'claude',
+    ['-p', question, '--max-turns', '1', '--model', 'sonnet', '--tools', '', '--output-format', 'json'],
+    a,
+    { ANTHROPIC_API_KEY: 'synthetic-fixture', ANTHROPIC_BASE_URL: url },
+  )
+  assert.equal(JSON.parse(result).result, reply)
+  const report = scanProfile(first, options, queue.accept)
+  assert.equal(report.errors + report.excluded + report.failed, 0)
+  assert.equal(report.added, 2)
+  assert.equal(report.blocked, 0)
+  assert.deepEqual(queue.flush(), { queued: 1, failed: 0, skipped: 0 })
+  assert.equal((await sync(first, stream, writer)).applied, 3)
+  await sync(second, stream, reader)
+  const sources = second.prepare('SELECT id,redacted_text FROM messages ORDER BY seq').all()
+  assert.deepEqual(
+    sources.map((x) => x.redacted_text),
+    [question, reply],
+  )
+  const config = join(CODEX_HOME, 'config.toml')
+  writeFileSync(
+    config,
+    `model = "gpt-5.4"
+model_provider = "local_fixture"
+[model_providers.local_fixture]
+name = "Synthetic"
+base_url = "${url}/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+[projects."${b}"]
+trust_level = "trusted"
+`,
+  )
+  const cli = '/work/dist/apps/cli/index.js'
+  const opts = { source: 'codex', root: b, home, profilePath: CODEX_HOME, cli }
+  assert.equal((await register('apply', opts)).changed, true)
+  const hook = await checkCodexDiscovery(b, process.env)
+  assert.equal(hook.sourcePath, join(CODEX_HOME, 'hooks.json'))
+  assert.equal(
+    hook.command,
+    [process.execPath, cli, 'hook', '--home', home, '--root', b].map((x) => "'" + x + "'").join(' '),
+  )
+  assert.equal(hook.trustStatus, 'untrusted')
+  // The untrusted installation must not provide the answer on its own.
+  await run('codex', ['exec', '--json', 'продолжай'], b)
+  assert(received?.input)
+  assert(!JSON.stringify(received.input).includes(question))
+  assert.equal(second.prepare("SELECT count(*) n FROM sqlite_schema WHERE name='context_log'").get().n, 0)
+  received = undefined
+  // Only the exact hook generated here, inside this disposable test profile.
+  appendFileSync(
+    config,
+    `\n[hooks.state.${JSON.stringify(hook.key)}]\ntrusted_hash = ${JSON.stringify(hook.currentHash)}\n`,
+  )
+  const checked = await checkCodexDiscovery(b, process.env)
+
+  assert.equal(checked.trustStatus, 'trusted')
+  const output = await run('codex', ['exec', '--json', 'продолжай'], b)
+  assert(output.includes('"type":"turn.completed"'))
+  const imported = []
+  const codexLogs = scanProfile(
+    second,
+    { source: 'codex', path: CODEX_HOME, root: b, profile: 'codex', project: 'demo', importExisting: true },
+    (m) => {
+      imported.push(m)
+    },
+  )
+  assert.equal(codexLogs.stopped, null)
+  assert.equal(codexLogs.failed, 0)
+  assert.equal(codexLogs.files, 2)
+  assert.equal(codexLogs.added, 4)
+  assert(imported.every((m) => m.branch === 'main'))
+  assert.deepEqual(
+    imported.map((m) => m.redacted_text),
+    ['продолжай', 'Recorded.', 'продолжай', 'Recorded.'],
+  )
+  assert.equal(
+    scanProfile(
+      second,
+      {
+        source: 'codex',
+        path: CODEX_HOME,
+        root: b,
+        profile: 'codex',
+        project: 'demo',
+        importExisting: true,
+        rescan: true,
+      },
+      () => assert.fail('duplicate'),
+    ).known,
+    4,
+  )
+  const prompt = received.input.at(-1)
+  assert.equal(prompt.role, 'user')
+  assert.equal(prompt.content.at(-1).text, 'продолжай')
+  const delivery = received.input.find((x) => x.role === 'developer' && JSON.stringify(x).includes(question))
+  assert(delivery)
+  const logs = second.prepare('SELECT context_id FROM context_log').all()
+  assert.equal(logs.length, 1)
+  assert.equal(inspectContext(second, logs[0].context_id).delivery, 'sent')
+  const input = JSON.stringify(delivery)
+
+  for (const part of [
+    question,
+    reply,
+    'export.ts',
+    'automatic_recovery_unverified',
+    'missing',
+    ...sources.map((x) => x.id),
+  ])
+    assert(input.includes(part), part)
+  assert(input.includes('dirty_files_require_review'))
+  await run('git', ['add', 'export.ts'], a)
+  await commit('Transfer synthetic change')
+  await run('git', ['fetch', '-q', a, 'main'], b)
+  await run('git', ['merge', '-q', '--ff-only', 'FETCH_HEAD'], b)
+  const updated = (await invoke(home, b, 'context_get', {})).result
+  assert(!updated.warnings.includes('dirty_files_require_review'))
+  assert(updated.warnings.includes('head_unconfirmed'))
+  await reconcile(writer, reader, owner, sources[0].id)
+  assert.equal((await register('uninstall', opts)).changed, true)
+  console.log(
+    'Claude Code wrote the exchange. The untrusted Codex hook sent no context. The trusted hook delivered the two source IDs, missing file and unverified quotes with the single user prompt. Inspector recorded sent.',
+  )
+} finally {
+  service.close()
+  await server.app.close()
+  first.close()
+  second.close()
+  fixture.close()
+}
+
+async function reconcile(writer, reader, owner, source) {
+  function decision(entity_id, body, base_rev = null) {
+    return {
+      entity_id,
+      op_id: randomUUID(),
+      base_rev,
+      type: base_rev ? 'memory.update' : 'memory.create',
+      payload: {
+        kind: 'decision',
+        status: 'unverified',
+        branch: 'main',
+        body,
+        evidence: [{ message_id: source }],
+      },
+    }
+  }
+  const uploadA = () => sync(first, stream, writer)
+  const uploadB = () => sync(second, stream, reader)
+  const offline = async () => {
+    throw Error('offline')
+  }
+  enqueue(first, stream, decision('format', 'Use JSONL'))
+  await uploadA()
+  await uploadB()
+  enqueue(second, stream, decision('format', 'Prefer CSV', 1))
+  enqueue(second, stream, decision('b', 'Check empty input'))
+  await assert.rejects(sync(second, stream, { push: offline, pull: offline }), /offline/)
+  assert.equal(queueStatus(second, stream).pending, 2)
+  enqueue(first, stream, decision('format', 'Prefer JSONL', 1))
+  enqueue(first, stream, decision('a', 'Check invalid input'))
+  assert.equal((await uploadA()).pending, 0)
+  assert.equal((await uploadB()).conflicts, 1)
+  assert.equal((await uploadA()).conflicts, 1)
+  const state = (db) =>
+    db.prepare('SELECT * FROM sync_revisions WHERE stream=? ORDER BY server_seq').all(stream)
+  const disk = connect(file(storage, 'demo'), false, true).db
+  try {
+    function compare() {
+      const expected = state(disk)
+      assert.deepEqual(state(first), expected)
+      assert.deepEqual(state(second), expected)
+      for (const db of [first, second]) assert.equal(queueStatus(db, stream).pending, 0)
+      return expected
+    }
+    const before = compare()
+    assert.deepEqual(
+      before.filter((x) => x.entity_id === 'format').map((r) => JSON.parse(r.payload).body),
+      ['Use JSONL', 'Prefer JSONL', 'Prefer CSV'],
+    )
+    for (const entity of ['a', 'b']) assert.equal(before.filter((x) => x.entity_id === entity).length, 1)
+    const conflict = first.prepare('SELECT * FROM sync_conflicts WHERE resolved_rev IS NULL').get()
+    const { payload, base_rev, op_id } = decision('format', 'Confirmed JSONL', 2)
+    assert.equal(
+      (await owner.resolveConflict(stream, conflict.conflict_id, { payload, op_id, base_rev })).revision,
+      4,
+    )
+    for (const upload of [uploadA, uploadB]) assert.equal((await upload()).conflicts, 0)
+    const after = compare()
+    assert.equal(after.length, before.length + 1)
+    assert.equal(JSON.parse(after.at(-1).payload).body, 'Confirmed JSONL')
+    await uploadA()
+    await uploadB()
+    assert.deepEqual(compare(), after)
+    console.log(
+      'Git fast-forward cleared the file warning. Two independent decisions and both variants survived an offline transport failure. Owner resolution converged and repeat sync was unchanged.',
+    )
+  } finally {
+    disk.close()
+  }
+}

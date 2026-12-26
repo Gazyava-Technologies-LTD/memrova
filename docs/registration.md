@@ -58,3 +58,22 @@ With this flag the watcher records an opaque pending message ID in the same tran
 The partial packet shows a quoted request (up to 600 UTF-8 bytes), a quoted reply (up to 1300 bytes), source IDs and warnings. Review the original messages with `query_chats` before relying on them. A reported test result never becomes a verified check. No file contents, inference calls or credentials are required for this feature. A private or paused daemon blocks memory and handoff writes as well as collection. Previously queued writes still synchronize. Switch off automatic capture by restarting without the flag.
 
 The Linux device test now includes an actual file watcher, two roots, the HTTP server and a direct call to the installed hook command using synthetic input. It cannot certify a native client invoking or understanding the packet.
+
+## Native client transport check
+
+On Linux x64, install the pinned harness versions from [the history checks](harness-checks.md) into a test directory. Put Codex CLI 0.172.0-alpha.2 on PATH. The test needs Git, Bubblewrap, Node 24.22.3 and working unprivileged user and network namespaces.
+
+```sh
+pnpm build
+sh tests/native-transfer.sh "$sandbox/node_modules/@anthropic-ai/claude-code-linux-x64/claude"
+```
+
+The script mounts the built project, dependencies and binaries read-only. Only loopback is available. Both client homes, a local Git repository and clone, databases and all generated credentials disappear on exit. A local HTTP server returns fixed synthetic Messages and Responses events. Model names are client configuration labels. No model or account participates.
+
+1. Claude Code 2.1.358 writes its own transcript in the first checkout. The collector skips transport records and attaches the answer to the user turn across five recognized metadata attachments. It stores only link digests in the local cursor. An incomplete, unrecognized or out-of-scope link prevents automatic recovery.
+2. Two paired SDK clients synchronize through a local Memrova server. The first checkout has an uncommitted file. The second runs the daemon IPC handler. The test calls the production scanner, recovery queue and sync functions directly. The separate device test covers continuous watching and OS key storage.
+3. With the skill and MCP already installed, an untrusted Codex hook sends no context. In the disposable profile alone, the test checks the exact generated command and approves its reported hash through the pinned [Codex configuration schema](https://github.com/openai/codex/blob/rust-v0.172.0-alpha.2/codex-rs/core/config.schema.json). The installer never approves hooks.
+4. The next native `codex exec` receives the same single user input, `продолжай`. Its request to the loopback endpoint contains both quotes, both source IDs, the unverified status and the missing file in a separate developer message. Inspector records `sent`. Both Codex JSONL sessions import four conversational messages total, without injected context or runtime configuration. Replay adds none.
+5. A Git fast-forward brings the missing file to the second checkout. Its file warning disappears and the changed HEAD still requires review. A simulated offline transport retains both queued writes. Two independent decisions and a conflicting edit synchronize over HTTP, the owner resolves the conflict, and every stored revision matches across both caches and the server after another sync.
+
+This checks transmission and reconciliation on one machine. It cannot certify the quality of an agent's answer, real connectivity loss, an independent VPS, or full T03.

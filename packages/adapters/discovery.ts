@@ -37,10 +37,10 @@ const harnesses: readonly Harness[] = [
     documentation: 'https://developers.openai.com/codex/config-reference/',
     testedVersion: '0.172.0-alpha.2',
     evidence: {
-      history: { status: 'limited', detail: 'Synthetic legacy rollout only.', reference: history },
+      history: { status: 'verified', detail: 'Two native CLI JSONL sessions with a local Responses fixture. Other storage formats unverified.', reference: history },
       mcp: { status: 'verified', detail: 'Native registration and local stdio handshake.', reference: registration },
       skills: { status: 'verified', detail: 'Native skill listing in an isolated profile.', reference: registration },
-      startupHook: { status: 'limited', detail: 'Native listing and standalone hook probe. Native execution requires trust and is unverified.', reference: registration },
+      startupHook: { status: 'verified', detail: 'Trusted SessionStart delivered context to a local Responses fixture. Model behavior unverified.', reference: registration },
     },
   },
   {
@@ -48,7 +48,7 @@ const harnesses: readonly Harness[] = [
     documentation: 'https://code.claude.com/docs/en/hooks',
     testedVersion: '2.1.358',
     evidence: {
-      history: { status: 'limited', detail: 'Synthetic JSONL transcript compared with the Agent SDK.', reference: history },
+      history: { status: 'verified', detail: 'Native CLI JSONL with a local Messages fixture and a separate Agent SDK check.', reference: history },
       mcp: { status: 'verified', detail: 'Native registration and local stdio handshake.', reference: registration },
       skills: { status: 'limited', detail: 'Registration writes the skill. Native discovery is unverified.', reference: registration },
       startupHook: { status: 'limited', detail: 'Isolated registration and standalone hook probe. Native execution is unverified.', reference: registration },

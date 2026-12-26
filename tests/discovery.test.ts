@@ -35,7 +35,7 @@ it('separates executable candidates from earlier synthetic evidence and never ex
     installation: { status: 'candidate_found', command: 'codex', version: null },
     profiles: 'not_checked',
     testedVersion: '0.172.0-alpha.2',
-    capabilities: { history: { status: 'limited' }, deliveryAcknowledgment: { status: 'unverified' } },
+    capabilities: { history: { status: 'verified' }, startupHook: { status: 'verified' }, deliveryAcknowledgment: { status: 'unverified' } },
   })
   expect(results[2]).toMatchObject({
     installation: { status: 'candidate_found', command: 'agy', version: null },
