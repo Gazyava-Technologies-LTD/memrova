@@ -43,6 +43,7 @@ import {
   type Source,
 } from './api'
 import { CustomTheme } from './custom-theme'
+import { KnowledgeGraph } from './knowledge-graph'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
 import { RevisionComparison } from './timeline'
 
@@ -65,6 +66,7 @@ export type View =
 export type Selection =
   | { kind: 'source'; id: string; message?: string; back?: View }
   | { kind: 'memory'; item: Memory }
+  | { kind: 'graph-node'; id: string }
   | { kind: 'context'; id: string }
   | { kind: 'context-draft'; id: string; message?: string }
 type Props = {
@@ -254,8 +256,9 @@ export function Workbench(p: Props) {
       return <SearchView {...p} />
     case 'conversations':
       return <Conversations {...p} />
-    case 'memory':
     case 'graph':
+      return <Graph {...p} />
+    case 'memory':
     case 'timeline':
       return <Memories {...p} />
     case 'projects':
@@ -821,6 +824,38 @@ function Thread({
   )
 }
 
+function Graph(p: Props) {
+  const [opened, setOpened] = useState<{ scope: string; item: Required<Source> }>()
+  const scope = key(p)
+  const citation = opened?.scope === scope ? opened.item : undefined
+  const selected = p.selection?.kind === 'graph-node' ? p.selection.id : undefined
+  return (
+    <>
+      <KnowledgeGraph
+        t={p.t}
+        label={(value) => label(value, p.t)}
+        call={p.call}
+        stream={p.scope}
+        branch={p.branch}
+        refresh={p.refresh}
+        reload={p.reload}
+        selected={selected}
+        select={(item) => p.setSelection(item ? { kind: 'graph-node', id: item.entity_id } : null)}
+        open={(item) => setOpened({ scope, item })}
+      />
+      {citation && (
+        <Layer title={p.t('Source message', 'Исходное сообщение')} close={() => setOpened(undefined)}>
+          <Thread
+            p={p}
+            embedded
+            chosen={{ kind: 'source', id: citation.conversation_id, message: citation.message_id }}
+          />
+        </Layer>
+      )}
+    </>
+  )
+}
+
 function Memories(p: Props) {
   const { t } = p
   const data = useLoad(key(p), (signal) => loadSearch(p, signal))
@@ -870,11 +905,9 @@ function Memories(p: Props) {
       )}
       <Card
         title={
-          p.view === 'graph'
-            ? t('Relationships', 'Связи')
-            : historical
-              ? t('Choose a record to review revisions', 'Выберите запись для просмотра версий')
-              : t('Memory records', 'Записи памяти')
+          historical
+            ? t('Choose a record to review revisions', 'Выберите запись для просмотра версий')
+            : t('Memory records', 'Записи памяти')
         }
         aside={
           p.view === 'memory' &&
@@ -919,7 +952,7 @@ function Memories(p: Props) {
                     <tr>
                       <th>{t('Record', 'Запись')}</th>
                       <th>{t('Status', 'Статус')}</th>
-                      <th>{p.view === 'graph' ? t('Relationships', 'Связи') : t('Revision', 'Версия')}</th>
+                      <th>{t('Revision', 'Версия')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -945,34 +978,7 @@ function Memories(p: Props) {
                           <span className="badge">{label(entry.payload.status, t)}</span>
                         </td>
                         <td>
-                          {p.view === 'graph' ? (
-                            (entry.payload.edges?.map((edge) => (
-                              <div key={`${edge.relation}:${edge.target}`}>
-                                <small>{edge.relation}</small>
-                                {result.memories.hits.find(
-                                  (candidate) => candidate.entity_id === edge.target,
-                                ) ? (
-                                  <button
-                                    className="text-button"
-                                    onClick={() =>
-                                      p.setSelection({
-                                        kind: 'memory',
-                                        item: result.memories.hits.find(
-                                          (candidate) => candidate.entity_id === edge.target,
-                                        )!,
-                                      })
-                                    }
-                                  >
-                                    <code>{short(edge.target)}</code>
-                                  </button>
-                                ) : (
-                                  <code>{short(edge.target)}</code>
-                                )}
-                              </div>
-                            )) ?? '—')
-                          ) : (
-                            <code>r{entry.revision}</code>
-                          )}
+                          <code>r{entry.revision}</code>
                         </td>
                       </tr>
                     ))}

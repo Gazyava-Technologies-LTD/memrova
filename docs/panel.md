@@ -8,6 +8,14 @@ Search uses the selected workspace. **Why this result?** shows the ranking facto
 
 Use **Open source** to jump to the exact message. The panel looks up the conversation for citations that store only a message ID. A missing, disputed, or out-of-branch citation may be unavailable.
 
+## Explore the knowledge graph
+
+Open **Knowledge graph** to view the returned memory records and their directed relationships in the current workspace and branch. Search by record text or ID, and narrow the view by category or relationship type. The diagram supports category grouping, zoom and scrolling. **Table** lists the same filtered records with incoming and outgoing relationship counts.
+
+Select a record in either view to inspect its sources and relationships. **One-hop neighborhood** keeps the selected record and its directly connected neighbors in view. The relationship table shows the direction, type and cited message for each connection. Open its evidence to jump to the exact message if it is available in the selected scope.
+
+The view starts with up to 20 recent records. **Load more recent records** requests a larger result, up to the search API limit of 100. The graph draws links between returned records and reports relationships whose targets are outside the loaded set. Counts, filters and neighborhoods describe this search result.
+
 ## Build a context export
 
 Open **Context inspector**, then use **Build a context export**. A conversation also offers **Build context from this conversation**. When opened from a cited message, the builder selects that message. Select up to 20 available memory records and conversation messages across the current workspace, choose a budget and format, and select **Preview export**.

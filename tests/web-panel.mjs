@@ -92,6 +92,58 @@ function seedProject() {
   return { message_id, conversation_id }
 }
 
+function seedGraph(messageId, conversationId) {
+  const stream = 'project:browser-fixture'
+  const proof = '8'.repeat(64)
+  const { db } = connect(file(home, 'browser-fixture'))
+  try {
+    const saved = applyOwner(db, stream, {
+      type: 'message.put',
+      op_id: 'graph-fixture-proof',
+      entity_id: proof,
+      base_rev: null,
+      payload: {
+        id: proof,
+        conversation_id: conversationId,
+        source: 'codex',
+        profile: 'fixture',
+        native_id: proof,
+        native_key: proof,
+        seq: 2,
+        role: 'assistant',
+        kind: 'text',
+        occurred_at: '2026-01-02T00:00:00.000Z',
+        redacted_text: 'The graph fixture confirms an independent archive restore.',
+        origin_type: 'log',
+        branch: 'main',
+      },
+    })
+    assert.equal(saved.outcome, 'applied')
+    function memory(entity_id, kind, body, branch = 'main', edges = []) {
+      const result = applyOwner(db, stream, {
+        type: 'memory.create',
+        op_id: entity_id,
+        entity_id,
+        base_rev: null,
+        payload: { kind, status: 'observed', body, branch, evidence: [{ message_id: messageId }], edges },
+      })
+      assert.equal(result.outcome, 'applied')
+    }
+    memory('graph-check', 'solution', 'Verify the graph archive restore.')
+    for (let i = 1; i <= 20; i++) memory(`graph-catalog-${i}`, 'fact', `Graph catalog record ${i}.`)
+    memory('graph-foreign', 'fact', 'Foreign branch graph record.', 'graph-other')
+    memory('graph-manifest', 'architecture', 'Read the graph package manifest.')
+    memory('graph-plan', 'decision', 'Coordinate the graph package export.', 'main', [
+      { relation: 'verified_by', target: 'graph-check', evidence: proof },
+      { relation: 'depends_on', target: 'graph-manifest', evidence: messageId },
+      { relation: 'uses', target: 'graph-foreign', evidence: proof },
+    ])
+  } finally {
+    db.close()
+  }
+  return proof
+}
+
 async function assertContrast(page) {
   const pairs = await page.evaluate(() => {
     const root = getComputedStyle(document.documentElement)
@@ -236,6 +288,86 @@ async function verifyCustomThemes(page) {
   await page.getByRole('button', { name: 'Explore synthetic demo' }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   return dark
+}
+
+async function verifyKnowledgeGraph(page, proof) {
+  await page.route(
+    '**/v1/search',
+    (route) => route.fulfill({ status: 503, json: { code: 'server_error' } }),
+    { times: 1 },
+  )
+  await page.getByRole('button', { name: 'Knowledge graph', exact: true }).click()
+  await page.getByRole('alert').getByRole('button', { name: 'Retry' }).click()
+  const diagram = page.getByRole('region', { name: 'Relationship diagram' })
+  await page.getByText('Relationships with targets outside the loaded records: 1.').waitFor()
+  assert.equal(await diagram.locator('.graph-edge').count(), 1)
+  const plan = diagram.getByRole('button', { name: 'Select node Coordinate the graph package export.' })
+  await plan.press('Enter')
+  assert.equal(await plan.getAttribute('aria-pressed'), 'true')
+  await page.getByRole('button', { name: 'Inspect node' }).press('Enter')
+  assert.equal(
+    await page
+      .getByRole('region', { name: 'Selected node' })
+      .evaluate((element) => element === document.activeElement),
+    true,
+  )
+  await page.getByRole('button', { name: 'Load more recent records' }).click()
+  await page.getByText('Showing 24 of 24 loaded records · 2 relationships').waitFor()
+  assert.equal(await diagram.getByRole('button', { name: /Foreign branch/ }).count(), 0)
+  assert.equal(await diagram.locator('.graph-edge').count(), 2)
+  await page.getByRole('button', { name: 'One-hop neighborhood' }).click()
+  assert.equal(await diagram.getByRole('button').count(), 3)
+  assert.equal(await diagram.locator('.graph-edge-active').count(), 2)
+  const group = page.getByRole('checkbox', { name: 'Group by category' })
+  await group.uncheck()
+  assert.equal(await diagram.locator('.graph-group').count(), 0)
+  await group.check()
+  assert.equal(await diagram.locator('.graph-group').count(), 3)
+  await page.getByRole('button', { name: 'Zoom in', exact: true }).click()
+  assert.equal(await page.getByLabel('Graph zoom', { exact: true }).innerText(), '125%')
+  await page.getByRole('button', { name: 'Reset zoom', exact: true }).click()
+  assert.equal(await page.getByLabel('Graph zoom', { exact: true }).innerText(), '100%')
+  if (process.env.PANEL_GRAPH_SCREENSHOT)
+    await page.screenshot({ path: process.env.PANEL_GRAPH_SCREENSHOT, fullPage: true })
+
+  await page.setViewportSize({ width: 360, height: 800 })
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  assert.ok(await diagram.evaluate((element) => element.scrollWidth > element.clientWidth))
+  await page.getByRole('button', { name: 'Table', exact: true }).press('Enter')
+  const table = page.getByRole('table', { name: 'Graph records' })
+  assert.equal(await table.getByRole('row').count(), 4)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.setViewportSize({ width: 1440, height: 900 })
+
+  await page.route('**/v1/messages/resolve', (route) => route.fulfill({ json: { items: [] } }), { times: 1 })
+  await table.getByRole('button', { name: 'Verify the graph archive restore.', exact: true }).press('Enter')
+  const relationships = page.getByRole('table', { name: 'Selected node relationships' })
+  const accepted = relationships.getByRole('row').filter({ hasText: 'Verified by' })
+  await accepted.getByText('Incoming', { exact: false }).waitFor()
+  await accepted.getByText('Source unavailable', { exact: true }).waitFor()
+  assert.equal(await table.getByRole('row').count(), 3)
+  await page.getByRole('button', { name: 'Refresh graph', exact: true }).click()
+  const source = accepted.getByRole('button', { name: `Open relationship evidence ${proof}` })
+  await source.click()
+  const dialog = page.getByRole('dialog', { name: 'Source message' })
+  await dialog
+    .locator('article.highlighted')
+    .getByText('The graph fixture confirms an independent archive restore.')
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await source.evaluate((element) => element === document.activeElement), true)
+
+  const relation = page.getByLabel('Relationship type', { exact: true })
+  await relation.selectOption('depends_on')
+  await table.getByRole('button', { name: 'Read the graph package manifest.' }).waitFor()
+  assert.equal(await table.getByRole('button', { name: 'Verify the graph archive restore.' }).count(), 0)
+  await relation.selectOption('')
+  await page.getByLabel('Node category', { exact: true }).selectOption('solution')
+  await table.getByRole('button', { name: 'Verify the graph archive restore.' }).waitFor()
+  assert.equal(await table.getByRole('row').count(), 2)
+  await page.getByLabel('Find a node', { exact: true }).fill('absent')
+  await page.getByText('No nodes match the filters', { exact: true }).waitFor()
 }
 
 async function verifyTimeline(page, messageId) {
@@ -545,6 +677,11 @@ try {
   await scopes.getByRole('button', { name: 'Global', exact: true }).click()
   await page.getByRole('heading', { name: 'Choose a record to review revisions' }).waitFor()
   assert.equal(await page.getByRole('region', { name: 'Revision comparison' }).count(), 0)
+  const graphProof = seedGraph(message_id, conversation_id)
+  await scopes.getByRole('button', { name: 'browser-fixture', exact: true }).click()
+  await verifyKnowledgeGraph(page, graphProof)
+  await scopes.getByRole('button', { name: 'Global', exact: true }).click()
+  await page.getByText('No records in this workspace and branch', { exact: true }).waitFor()
   await page
     .getByRole('navigation', { name: 'Management' })
     .getByRole('button', { name: 'Backups', exact: true })
@@ -593,6 +730,14 @@ try {
   await page.getByRole('button', { name: /Open source demo-original/ }).click()
   await page.getByRole('article', { name: 'Message demo-original' }).waitFor()
   assert.equal(await page.locator('.highlighted').count(), 1)
+  await page.getByRole('button', { name: 'Knowledge graph', exact: true }).click()
+  await page.getByRole('button', { name: /Select node Export workspace history as JSONL/ }).click()
+  await page.getByRole('button', { name: 'Open relationship evidence demo-implementation' }).click()
+  await page
+    .getByRole('dialog', { name: 'Source message' })
+    .getByRole('article', { name: 'Message demo-implementation' })
+    .waitFor()
+  await page.keyboard.press('Escape')
   await page
     .getByRole('navigation', { name: 'Workspace', exact: true })
     .getByRole('button', { name: 'Search', exact: true })

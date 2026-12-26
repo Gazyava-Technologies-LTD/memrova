@@ -866,6 +866,90 @@ td small {
 .table-wrap {
   overflow: auto;
 }
+.graph-summary {
+  margin: 8px 0;
+}
+.graph-load {
+  margin-bottom: 5px;
+}
+.graph-switches .button[aria-pressed='true'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+  background: var(--raised);
+}
+.graph-scroll {
+  max-height: min(58vh, 590px);
+  overflow: auto;
+  background: var(--background);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+}
+.graph-extent,
+.graph-canvas {
+  position: relative;
+}
+.graph-extent {
+  overflow: hidden;
+}
+.graph-canvas {
+  transform-origin: top left;
+}
+.graph-canvas svg,
+.graph-node,
+.graph-group {
+  position: absolute;
+}
+.graph-canvas svg {
+  inset: 0;
+  pointer-events: none;
+}
+.graph-edge {
+  fill: none;
+  stroke: var(--control-border);
+  stroke-width: 1.5;
+}
+.graph-edge-active {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.graph-node {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  padding: 8px 11px;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  color: var(--text);
+}
+.graph-node span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.graph-node:hover,
+.graph-node[aria-pressed='true'] {
+  background: var(--raised);
+  border-color: var(--accent);
+}
+.graph-node[aria-pressed='true'] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+.graph-table td {
+  overflow-wrap: anywhere;
+}
+.graph-table td:first-child {
+  width: 42%;
+}
+.graph-table td:nth-child(2) {
+  min-width: 90px;
+}
+.graph-table td .button {
+  overflow-wrap: anywhere;
+}
 table {
   width: 100%;
   border-collapse: collapse;

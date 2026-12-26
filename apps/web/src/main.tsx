@@ -594,7 +594,9 @@ function App() {
                               ? t('Source', 'Источник')
                               : selection.kind === 'memory'
                                 ? t('Memory record', 'Запись памяти')
-                                : t('Context', 'Контекст')}
+                                : selection.kind === 'graph-node'
+                                  ? t('Graph node', 'Узел графа')
+                                  : t('Context', 'Контекст')}
                           </span>
                         </div>
                         <div className="inspector-selection">
