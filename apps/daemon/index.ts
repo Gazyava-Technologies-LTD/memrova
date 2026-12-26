@@ -1,3 +1,4 @@
+import { recoveryQueue } from './recovery.js'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { normalizeRemote } from '../../packages/memory/index.js'
@@ -10,10 +11,16 @@ import { sync, retryDelay, SyncError } from '../../packages/sync/index.js'
 import { indexPending } from '../../packages/search/index.js'
 import { currentBranch } from './actions.js'
 
-export async function daemon(home: string, args: ImportArgs & { branch?: string }) {
+export async function daemon(
+  home: string,
+  args: ImportArgs & { branch?: string; 'auto-checkpoint'?: boolean },
+) {
   const root = realpathSync(args.root ?? process.cwd())
   const stream = scope(args.project)
   const local = !!args.local
+  const automatic = !!args['auto-checkpoint']
+  if (automatic && (args.source !== 'claude-code' || !args.path || !args.profile))
+    throw new RangeError('--auto-checkpoint requires an authorized Claude Code profile')
   const client = local ? null : await device(home)
   let binding: Record<string, unknown> | undefined
   if (client) {
@@ -36,7 +43,15 @@ export async function daemon(home: string, args: ImportArgs & { branch?: string 
       remote,
     }
   }
-  const ws = { root, stream, local, branch: args.branch, device: local ? 'local' : deviceConfig(home)?.id }
+  const ws = {
+    root,
+    stream,
+    local,
+    paused: args.paused,
+    private: args.private,
+    branch: args.branch,
+    device: local ? 'local' : deviceConfig(home)?.id,
+  }
   const db = cache(home, local)
   const server = await serve(home, db, ws)
   let stop: undefined | (() => void)
@@ -80,19 +95,28 @@ export async function daemon(home: string, args: ImportArgs & { branch?: string 
     if (args.source || args.path) {
       const { source } = args
       if (source !== 'claude-code' && source !== 'codex') throw new RangeError('Choose a supported --source')
-      stop = watchProfile(
-        db,
-        { ...options({ ...args, root }), source },
-        sink(db, stream, local),
-        (report) => {
-          if ('unavailable' in report || report.read || report.failed || report.blocked)
-            console.error(JSON.stringify(report))
-        },
-      )
+      const store = sink(db, stream, local)
+      const queue = automatic ? recoveryQueue(db, ws, args.profile!, store) : undefined
+      stop = watchProfile(db, { ...options({ ...args, root }), source }, queue?.accept ?? store, (report) => {
+        if (queue && !('unavailable' in report)) {
+          const recovery = queue.flush()
+          if (recovery.failed || recovery.queued || recovery.skipped)
+            console.error(JSON.stringify({ recovery }))
+        }
+        if ('unavailable' in report || report.read || report.failed || report.blocked)
+          console.error(JSON.stringify(report))
+      })
     }
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close)
     void tick()
-    return { stream, local, foreground: true, collecting: !!stop, autostart: false }
+    return {
+      stream,
+      local,
+      foreground: true,
+      collecting: !!stop,
+      automatic: automatic && !ws.private && !ws.paused,
+      autostart: false,
+    }
   } catch (e) {
     close()
     throw e

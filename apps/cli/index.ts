@@ -58,6 +58,7 @@ async function main() {
       local: { type: 'boolean' },
       consent: { type: 'boolean' },
       paused: { type: 'boolean' },
+      'auto-checkpoint': { type: 'boolean' },
       private: { type: 'boolean' },
     },
   })
@@ -76,7 +77,7 @@ async function main() {
         'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE] | server pair',
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [revoke ID] | admin login-link',
-        'daemon --project ID --root DIR [--local] [--branch NAME]',
+        'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
         'sync --project ID | queue --project ID',

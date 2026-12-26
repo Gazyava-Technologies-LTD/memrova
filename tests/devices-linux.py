@@ -1,5 +1,6 @@
 """Run exclusively inside tests/devices-linux.sh with a disposable Secret Service."""
 import json
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
@@ -79,11 +80,40 @@ try:
     assert run(b, "sync", "--project", "demo")["pending"] == 0
     benchmark = os.environ.get("MEMROVA_BENCHMARK") == "1"
     profile = base / "history"
-    if benchmark:
-        (profile / "projects" / "test").mkdir(parents=True)
+    (profile / "projects" / "test").mkdir(parents=True)
+    other = project if benchmark else base / "second-checkout"
+    if not benchmark:
+        other.mkdir()
+        for directory in (project, other):
+            subprocess.run(["git", "init", "-q", "-b", "main", str(directory)], check=True)
     for home in (a, b):
         watcher = ["--source", "claude-code", "--profile", "sample", "--path", str(profile)]
-        launch(home, "daemon", *shared, "--branch", "main", *(watcher if benchmark and home == a else []))
+        if not benchmark:
+            watcher.append("--auto-checkpoint")
+        state = launch(home, "daemon", "--project", "demo", "--root", str(project if home == a else other),
+                       "--branch", "main", *(watcher if home == a else []))
+        assert state["automatic"] == (home == a and not benchmark)
+    if not benchmark:
+        (project / "export.ts").write_text("synthetic")
+        current = datetime.now(timezone.utc).isoformat()
+        def message(role, key, parent, content):
+            return json.dumps(dict(type=role, message={"content": content}, parentUuid=parent,
+                cwd=str(project), sessionId="fresh", uuid=key, gitBranch="main", timestamp=current)) + "\n"
+        transcript = profile / "projects" / "test" / "session.jsonl"
+        transcript.write_text(message("user", "u", None, "Implement export") +
+                              message("assistant", "a", "u", "Use JSONL. Rejected buffering. Unit checks passed. Test empty project."))
+        start = time.monotonic()
+        while time.monotonic() - start < 15:
+            if run(b, "context", "--root", str(other))["result"]["state"] == "resume":
+                break
+            time.sleep(0.25)
+        event = json.dumps(dict(hook_event_name="SessionStart", cwd=str(other)))
+        reply = subprocess.check_output(cmd(b, "hook", "--root", str(other)), text=True, input=event, timeout=10)
+        packet = json.loads(reply)["hookSpecificOutput"]["additionalContext"]
+        for field in ("Implement export", "JSONL", "Rejected buffering", "Unit checks passed",
+                      "Test empty project", "export.ts", "missing", "automatic_recovery_unverified"):
+            assert field in packet
+        print("Watched Claude fixture reached the second checkout's SessionStart command without a manual checkpoint.")
     source = run(a, "search", "JSONL", "--root", str(project))["result"][0]["id"]
     payload = dict(task_id="t", branch="main", goal="Export", done=["JSONL"], checks=[],
                    pending=[], failed_attempts=["buffer"], dirty_paths=["missing.ts"],
@@ -93,7 +123,7 @@ try:
                    input=json.dumps(operation), check=True, stdout=subprocess.DEVNULL)
     start = time.monotonic()
     while time.monotonic() - start < 15:
-        result = run(b, "context", "--root", str(project))["result"]
+        result = run(b, "context", "t", "--root", str(other))["result"]
         if result["state"] == "resume":
             assert "missing.ts" in result["text"] and "Check empty project" in result["text"]
             print("Two isolated CLI devices, Secret Service, sync and checkpoint verified.")

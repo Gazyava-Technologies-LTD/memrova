@@ -22,6 +22,8 @@ export interface Workspace {
   local: boolean
   branch?: string
   device?: string
+  private?: boolean
+  paused?: boolean
 }
 function git(root: string, ...args: string[]) {
   try {
@@ -35,7 +37,9 @@ function git(root: string, ...args: string[]) {
   }
 }
 export function currentBranch(root: string, fallback?: string) {
-  return git(root, 'symbolic-ref', '--short', 'HEAD') || fallback
+  const branch = git(root, 'symbolic-ref', '--short', 'HEAD')
+  if (branch || git(root, 'rev-parse', '--git-dir')) return branch
+  return fallback
 }
 function permittedFile(root: string, path: string) {
   return (
@@ -83,6 +87,11 @@ function snapshot(root: string, paths: string[]) {
 export function action(db: DatabaseSync, ws: Workspace, name: Tool, input: unknown) {
   const { root, stream, local, device } = ws
   if (!Object.hasOwn(tools, name)) throw new RangeError('Unsupported tool')
+  if (
+    ['memory_remember', 'memory_update', 'handoff_save'].includes(name) &&
+    (ws.private || ws.paused || !allowed({ root, project: stream, profile: 'workspace' }, root, ''))
+  )
+    throw new RangeError('Collection disabled')
   const branch = currentBranch(root, ws.branch)
   if (!branch) throw new RangeError('No current branch. Provide --branch for a non-Git project.')
   const head = git(root, 'rev-parse', '--verify', 'HEAD')
@@ -92,25 +101,27 @@ export function action(db: DatabaseSync, ws: Workspace, name: Tool, input: unkno
     switch (name) {
       case 'search_chats': {
         const { query, limit } = tools[name].parse(input)
-        return searchMessages(db, query, limit, stream).map((r) => JSON.parse(String(r.payload)))
+        return searchMessages(db, query, limit, stream, branch).map((r) => JSON.parse(String(r.payload)))
       }
       case 'read_chat': {
         const { conversation_id, limit, offset } = tools[name].parse(input)
         return db
           .prepare(
-            'SELECT payload FROM messages WHERE stream=? AND conversation_id=? ORDER BY seq,id LIMIT ? OFFSET ?',
+            `SELECT payload FROM messages WHERE stream=? AND conversation_id=?
+              AND (nullif(payload->>'branch','') IS NULL OR payload->>'branch'=?)
+              ORDER BY seq,id LIMIT ? OFFSET ?`,
           )
-          .all(stream, conversation_id, limit, offset)
+          .all(stream, conversation_id, branch, limit, offset)
           .map((r) => JSON.parse(String(r.payload)))
       }
       case 'query_chats': {
         const { role = null, source = null, message_id = null, limit } = tools[name].parse(input)
         return db
           .prepare(
-            `SELECT payload FROM messages WHERE stream=? AND (? IS NULL OR payload->>'role'=?)
+            `SELECT payload FROM messages WHERE stream=? AND (nullif(payload->>'branch','') IS NULL OR payload->>'branch'=?) AND (? IS NULL OR payload->>'role'=?)
      AND (? IS NULL OR payload->>'source'=?) AND (? IS NULL OR id=?) ORDER BY payload->>'occurred_at' DESC,id LIMIT ?`,
           )
-          .all(stream, role, role, source, source, message_id, message_id, limit)
+          .all(stream, branch, role, role, source, source, message_id, message_id, limit)
           .map((r) => JSON.parse(String(r.payload)))
       }
       case 'memory_get':

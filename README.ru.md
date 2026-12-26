@@ -26,7 +26,7 @@ pnpm memrova server start --web
 
 В другом терминале владельца выполните `pnpm memrova projects add export` и `pnpm memrova server pair`. На каждом устройстве в отдельном каталоге данных запустите `pnpm memrova setup --name workstation`. Код одноразовый, действует пять минут. Для удалённого сервера нужен доверенный TLS, укажите `--url https://your-server.example`. На Linux требуется разблокированный Secret Service. Вне loopback сервис запускается с `--host 0.0.0.0 --cert FILE --key FILE`.
 
-Служба работает в foreground. Команда `pnpm memrova daemon --project export --root "$PWD" --branch main` обслуживает один корень. Git-ветка определяется при каждом запросе, параметр служит запасным вариантом. В другом терминале с тем же MEMROVA_HOME используйте `pnpm memrova context`, `pnpm memrova search JSONL` или `pnpm memrova queue --project export`. Для продолжения нужна сохранённая контрольная точка с источниками. Установка MCP не доказывает, что агент вызвал инструмент.
+Служба работает в foreground. Команда `pnpm memrova daemon --project export --root "$PWD" --branch main` обслуживает один корень. Git-ветка определяется при каждом запросе, параметр служит запасным вариантом. В другом терминале с тем же MEMROVA_HOME используйте `pnpm memrova context`, `pnpm memrova search JSONL` или `pnpm memrova queue --project export`. Сохранить задачу можно через `handoff save`. С флагом [`--auto-checkpoint`](docs/registration.md#automatic-transcript-recovery) служба сама подхватывает последний обмен из разрешённого журнала Claude Code. Цитаты из него помечаются как непроверенные. Установка MCP не доказывает, что агент вызвал инструмент.
 
 ## Приватность и ограничения
 

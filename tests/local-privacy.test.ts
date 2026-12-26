@@ -219,3 +219,24 @@ it('T08 keeps a record started during a pause excluded from a consented historic
     db.close()
   }
 })
+
+it.each(['private', 'paused'])('T08 rejects MCP and CLI writes while %s', (mode) => {
+  const db = cache(home)
+  try {
+    const ws = { root, stream, local: false, branch: 'main', [mode]: true }
+    const payload = {
+      body: markers.paused,
+      kind: 'fact',
+      status: 'unverified',
+      evidence: [{ message_id: 'source' }],
+    }
+    for (const name of ['memory_remember', 'memory_update', 'handoff_save'] as const) {
+      expect(() => action(db, ws, name, { entity_id: 'new', op_id: mode, payload })).toThrow(
+        'Collection disabled',
+      )
+    }
+    expect(db.prepare('SELECT * FROM outbox').all()).toEqual([])
+  } finally {
+    db.close()
+  }
+})

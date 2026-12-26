@@ -43,3 +43,18 @@ sh tests/antigravity-harness.sh /path/to/agy_cli_linux_x64.tar.gz
 ```
 
 The test checks the official SHA-256, runs the native CLI with a disposable home and networking disabled, checks command help, creates an unrelated stdio entry, verifies the Memrova entry using `agy mcp list`, and checks that uninstall preserves the other entry. The separate Memrova probe checks the stdio tool list. Native tool use and automatic injection remain unverified.
+
+## Automatic transcript recovery
+
+Start a daemon in the first checkout with explicit permission to watch a Claude Code profile and capture Git metadata. Register the receiving SessionStart hook as described above, review its trust in the receiving client, and run a paired daemon on that machine with the same project ID and branch.
+
+```sh
+memrova daemon --root "$PWD" --project export --source claude-code --profile work \
+  --path "$CLAUDE_CONFIG_DIR" --auto-checkpoint
+```
+
+With this flag the watcher records an opaque pending message ID in the same transaction as the filtered transcript. It follows at most 32 parent links to an original user turn in the same conversation and branch, then captures filtered relative dirty paths and available file hashes outside the import transaction. The new reply must be no more than five minutes old. The current branch must match. Incomplete chains, excluded messages, mismatches and internal context are skipped. The watcher processes up to eight pending conversations per scan and keeps only the latest pending reply per conversation. Previous explicit checkpoints take priority. Recovery excerpts are offered for 24 hours, with separate choices for ambiguous sessions. Use a structured checkpoint to preserve a longer-lived task.
+
+The partial packet shows a quoted request (up to 600 UTF-8 bytes), a quoted reply (up to 1300 bytes), source IDs and warnings. Review the original messages with `query_chats` before relying on them. A reported test result never becomes a verified check. No file contents, inference calls or credentials are required for this feature. A private or paused daemon blocks memory and handoff writes as well as collection. Previously queued writes still synchronize. Switch off automatic capture by restarting without the flag.
+
+The Linux device test now includes an actual file watcher, two roots, the HTTP server and a direct call to the installed hook command using synthetic input. It cannot certify a native client invoking or understanding the packet.

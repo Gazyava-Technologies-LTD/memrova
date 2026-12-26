@@ -45,7 +45,7 @@ pnpm memrova setup --name workstation
 pnpm memrova daemon --project export --root "$PWD" --branch main
 ```
 
-The foreground daemon serves one approved root per home. It checks the current Git branch on each action. The explicit branch is a fallback for non-Git directories. Read [registration](docs/registration.md) before applying changes to any profile. Use `integrations list` for conservative discovery. Automatic startup requires native hook support and trust. A handoff needs to be saved from source messages by a client or through `handoff save`. There is no guarantee that a client will invoke the tools. The real-client validation procedure is [T03](docs/testing.md).
+The foreground daemon serves one approved root per home. It checks the current Git branch on each action. The explicit branch is a fallback for non-Git directories. Read [registration](docs/registration.md) before applying changes to any profile. Use `integrations list` for conservative discovery. Automatic startup requires native hook support and trust. For a structured checkpoint use the client or `handoff save`. An opt-in [Claude Code watcher](docs/registration.md#automatic-transcript-recovery) can recover a recent exchange and flag missing changes without a manual checkpoint. There is no guarantee that a client will invoke the tools. The real-client validation procedure is [T03](docs/testing.md).
 
 ## Control collection
 

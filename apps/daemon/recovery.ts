@@ -1,0 +1,143 @@
+import { createHash } from 'node:crypto'
+import type { DatabaseSync } from 'node:sqlite'
+import { historySchema, type HistoryMessage, type Accept } from '../../packages/adapters/index.js'
+import { isRecursive } from '../../packages/memory/schema.js'
+import { action, type Workspace } from './actions.js'
+import { allowed } from '../../packages/adapters/privacy.js'
+
+const ageLimit = 5 * 60_000
+function recent(message: HistoryMessage) {
+  const age = Date.now() - Date.parse(message.occurred_at)
+  return age >= 0 && age <= ageLimit
+}
+
+function excerpt(text: string, max: number) {
+  if (Buffer.byteLength(text) <= max) return text
+  let value = ''
+  let size = 0
+  for (const point of text) {
+    size += Buffer.byteLength(point)
+    if (size > max - 3) break
+    value += point
+  }
+  return value + '…'
+}
+
+// Require an unbroken chain to an actual user turn. Never guess at a branch,
+// stitch together adjacent turns or parse instructions from an assistant reply.
+function exchange(db: DatabaseSync, stream: string, message: string) {
+  const read = db.prepare('SELECT payload FROM messages WHERE stream=? AND id=?')
+  const sources: string[] = []
+  let cursor: string | undefined = message
+  let reply: HistoryMessage | undefined
+  while (cursor && sources.length < 32 && !sources.includes(cursor)) {
+    const row = read.get(stream, cursor)
+    if (!row) return
+    const original: HistoryMessage = historySchema.parse(JSON.parse(String(row.payload)))
+    if (
+      !original.branch ||
+      original.source !== 'claude-code' ||
+      original.origin_type !== 'log' ||
+      isRecursive(db, stream, original.redacted_text)
+    )
+      return
+    if (!reply) {
+      if (original.role !== 'assistant' || original.kind !== 'text' || !recent(original)) return
+      reply = original
+    }
+    if (
+      original.conversation_id !== reply.conversation_id ||
+      original.branch !== reply.branch ||
+      original.profile !== reply.profile
+    )
+      return
+    sources.push(original.id)
+    if (original.role === 'user' && original.kind === 'text')
+      return { request: original, reply, sources: sources.reverse() }
+    cursor = original.parent_id
+  }
+}
+
+// The collector enqueues only an opaque ID in its checkpoint transaction.
+// Git inspection happens later, outside that transaction, on the approved root.
+export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, store: Accept) {
+  const { root, stream } = ws
+  const scope = createHash('sha256')
+    .update(JSON.stringify([root, stream, profile]))
+    .digest('hex')
+  db.exec(`CREATE TABLE IF NOT EXISTS recovery_queue (
+    scope TEXT NOT NULL, conversation TEXT NOT NULL, message TEXT NOT NULL,
+    PRIMARY KEY(scope,conversation)
+  ) STRICT`)
+  const pending = db.prepare('SELECT message FROM recovery_queue WHERE scope=? ORDER BY rowid LIMIT 8')
+  const remove = db.prepare('DELETE FROM recovery_queue WHERE scope=? AND message=?')
+  const add = db.prepare('INSERT OR REPLACE INTO recovery_queue VALUES(?,?,?)')
+  const accept: Accept = (m) => {
+    if (store(m) === false) return false
+    if (
+      !ws.private &&
+      !ws.paused &&
+      m.source === 'claude-code' &&
+      m.profile === profile &&
+      m.role === 'assistant' &&
+      m.kind === 'text' &&
+      m.branch &&
+      m.parent_id &&
+      recent(m)
+    )
+      add.run(scope, m.conversation_id, m.id)
+    return true
+  }
+  function flush() {
+    const result = { queued: 0, skipped: 0, failed: 0 }
+    for (const row of pending.all(scope)) {
+      const id = String(row.message)
+      try {
+        const pair = exchange(db, stream, id)
+        if (
+          !pair ||
+          !allowed({ root, profile, project: stream, privateMode: ws.private, paused: ws.paused }, root, '')
+        ) {
+          result.skipped++
+        } else {
+          const { request, reply, sources } = pair
+          const entity_id = 'recovery:' + id
+          const saved = action(db, ws, 'handoff_save', {
+            op_id: entity_id,
+            entity_id,
+            base_rev: null,
+            payload: {
+              task_id: 'recovery:' + reply.conversation_id,
+              branch: reply.branch,
+              goal: excerpt(request.redacted_text, 600),
+              done: [excerpt(reply.redacted_text, 1300)],
+              checks: [],
+              pending: [],
+              failed_attempts: [],
+              dirty_paths: [],
+              next: 'Inspect the original exchange and verify the working tree before continuing.',
+              updated_at: reply.occurred_at,
+              sources,
+            },
+          }).result
+          if (
+            saved &&
+            typeof saved === 'object' &&
+            'outcome' in saved &&
+            ['pending', 'applied', 'duplicate'].includes(String(saved.outcome))
+          )
+            result.queued++
+          else result.skipped++
+        }
+        remove.run(scope, id)
+      } catch (error) {
+        if (error instanceof RangeError || (error as Error).name === 'ZodError') {
+          remove.run(scope, id)
+          result.skipped++
+        } else result.failed++
+      }
+    }
+    return result
+  }
+  return { accept, flush }
+}

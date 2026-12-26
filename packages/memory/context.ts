@@ -28,6 +28,11 @@ function active(db: DatabaseSync, stream: string, input: Input): Selection[] {
       AND (? IS NULL OR r.payload->>'worktree' IS NULL OR r.payload->>'worktree'=?)
       AND ${sourcesAvailable})
     SELECT * FROM candidates WHERE position=1 AND payload->>'lifecycle' IS NOT 'done'
+      AND (entity_id NOT GLOB 'recovery:*' OR (
+        julianday(payload->>'updated_at') BETWEEN julianday('now','-24 hours') AND julianday('now','+5 minutes')
+        AND NOT EXISTS (SELECT 1 FROM candidates c WHERE c.entity_id NOT GLOB 'recovery:*'
+          AND c.position=1 AND (c.payload->>'lifecycle' IS NOT 'done' OR c.server_seq>=candidates.server_seq))
+      ))
       ORDER BY server_seq DESC LIMIT 20`,
     )
     .all(
@@ -104,12 +109,21 @@ export function prepareContext(db: DatabaseSync, stream: string, request: unknow
     add({ action: 'Ask which task to continue before editing.' })
     for (const { payload: p, entity_id, revision, created_at } of records) {
       const shown =
-        add({ choice: p.task_id, branch: p.branch, worktree: p.worktree, next: p.next, created_at }) ||
-        add({ choice: p.task_id, branch: p.branch, worktree: p.worktree })
+        add({
+          choice: p.task_id,
+          branch: p.branch,
+          worktree: p.worktree,
+          ...(entity_id.startsWith('recovery:')
+            ? { unverified_request: Array.from(p.goal).slice(0, 100).join('') }
+            : { next: p.next }),
+          created_at,
+        }) || add({ choice: p.task_id, branch: p.branch, worktree: p.worktree })
       ;(shown ? included : skipped).push({ entity_id, revision, reason: shown ? 'candidate' : 'budget' })
     }
   } else if (state === 'resume') {
     const { payload: p, entity_id, revision } = records[0]
+    const recovered = entity_id.startsWith('recovery:')
+    if (recovered) warnings.push('automatic_recovery_unverified')
     const differences = compareFiles(p, input)
     if (differences.length) warnings.push('dirty_files_require_review')
     if (!p.head || !input.head || p.head !== input.head) warnings.push('head_unconfirmed')
@@ -118,6 +132,12 @@ export function prepareContext(db: DatabaseSync, stream: string, request: unknow
     const sources = evidenceIds(p)
     const core = {
       ...caution,
+      ...(recovered
+        ? {
+            recovery: 'Partial transcript, unverified. Read sources before acting.',
+            observed_at: p.updated_at,
+          }
+        : {}),
       task: p.task_id,
       branch: p.branch,
       goal: p.goal,
@@ -129,20 +149,30 @@ export function prepareContext(db: DatabaseSync, stream: string, request: unknow
       ...core,
       file_review: differences,
       reported_head: p.head,
-      reported_done: p.done,
+      ...(recovered ? { assistant_excerpt: p.done[0] } : { reported_done: p.done }),
       reported_checks: p.checks,
       failed_attempts: p.failed_attempts,
       pending: p.pending,
     })
     if (
       full ||
+      (recovered &&
+        add({
+          ...caution,
+          goal: p.goal,
+          assistant_excerpt: p.done[0],
+          source: sources.at(-1),
+          details: entity_id,
+          file_review: differences.slice(0, 3),
+        })) ||
       add({ ...core, file_review: differences }) ||
       add({ ...caution, goal: p.goal, next: p.next, source: sources[0], details: entity_id })
     ) {
       included.push({ entity_id, revision, reason: full ? 'active task' : 'abbreviated task' })
     } else {
       skipped.push({ entity_id, revision, reason: 'budget' })
-      add({ action: 'Inspect handoff before editing', details: entity_id })
+      add({ action: 'Inspect handoff before editing', warnings, details: entity_id }) ||
+        add({ action: 'Inspect handoff before editing', details: entity_id })
     }
   } else add({ active_task: null })
   if (state !== 'choose' && (state === 'no-task' || included.length)) {

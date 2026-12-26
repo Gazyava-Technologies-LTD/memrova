@@ -87,7 +87,7 @@ export function routes(
     const { stream, ...scope } = searchRequest.parse(req.body)
     const db = database(stream)
     return {
-      messages: scope.query ? searchMessages(db, scope.query, scope.limit, stream) : [],
+      messages: scope.query ? searchMessages(db, scope.query, scope.limit, stream, scope.branch) : [],
       memories: searchMemories(db, stream, { ...scope, device: identity(req) }, localConcepts),
     }
   })

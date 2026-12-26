@@ -18,13 +18,21 @@ CREATE TRIGGER IF NOT EXISTS msg_update AFTER UPDATE OF redacted_text ON message
   UPDATE messages_fts SET redacted_text=new.redacted_text WHERE rowid=old.rowid;
 END;`
 
-export function searchMessages(db: DatabaseSync, query: string, limit = 20, stream = 'global') {
+export function searchMessages(
+  db: DatabaseSync,
+  query: string,
+  limit = 20,
+  stream = 'global',
+  branch?: string,
+) {
   if (!query.trim() || query.length > 1024 || !Number.isInteger(limit) || limit < 1 || limit > 100)
     throw new RangeError('Invalid search')
   return db
     .prepare(
       `SELECT m.* FROM messages_fts f JOIN messages m ON m.rowid=f.rowid
-    WHERE messages_fts MATCH ? AND m.stream=? ORDER BY rank,m.id LIMIT ?`,
+    WHERE messages_fts MATCH ? AND m.stream=?
+    AND (? IS NULL OR nullif(m.payload->>'branch','') IS NULL OR m.payload->>'branch'=?)
+    ORDER BY rank,m.id LIMIT ?`,
     )
-    .all('"' + query.replaceAll('"', '""') + '"', stream, limit)
+    .all('"' + query.replaceAll('"', '""') + '"', stream, branch ?? null, branch ?? null, limit)
 }
