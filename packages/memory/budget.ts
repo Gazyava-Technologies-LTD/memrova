@@ -96,8 +96,9 @@ export async function executeBudgeted<T>(
   try {
     const timeout = new Promise<never>((_, reject) => {
       timer = setTimeout(() => {
-        controller.abort()
+        // An abort handler can synchronously resolve the adapter promise.
         reject(new Error('Timeout'))
+        controller.abort()
       }, policy.timeout_ms)
     })
     const response = await Promise.race([adapter(controller.signal), timeout])
