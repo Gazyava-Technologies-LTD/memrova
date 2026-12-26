@@ -1,5 +1,18 @@
+import { messageRoutes } from './messages.js'
 import { analytics } from './analytics.js'
-import { openapi, searchRequest, contextRequest } from '../../packages/core/openapi.js'
+import { openapi } from '../../packages/core/openapi.js'
+import {
+  confirmDeletionRequest,
+  contextRequest,
+  deletionRequest,
+  deviceIdParams,
+  entityIdParams,
+  handoffsRequest,
+  memoryUpdateParams,
+  pageRequest,
+  searchRequest,
+  streamRequest,
+} from '../../packages/core/http.js'
 import { workers } from './workers.js'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type { DatabaseSync } from 'node:sqlite'
@@ -20,12 +33,9 @@ import {
   operationSchema,
   streamSchema,
 } from '../../packages/sync/index.js'
-import { idSchema } from '../../packages/sync/protocol.js'
 import {
   localConcepts,
-  contextInput,
   prepareContext,
-  searchInput,
   searchMemories,
   getHandoffs,
   inspectContext,
@@ -33,14 +43,7 @@ import {
 } from '../../packages/memory/index.js'
 import { verify } from './auth.js'
 
-const target = z.object({ stream: streamSchema })
-const deletion = target.extend({ entity_id: idSchema }).strict()
-const page = target
-  .extend({
-    limit: z.coerce.number().int().min(1).max(100).default(25),
-    cursor: z.string().max(512).optional(),
-  })
-  .strict()
+const target = z.object(streamRequest.shape)
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 export function routes(
   app: FastifyInstance,
@@ -65,6 +68,7 @@ export function routes(
     return open.get(id)!
   }
   workers(app, home, global, database, identity, owner)
+  messageRoutes(app, database, global, limit, owner)
   function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
     const { bavail, bsize } = statfsSync(home)
     if (bavail * bsize < 16 * 1024 * 1024) throw new SyncError(503, 'storage_reserve')
@@ -74,7 +78,7 @@ export function routes(
   }
   app.get('/v1/analytics', async (req) => {
     owner(req)
-    const { stream } = target.strict().parse(req.query)
+    const { stream } = streamRequest.parse(req.query)
     return analytics(database(stream), stream)
   })
   app.get('/v1/openapi.json', async () => openapi())
@@ -101,17 +105,14 @@ export function routes(
     return packet
   })
   app.get('/v1/context/:id', async (req) => {
-    const { id } = z.object({ id: z.uuid() }).parse(req.params)
-    const stream = target.strict().parse(req.query).stream
+    const { id } = deviceIdParams.parse(req.params)
+    const stream = streamRequest.parse(req.query).stream
     const result = inspectContext(database(stream), id)
     if (!result || result.stream !== stream) throw new SyncError(404, 'unknown_context')
     return result
   })
   app.get('/v1/handoffs', async (req) => {
-    const { stream, ...scope } = target
-      .extend({ branch: z.string(), task_id: idSchema.optional(), worktree: z.string().optional() })
-      .strict()
-      .parse(req.query)
+    const { stream, ...scope } = handoffsRequest.parse(req.query)
     return getHandoffs(database(stream), stream, scope)
   })
   function save(req: FastifyRequest, type: string) {
@@ -126,17 +127,15 @@ export function routes(
   app.post('/v1/handoffs', async (req) => save(req, 'handoff.save'))
   app.post('/v1/memories', async (req) => save(req, 'memory.create'))
   app.patch('/v1/memories/:id', async (req) => {
-    const { id } = z.object({ id: idSchema }).parse(req.params)
-    const { entity_id, base_rev } = z
-      .object({ entity_id: idSchema, base_rev: z.int().positive() })
-      .parse(req.body)
+    const { id } = entityIdParams.parse(req.params)
+    const { entity_id, base_rev } = memoryUpdateParams.parse(req.body)
     if (entity_id !== id || req.headers['if-match'] !== '"' + base_rev + '"')
       throw new SyncError(412, 'revision_required')
     return save(req, 'memory.update')
   })
   app.post('/v1/conflicts/:id/resolve', async (req) => {
     owner(req)
-    const { id } = z.object({ id: idSchema }).parse(req.params)
+    const { id } = entityIdParams.parse(req.params)
     const { stream, ...op } = target.loose().parse(req.body)
     return write(stream, (db) => resolve(db, stream, id, op))
   })
@@ -146,15 +145,13 @@ export function routes(
     return { ids, confirmation: hash([stream, entity_id, ids, boundary]) }
   }
   app.post('/v1/deletions/preview', async (req) => {
-    const { stream, entity_id } = deletion.parse(req.body)
+    const { stream, entity_id } = deletionRequest.parse(req.body)
     return deletionPreview(database(stream), stream, entity_id)
   })
   app.post('/v1/deletions/confirm', async (req) => {
     owner(req)
     limit(req.ip)
-    const { stream, entity_id, password, confirmation } = deletion
-      .extend({ password: z.string().max(512), confirmation: z.string() })
-      .parse(req.body)
+    const { stream, entity_id, password, confirmation } = confirmDeletionRequest.parse(req.body)
     if (!(await verify(global, password))) throw new SyncError(401, 'unauthorized')
     const db = database(stream)
     if (deletionPreview(db, stream, entity_id).confirmation !== confirmation)
@@ -172,9 +169,9 @@ export function routes(
   })
   for (const route of ['/v1/conversations', '/v1/conversations/:id/messages', '/v1/memories/:id/versions']) {
     app.get(route, async (req) => {
-      const { stream, limit, cursor } = page.parse(req.query)
+      const { stream, limit, cursor } = pageRequest.parse(req.query)
       const db = database(stream)
-      const id = z.object({ id: idSchema.optional() }).parse(req.params).id
+      const id = entityIdParams.partial().parse(req.params).id
       const queryKey = hash([route, stream, id])
       let offset = 0
       if (cursor) {

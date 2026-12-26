@@ -1,11 +1,11 @@
 # Client API
 
-Use `x-memrova-protocol: 1` on every API request. Authenticate device requests with the bearer grant returned once at pairing. Owner password login returns a 15-minute bearer token for administration. Browser sessions use Secure HttpOnly SameSite=Strict cookies plus an independent CSRF header. Never log any of these values.
+Use `x-memrova-protocol: 1` on every `/v1` request. Authenticate device requests with the bearer grant returned once at pairing. Owner password login returns a 15-minute bearer token for administration. Browser sessions use Secure HttpOnly SameSite=Strict cookies plus an independent CSRF header. Keep these values out of logs.
 
-An authenticated GET to `/v1/openapi.json` describes the SDK subset including sync batch and receipt schemas. Additional routes are implemented in apps/server. The internal TypeScript client is available from packages/sdk. It is not published separately. The integration test in tests/transfer.test.ts shows creation, revision, context, pagination, deletion and offline reconciliation.
+An authenticated GET to `/v1/openapi.json` describes the HTTP API, including optional browser endpoints and SSE. The TypeScript client is available via the local package export `memrova/sdk`. The [SDK guide](sdk.md) covers pairing, typed methods, errors, and the third-party adapter example.
 
 ```ts
-import { Client } from './packages/sdk/index.js'
+import { Client } from 'memrova/sdk'
 
 export async function inspect(client: Client, project: string, branch: string) {
   const stream = 'project:' + project

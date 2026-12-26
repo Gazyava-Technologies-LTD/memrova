@@ -2,9 +2,8 @@ import { consolidate } from './consolidate.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { z } from 'zod'
-import { historySchema } from '../adapters/schema.js'
-import { evidenceIds, isRecursive, handoffSchema, memorySchema } from '../memory/schema.js'
+import { resolutionSchema } from '../core/http.js'
+import { evidenceIds, isRecursive } from '../memory/schema.js'
 import {
   type Revision,
   type Operation,
@@ -277,12 +276,6 @@ export function applyDevice(db: DatabaseSync, stream: string, operation: unknown
   )
 }
 
-const resolution = z.strictObject({
-  op_id: idSchema,
-  base_rev: z.int().positive(),
-  payload: z.union([memorySchema, handoffSchema, historySchema]),
-})
-
 export function resolve(
   db: DatabaseSync,
   stream: string,
@@ -292,7 +285,7 @@ export function resolve(
 ): Receipt {
   checked(streamSchema, stream)
   checked(idSchema, conflictId)
-  const input = checked(resolution, body)
+  const input = checked(resolutionSchema, body)
   return atomic(db, () => {
     const row = db
       .prepare('SELECT entity_id FROM sync_conflicts WHERE stream=? AND conflict_id=?')

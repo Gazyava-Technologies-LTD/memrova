@@ -9,6 +9,13 @@ import type { ServerResponse } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import { protocol } from '../../packages/core/protocol.js'
+import {
+  deviceIdParams,
+  loginRequest,
+  projectRequest,
+  webMiniAppRequest,
+  webTicketRequest,
+} from '../../packages/core/http.js'
 import { connect, file, migrate, projects } from '../../packages/database/index.js'
 import { claim, digest, issue, secret, verify } from './auth.js'
 import { SyncError } from '../../packages/sync/protocol.js'
@@ -161,7 +168,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
     features: ['pairing', 'revoke', 'sync', 'context', 'search', 'events'],
   }))
   async function authenticate(body: unknown) {
-    const { password } = z.strictObject({ password: z.string().min(1).max(512) }).parse(body)
+    const { password } = loginRequest.parse(body)
     if (busy) throw new SyncError(429, 'rate_limited')
     busy = true
     try {
@@ -172,8 +179,8 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   }
   if (web) {
     app.post('/v1/web/login', async (req, reply) => {
-      const input = z.strictObject({ ticket: z.string().length(43) }).safeParse(req.body)
-      const mini = z.strictObject({ initData: z.string().max(8192) }).safeParse(req.body)
+      const input = webTicketRequest.safeParse(req.body)
+      const mini = webMiniAppRequest.safeParse(req.body)
       if (mini.success) {
         if (!telegram || !validateMiniApp(db, telegram, mini.data.initData, clock()))
           throw new SyncError(401, 'unauthorized')
@@ -226,7 +233,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   })
   app.post('/v1/devices/:id/revoke', async (req) => {
     owner(req)
-    const { id } = z.object({ id: z.uuid() }).parse(req.params)
+    const { id } = deviceIdParams.parse(req.params)
     const row = db
       .prepare(
         'UPDATE devices SET digest=NULL,revoked_at=coalesce(revoked_at,?) WHERE id=? RETURNING id,revoked_at',
@@ -239,7 +246,7 @@ function build({ home, journal, web, telegram, clock = Date.now, tls }: Options)
   app.get('/v1/projects', async () => projects(db))
   app.post('/v1/projects', async (req) => {
     owner(req)
-    const { id } = z.strictObject({ id: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) }).parse(req.body)
+    const { id } = projectRequest.parse(req.body)
     migrate(home, [id])
     return { id }
   })

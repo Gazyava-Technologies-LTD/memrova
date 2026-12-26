@@ -263,7 +263,7 @@ async function main() {
     const client = new Client(url)
     const value = await password()
     const owner = await client.login(value)
-    const { ticket } = await owner.request('/v1/web/login-link', { password: value })
+    const { ticket } = await owner.createLoginLink(value)
     return { url: client.url + '/#login=' + ticket, expires_seconds: 60 }
   }
   if (cmd === 'setup')
@@ -272,11 +272,10 @@ async function main() {
     )
   if (cmd === 'devices' || cmd === 'projects' || (cmd === 'server' && action === 'pair')) {
     const owner = await new Client(url).login(await password())
-    if (cmd === 'server') return owner.request('/v1/pairings', {})
-    if (cmd === 'devices' && action === 'revoke' && id)
-      return owner.request('/v1/devices/' + encodeURIComponent(id) + '/revoke', {})
-    if (cmd === 'projects' && action === 'add' && id) return owner.request('/v1/projects', { id })
-    if (!action) return owner.request('/v1/' + cmd)
+    if (cmd === 'server') return owner.issuePairing()
+    if (cmd === 'devices' && action === 'revoke' && id) return owner.revokeDevice(id)
+    if (cmd === 'projects' && action === 'add' && id) return owner.createProject(id)
+    if (!action) return cmd === 'devices' ? owner.listDevices() : owner.listProjects()
   }
   throw new RangeError(
     'Usage: memrova status | migrate [IDs] | server setup|start|pair | setup | devices [revoke ID] | projects [add ID]',

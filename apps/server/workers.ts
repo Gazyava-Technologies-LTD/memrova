@@ -1,19 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
-import { z } from 'zod'
 import { statfsSync } from 'node:fs'
 import { indexPending, normalizeRemote } from '../../packages/memory/index.js'
-import { streamSchema, SyncError, idSchema } from '../../packages/sync/protocol.js'
-import { validProject } from '../../packages/database/index.js'
+import { SyncError } from '../../packages/sync/protocol.js'
+import { bindingRequest, entityIdParams, jobRequest } from '../../packages/core/http.js'
 import { createHash } from 'node:crypto'
 
-const job = z.strictObject({ id: idSchema, stream: streamSchema, branch: z.string().min(1).max(256) })
-const bind = z.strictObject({
-  profile: idSchema,
-  project_id: z.string().regex(validProject),
-  root_hash: z.string().regex(/^[a-f0-9]{64}$/),
-  remote: z.string().max(512).optional(),
-})
 export function workers(
   app: FastifyInstance,
   home: string,
@@ -25,7 +17,7 @@ export function workers(
   const read = db.prepare('SELECT * FROM jobs WHERE id=?')
   app.post('/v1/jobs', async (req) => {
     owner(req)
-    const { id, stream, branch } = job.parse(req.body)
+    const { id, stream, branch } = jobRequest.parse(req.body)
     database(stream)
     db.prepare("INSERT OR IGNORE INTO jobs(id,stream,branch,state) VALUES(?,?,?,'pending')").run(
       id,
@@ -38,7 +30,7 @@ export function workers(
   })
   app.get('/v1/jobs/:id', async (req) => {
     owner(req)
-    const found = read.get(z.object({ id: idSchema }).parse(req.params).id)
+    const found = read.get(entityIdParams.parse(req.params).id)
     if (!found) throw new SyncError(404, 'unknown_job')
     return found
   })
@@ -64,7 +56,7 @@ export function workers(
   timer.unref()
   app.addHook('onClose', async () => clearInterval(timer))
   app.post('/v1/bindings', async (req) => {
-    const { profile, project_id, root_hash, remote } = bind.parse(req.body)
+    const { profile, project_id, root_hash, remote } = bindingRequest.parse(req.body)
     const device = identity(req)
     database('project:' + project_id)
     const key = remote && normalizeRemote(remote)
