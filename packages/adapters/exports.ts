@@ -1,6 +1,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { allowed } from './privacy.js'
 import { object } from './records.js'
 import {
   atomic,
@@ -13,8 +14,10 @@ import {
   type SourceRecord,
 } from './shared.js'
 
+const exportSources = ['generic', 'chatgpt-web', 'claude-web', 'opencode'] as const
+
 export interface ExportOptions extends ImportOptions {
-  source: 'generic' | 'chatgpt-web' | 'claude-web'
+  source: (typeof exportSources)[number]
 }
 
 type ExportRecord = Omit<SourceRecord, 'source' | 'origin' | 'kind' | 'cwd'> & {
@@ -194,18 +197,113 @@ function* claude(data: unknown, result: Report): Generator<ExportRecord> {
   }
 }
 
-function* records(data: Buffer, source: ExportOptions['source'], result: Report) {
-  if (source === 'generic') yield* generic(data)
-  else {
-    const payload: unknown = JSON.parse(decoder.decode(data))
-    yield* source === 'chatgpt-web' ? chatgpt(payload, result) : claude(payload, result)
+const openCodeParts = new Set([
+  'text',
+  'file',
+  'reasoning',
+  'tool',
+  'subtask',
+  'step-start',
+  'step-finish',
+  'snapshot',
+  'patch',
+  'agent',
+  'retry',
+  'compaction',
+])
+
+function flag(value: unknown): boolean {
+  if (value !== undefined && typeof value !== 'boolean') throw new Error('Expected boolean')
+  return value === true
+}
+
+function* openCode(data: unknown, options: ExportOptions, result: Report): Generator<ExportRecord> {
+  const entry = object(data)
+  const session = object(entry.info)
+  if (session.version !== '1.19.6') throw new Error('Unsupported OpenCode session version')
+  const conversation = required(session.id)
+  const directory = required(session.directory)
+  if (!isAbsolute(directory)) throw new Error('Expected an absolute session directory')
+  const sessionAllowed = allowed(options, directory, conversation)
+  const messages = array(entry.messages)
+
+  // OpenCode's undo can hide a suffix without deleting it from the export.
+  const revert = session.revert === undefined ? undefined : object(session.revert)
+  const revertedMessage = revert === undefined ? undefined : required(revert.messageID)
+  const last =
+    revertedMessage === undefined
+      ? messages.length
+      : messages.findIndex((raw) => object(object(raw).info).id === revertedMessage)
+  if (last < 0) throw new Error('Missing reverted message')
+  const revertedPart = revert?.partID === undefined ? undefined : required(revert.partID)
+  const visibleParts =
+    revertedPart === undefined
+      ? 0
+      : array(object(messages[last]).parts).findIndex((raw) => object(raw).id === revertedPart)
+  if (visibleParts < 0) throw new Error('Missing reverted part')
+
+  const end = visibleParts > 0 ? last + 1 : last
+  const seen = new Set<string>()
+  for (let seq = 0; seq < end; seq++) {
+    const message = object(messages[seq])
+    const info = object(message.info)
+    const key = required(info.id)
+    const role = info.role
+    if (info.sessionID !== conversation || seen.has(key) || (role !== 'user' && role !== 'assistant'))
+      throw new Error('Unexpected OpenCode message identity or role')
+    seen.add(key)
+    const created = object(info.time).created
+    if (typeof created !== 'number' || !Number.isSafeInteger(created) || created < 0)
+      throw new Error('Expected a Unix millisecond timestamp')
+    const body: string[] = []
+    const parts = array(message.parts)
+    const partial = seq === last
+    for (const rawPart of partial ? parts.slice(0, visibleParts) : parts) {
+      const part = object(rawPart)
+      if (
+        part.sessionID !== conversation ||
+        part.messageID !== key ||
+        !openCodeParts.has(required(part.type))
+      )
+        throw new Error('Unexpected OpenCode part identity or type')
+      if (part.type === 'file') result.attachmentsSkipped++
+      if (part.type === 'text') {
+        const synthetic = flag(part.synthetic)
+        const ignored = flag(part.ignored)
+        if (!synthetic && !ignored) body.push(text(part.text))
+      }
+    }
+    const cwd = role === 'assistant' ? required(object(info.path).cwd) : directory
+    yield {
+      conversation,
+      key,
+      role,
+      seq,
+      time: new Date(created).toISOString(),
+      cwd: sessionAllowed ? cwd : directory,
+      parent: role === 'assistant' ? required(info.parentID) : undefined,
+      skip: role === 'assistant' && flag(info.summary),
+      text: body.join('\n'),
+    }
   }
 }
 
+function* records(data: Buffer, options: ExportOptions, result: Report) {
+  const { source } = options
+  if (source === 'generic') {
+    yield* generic(data)
+    return
+  }
+  const payload: unknown = JSON.parse(decoder.decode(data))
+  if (source === 'chatgpt-web') yield* chatgpt(payload, result)
+  else if (source === 'claude-web') yield* claude(payload, result)
+  else yield* openCode(payload, options, result)
+}
+
 export function importExport(db: DatabaseSync, options: ExportOptions, accept: Accept) {
-  if (options.importExisting !== true) throw new RangeError('Existing history import requires explicit consent')
-  if (!['generic', 'chatgpt-web', 'claude-web'].includes(options.source))
-    throw new RangeError('Unsupported export source')
+  if (options.importExisting !== true)
+    throw new RangeError('Existing history import requires explicit consent')
+  if (!exportSources.includes(options.source)) throw new RangeError('Unsupported export source')
   if (!isAbsolute(options.root) || !statSync(options.root, { throwIfNoEntry: false })?.isDirectory()) {
     throw new RangeError('Provide an existing local project directory')
   }
@@ -217,7 +315,7 @@ export function importExport(db: DatabaseSync, options: ExportOptions, accept: A
     throw new RangeError('Cannot read export file. Choose an uncompressed file up to 64 MiB')
   }
   const result = report()
-  const stream = records(data, options.source, result)
+  const stream = records(data, options, result)
   for (;;) {
     const batch: ExportRecord[] = []
     try {

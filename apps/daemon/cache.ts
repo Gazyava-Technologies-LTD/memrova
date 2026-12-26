@@ -77,7 +77,7 @@ export async function collect(home: string, args: ImportArgs) {
     const accept = sink(db, scope(args.project), args.local)
     if (args.source === 'legacy') return await importLegacy(db, input, accept)
     const { source } = args
-    if (source === 'generic' || source === 'chatgpt-web' || source === 'claude-web')
+    if (source === 'generic' || source === 'chatgpt-web' || source === 'claude-web' || source === 'opencode')
       return importExport(db, { ...input, source }, accept)
     if (source !== 'claude-code' && source !== 'codex') throw new RangeError('Unsupported history format')
     const scan = statSync(input.path).isDirectory() ? scanProfile : scanLog

@@ -68,7 +68,10 @@ const harnesses: readonly Harness[] = [
   },
   {
     id: 'opencode', name: 'OpenCode', commands: ['opencode'],
-    documentation: 'https://opencode.ai/docs/', evidence: { history: noCollector },
+    documentation: 'https://opencode.ai/docs/cli/#export', testedVersion: '1.19.6',
+    evidence: {
+      history: { status: 'limited', detail: 'One-time JSON session export. No live collector.', reference: history },
+    },
   },
   {
     id: 'gemini-cli', name: 'Gemini CLI', commands: ['gemini'],

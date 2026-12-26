@@ -23,7 +23,7 @@ The results below describe the repository’s evidence. The checked harness vers
 | Claude Code `2.1.358` | `claude` | Limited to synthetic JSONL | Verified registration and stdio handshake | Limited to registration | Limited to registration and direct hook probe | [History checks](harness-checks.md) · [Registration checks](registration.md) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) |
 | Antigravity CLI `1.6.4` | `agy`, `antigravity` | No built-in collector | Limited to native listing and independent stdio probe | Unverified | Unverified | [CLI checks](harness-checks.md) · [Registration](registration.md) · [Antigravity CLI](https://antigravity.google/docs/cli/overview) |
 | Cursor | `cursor`, `cursor-agent`, `agent` | No built-in collector | Unverified | Unverified | Unverified | [Cursor documentation](https://cursor.com/docs/) |
-| OpenCode | `opencode` | No built-in collector | Unverified | Unverified | Unverified | [OpenCode documentation](https://opencode.ai/docs/) |
+| OpenCode `1.19.6` | `opencode` | Limited to one-time JSON session imports | Unverified | Unverified | Unverified | [History checks](harness-checks.md) · [Import guide](import-exports.md) · [Tagged CLI docs](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx) |
 | Gemini CLI | `gemini` | No built-in collector | Unverified | Unverified | Unverified | [Gemini CLI documentation](https://geminicli.com/docs/) |
 | Generic | — | Unverified | Verified with a synthetic stdio client | Portable skill available | Unverified | [Stdio test](../tests/mcp.test.ts) · [Skill](../skills/memrova/SKILL.md) · [MCP specification](https://modelcontextprotocol.io/specification/) |
 

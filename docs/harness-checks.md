@@ -6,11 +6,12 @@ Checked on 2026-12-26 with Linux x64 and Node 24.22.3. Only synthetic sessions w
 | --- | --- | --- |
 | Codex CLI 0.172.0-alpha.2 | Official `codex app-server generate-ts` declarations for `ResponseItem` and `ContentItem` matched the message block types. The CLI classified the fixture as eligible in a dry run of `migrate-rollouts`. Memrova read both records. | The dry run processed zero bytes. This checks legacy rollout discovery only. No claim about native paginated history or automatic injection. |
 | Claude Code 2.1.358 | Isolated Linux CLI version and help. Official Claude Agent SDK 0.3.358 documentation in `sdk.d.ts` describes JSONL parent links and `getSessionMessages`. Both SDK and adapter read both records in the synthetic transcript. | The fixture was generated locally. Claude Code did not generate the conversation. |
-| Antigravity CLI 1.6.4 | Isolated Linux CLI version, help, native MCP configuration commands and [registration probe](registration.md). | The saved conversation list provides metadata. Transcript fields, stable IDs and hook timing remain unverified. No native collector. |
+| Antigravity CLI 1.6.4 | The official archive matched its published SHA-256. In a network-isolated empty profile, `agy conversations --help` listed `list`, `clean` and `compact`. `agy conversations list` reported no saved conversations. Also see the [registration probe](registration.md). | The saved conversation list supports ordering and count. The material available for this release gives no schematized export of message roles, IDs, timestamps or append boundaries. History is `unsupported`. |
+| OpenCode 1.19.6 | The pinned Linux binary imported a two-message synthetic fixture and emitted both messages with `opencode export`. With the exported file, Memrova added two messages on the first import and zero on the repeat. [Tagged CLI docs](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx) · [Tagged export implementation](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/export.ts) | Local files for sessions stored with `info.version: "1.19.6"`. OpenCode 2.x uses a separate transfer shape. This checks file import only. [Import guide](import-exports.md) |
 
 The network returned HTTP 403 for [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works.md) and [Antigravity](https://antigravity.google/docs/agent). Recheck the online contracts and real, authorized client output before any broader compatibility claim. These checks do not establish T03 or T04.
 
-The Antigravity team [describes passive transcript reading and hook metadata](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602) and cautions that internal log formats can change. Interactive ACP session loading has side effects. An authenticated interactive session and a version-specific synthetic transcript are still needed to verify the history adapter. No internal service or account credential files were accessed.
+Antigravity hooks expose `transcriptPath`, and the interactive status line exposes `transcript_path`. The Antigravity team describes passive reads of local `transcript.jsonl` files and cautions that the internal formats can change. Neither the tagged release notes nor the support reply specifies the record schema, stable IDs or commit boundaries. The hook, status line and ACP docs returned HTTP 403. A public schema with stable IDs and write boundaries, or an authorized version-specific synthetic transcript through a supported surface, is needed before implementing history. [Antigravity 1.6.4 release](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4) · [Antigravity support reply](https://github.com/google-antigravity/antigravity-cli/issues/2053#issuecomment-7276575602)
 
 ## Reproduce
 
@@ -25,6 +26,13 @@ node tests/history-harness.mjs "$sandbox"
 ```
 
 Codex may warn about skipping helper aliases under the temporary directory. The test only inspects the designated synthetic thread without applying any migration. No installed profile is needed.
+
+For OpenCode, build Memrova and pass the binary from the verified Linux x64 release archive to the synthetic round-trip check. The check uses Bubblewrap with a temporary home and unshared network. [OpenCode 1.19.6 release](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)
+
+```bash
+pnpm build
+sh tests/opencode-harness.sh /absolute/path/to/opencode-1.19.6
+```
 
 ## Collection contract
 

@@ -11,9 +11,22 @@ memrova import --source chatgpt-web --path ./conversations.json --profile person
 | ------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `chatgpt-web` | An extracted JSON array of conversations with `mapping` and `current_node` | User and visible assistant text on the current branch                                 |
 | `claude-web`  | An extracted JSON array of conversations with `uuid` and `chat_messages`   | Human and assistant text blocks, or the message `text` field when `content` is absent |
+| `opencode`   | A single OpenCode 1.19.6 JSON session export                               | Visible user and assistant text in the active session                                 |
 | `generic`     | A UTF-8 JSON Lines file in the format below                                | Text records mapped to the approved project                                           |
 
 Supply the extracted file directly. Each input must be an uncompressed regular file up to 64 MiB. The Web parsers were tested with synthetic fixtures for these specific structures. The vendors document how to request an export. Their export JSON may change. [OpenAI's export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) · [Anthropic's export instructions](https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-data)
+
+## OpenCode 1.19.6
+
+Use the export from a session with `info.version` set to `1.19.6`. OpenCode 2.x uses a separate format. Both the session directory and the assistant message working directories must resolve under the approved project root. OpenCode's `--sanitize` export replaces those paths and the message text, so use the regular export in a private local directory. [OpenCode 1.19.6 CLI reference](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx)
+
+```sh
+opencode export SESSION_ID > ./session.json
+memrova import --source opencode --path ./session.json --profile personal \
+  --project demo --root /absolute/path/to/demo --consent --local
+```
+
+Memrova skips ignored or generated text blocks, compaction summaries, reverted messages and parts, attachments, tool data and reasoning. It preserves native message and conversation identity across copies of an export. If the file was cut off during writing, export it again and rerun the import with the same project and profile.
 
 ## Generic JSONL v1
 

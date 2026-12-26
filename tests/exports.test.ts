@@ -214,6 +214,173 @@ describe('explicit history exports', () => {
     expect(JSON.stringify({ result, messages })).not.toContain(marker)
   })
 
+  describe('OpenCode session exports', () => {
+    const conversation = 'ses_fixture'
+    const created = Date.parse(timestamp)
+    const part = (messageID: string, id: string, type: string, fields: Record<string, unknown> = {}) => ({
+      sessionID: conversation,
+      messageID,
+      id,
+      type,
+      ...fields,
+    })
+    const user = (id: string, body: string) => ({
+      info: { id, sessionID: conversation, role: 'user', time: { created } },
+      parts: [part(id, `prt_${id}`, 'text', { text: body })],
+    })
+    const assistant = (id: string, cwd: string, ...parts: ReturnType<typeof part>[]) => ({
+      info: {
+        id,
+        sessionID: conversation,
+        role: 'assistant',
+        time: { created: created + 3 },
+        parentID: 'msg_one',
+        path: { cwd, root: options.root },
+      },
+      parts,
+    })
+    const fixture = (...messages: Array<ReturnType<typeof user> | ReturnType<typeof assistant>>) => ({
+      info: { id: conversation, version: '1.19.6', directory: options.root, title: marker },
+      messages,
+    })
+    const importFixture = (value: unknown, override: Partial<ExportOptions> = {}) => {
+      writeFileSync(options.path, JSON.stringify(value))
+      return importExport(db, { ...options, source: 'opencode', ...override }, accept)
+    }
+
+    it('imports visible text and stable parent links, then deduplicates a second file', () => {
+      const summary = assistant(
+        'msg_summary',
+        options.root,
+        part('msg_summary', 'prt_summary', 'text', { text: marker }),
+      )
+      const hiddenSummary = { ...summary, info: { ...summary.info, summary: true } }
+      const input = fixture(
+        user('msg_one', `Password=${marker}`),
+        assistant(
+          'msg_two',
+          options.root,
+          part('msg_two', 'prt_one', 'text', { text: 'Visible reply' }),
+          part('msg_two', 'prt_two', 'text', { text: marker, ignored: true }),
+          part('msg_two', 'prt_three', 'text', { text: marker, synthetic: true }),
+          part('msg_two', 'prt_four', 'tool', { state: { output: marker } }),
+          part('msg_two', 'prt_five', 'reasoning', { text: marker }),
+          part('msg_two', 'prt_six', 'file', { url: marker }),
+          part('msg_two', 'prt_seven', 'text', { text: 'More text' }),
+        ),
+        hiddenSummary,
+        user('msg_internal', `<memrova-context>${marker}</memrova-context>`),
+      )
+      const result = importFixture(input)
+      expect(result).toMatchObject({
+        added: 2,
+        excluded: 2,
+        attachmentsSkipped: 1,
+        stopped: null,
+        bySourceRole: { 'opencode:user': { added: 1 }, 'opencode:assistant': { added: 1 } },
+      })
+      const copy = join(temp, 'copy.json')
+      writeFileSync(copy, readFileSync(options.path))
+      expect(importExport(db, { ...options, path: copy, source: 'opencode' }, accept)).toMatchObject({
+        added: 0,
+        known: 2,
+        excluded: 2,
+      })
+      expect(messages.map((message) => message.redacted_text)).toEqual([
+        '[REDACTED]',
+        'Visible reply\nMore text',
+      ])
+      expect(messages[1]).toMatchObject({
+        source: 'opencode',
+        origin_type: 'export',
+        parent_id: messages[0].id,
+        seq: 1,
+        occurred_at: '2026-01-01T12:00:00.003Z',
+      })
+      expect(JSON.stringify({ result, messages })).not.toContain(marker)
+    })
+
+    it('enforces session and message directory scope and remembers private activity on replay', () => {
+      const privateDir = join(options.root, 'private')
+      mkdirSync(privateDir)
+      writeFileSync(join(options.root, '.memoryignore'), 'private/\n')
+      const hidden = assistant('msg_two', privateDir, part('msg_two', 'prt_one', 'text', { text: marker }))
+      const input = fixture(user('msg_one', 'Question'), hidden)
+      expect(importFixture(input, { excludedConversations: [conversation] })).toMatchObject({ excluded: 2 })
+      expect(importFixture({ ...input, info: { ...input.info, directory: temp } })).toMatchObject({
+        outsideProject: 2,
+        added: 0,
+      })
+      expect(importFixture(input)).toMatchObject({ added: 1, excluded: 1, outsideProject: 1 })
+      const denied = fixture(user('msg_private', marker))
+      expect(importFixture(denied, { paused: true })).toMatchObject({ added: 0, excluded: 1 })
+      expect(importFixture(denied)).toMatchObject({ added: 0, excluded: 1 })
+      expect(messages.map((message) => message.redacted_text)).toEqual(['Question'])
+    })
+
+    it('uses the active boundary when OpenCode leaves reverted messages or parts in the export', () => {
+      const input = fixture(
+        user('msg_one', 'Question'),
+        assistant(
+          'msg_two',
+          options.root,
+          part('msg_two', 'prt_visible', 'text', { text: 'Visible reply' }),
+          part('msg_two', 'prt_reverted', 'text', { text: marker }),
+        ),
+        user('msg_three', marker),
+      )
+      const withRevert = (messageID: string, partID?: string) => ({
+        ...input,
+        info: { ...input.info, revert: { messageID, partID } },
+      })
+      expect(importFixture(withRevert('msg_missing'))).toMatchObject({ added: 0, stopped: 'unknown_format' })
+      expect(importFixture(withRevert('msg_two', 'prt_missing'))).toMatchObject({
+        added: 0,
+        stopped: 'unknown_format',
+      })
+      expect(importFixture(withRevert('msg_two'))).toMatchObject({ added: 1 })
+      expect(importFixture(withRevert('msg_two', 'prt_reverted'))).toMatchObject({ added: 1, known: 1 })
+      expect(messages.map((message) => message.redacted_text)).toEqual(['Question', 'Visible reply'])
+    })
+
+    it('retries a truncated export and fails closed on unknown versions and record types', () => {
+      const input = fixture(user('msg_one', 'First'), user('msg_two', 'Second'))
+      const serialized = JSON.stringify(input)
+      writeFileSync(options.path, serialized.slice(0, -4))
+      expect(importExport(db, { ...options, source: 'opencode' }, accept)).toMatchObject({
+        added: 0,
+        stopped: 'unknown_format',
+        errors: 1,
+      })
+      for (const info of [
+        { ...input.info, version: '2.0.0' },
+        { ...input.info, directory: '[redacted:session-directory:ses_fixture]' },
+      ]) {
+        expect(importFixture({ ...input, info })).toMatchObject({ added: 0, stopped: 'unknown_format' })
+      }
+      const unknownPart = assistant(
+        'msg_two',
+        options.root,
+        part('msg_two', 'prt_one', 'unknown', { text: marker }),
+      )
+      const foreignPart = assistant(
+        'msg_two',
+        options.root,
+        part('msg_foreign', 'prt_one', 'text', { text: marker }),
+      )
+      expect(importFixture(fixture(input.messages[0], unknownPart, user('msg_three', marker)))).toMatchObject(
+        { added: 1, stopped: 'unknown_format' },
+      )
+      expect(importFixture(fixture(input.messages[0], foreignPart))).toMatchObject({
+        added: 0,
+        known: 1,
+        stopped: 'unknown_format',
+      })
+      expect(importFixture(input)).toMatchObject({ added: 1, known: 1, stopped: null })
+      expect(messages.map((message) => message.redacted_text)).toEqual(['First', 'Second'])
+    })
+  })
+
   it('rolls back the ledger and sink writes together when the sink fails', () => {
     writeFileSync(options.path, jsonl(row('one', 'First'), row('two', 'Second')))
     db.exec('CREATE TABLE outbox (id TEXT)')
