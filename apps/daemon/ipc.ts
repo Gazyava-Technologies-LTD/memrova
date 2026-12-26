@@ -17,7 +17,7 @@ function socket(home: string) {
   if (Buffer.byteLength(path) > 100) throw new RangeError('Use a shorter home path')
   return path
 }
-export async function serve(home: string, db: DatabaseSync, ws: Workspace) {
+export async function serve(home: string, db: DatabaseSync, ws: Workspace, onPending?: () => void) {
   const path = socket(home)
   const server = createServer({ requestTimeout: 5000 }, async (req, res) => {
     try {
@@ -34,6 +34,8 @@ export async function serve(home: string, db: DatabaseSync, ws: Workspace) {
       if (realpathSync(root) !== ws.root) throw Error()
       const packet = action(db, ws, name, input)
       const result = packet.result
+      if (result && typeof result === 'object' && 'outcome' in result && result.outcome === 'pending')
+        onPending?.()
       if (result && typeof result === 'object' && 'context_id' in result)
         res.once('finish', () => {
           if (db.isOpen) markDelivery(db, String(result.context_id), 'sent')

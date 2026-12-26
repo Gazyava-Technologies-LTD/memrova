@@ -36,6 +36,12 @@ export class ApiError extends SyncError {
   }
 }
 
+function retrySeconds(value: string | null) {
+  if (!value) return 0
+  const seconds = /^\d+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000)
+  return Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0
+}
+
 const partialError = http.errorResult.partial()
 function query(path: string, values: Record<string, string | number | undefined>) {
   const params = new URLSearchParams()
@@ -80,7 +86,7 @@ export class Client {
         error?.code ?? 'http_error',
         error?.request_id,
         error?.retryable ?? (response.status === 429 || response.status >= 500),
-        Number(response.headers.get('retry-after')),
+        retrySeconds(response.headers.get('retry-after')),
       )
     }
     return response

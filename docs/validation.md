@@ -37,3 +37,21 @@ With the Docker build running, a repeat status measurement reached 631.55 ms p95
 Run `pnpm exec vitest run tests/consolidation.test.ts tests/transfer.test.ts`. On creation, plain, unlocked, unpinned facts and decisions with identical content, scope, trust class and compatible evidence branches share a revision chain. Only inferred and unverified claims participate. The direct create receipt can include `canonical_id`. Read the synchronized head before editing a queued claim. Protocol 1 push receipts retain their original shape. Identical citations add no revision. The evidence limit is 64.
 
 A deletion preview covers all affected IDs. Confirmation requires an unchanged stream boundary. The result separates deleted IDs from `rebuilt` IDs. Rebuilding requires an unchanged, unambiguous user message with the same branch and the complete verbatim body. It grants no additional trust. The old revision chain and its index are purged, a new revision starts without a parent, and a new stream epoch forces caches to discard their old projections before reconciliation. This can cause a full stream download. Uncertain derivatives are removed. A snapshot lacking the independent source cannot recreate it from a deletion journal.
+
+## Event-driven synchronization
+
+Run `MEMROVA_BENCHMARK=1 sh tests/devices-linux.sh` after building. The writer schedules a sync for new filtered transcript messages and queued IPC writes. The receiver listens for the exact project's SSE change notifications. Each notification only schedules a pull. The daemon still checks every 1.5 seconds, coalesces pending wakes, honors Retry-After and stops the sync loop on permanent failure. Local Only does not open this stream.
+
+On the same Linux x64 host with two CLI daemons, GNOME Secret Service 48 and loopback HTTP, all 111 records were present on both clients and the server. Measurements use a cold request, ten warmups and 100 timed samples. Database observation is sampled about every 20 ms. Stage percentiles are independent.
+
+| Measurement | Cold ms | 10 warmups total ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| HTTP health | 19.30 | 19.73 | 2.52 |
+| Append to local cache | 123.88 | 1214.72 | 143.66 |
+| Local cache to server | 0.03 | 120.44 | 21.45 |
+| Server to second cache | 20.39 | 215.28 | 22.09 |
+| End to end | 144.30 | 1550.43 | 168.11 |
+| Hybrid search over IPC | 7.65 | 168.47 | 14.73 |
+| Context over IPC | 11.19 | 109.64 | 19.82 |
+
+The highest observed delivery time was 244.03 ms. This small project used a synthetic Claude Code transcript and one portable decision. These figures do not predict WAN latency. Run `pnpm exec vitest run tests/daemon-events.test.ts` for revocation, retries, split frames, interrupted streams and fallback behavior.

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, lstatSync, realpathSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { tools, type Tool } from '../../packages/mcp/tools.js'
 import { searchMessages } from '../../packages/database/messages.js'
 import { previewDeletion, queueStatus } from '../../packages/sync/index.js'
@@ -31,7 +31,7 @@ function git(root: string, ...args: string[]) {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
       timeout: 2000,
-    }).trimEnd()
+    }).replace(/\r?\n$/, '')
   } catch {
     return undefined
   }
@@ -51,7 +51,11 @@ function permittedFile(root: string, path: string) {
 }
 function dirtyPaths(root: string, reported: string[]) {
   const paths = new Set(reported.filter((p) => permittedFile(root, p)))
-  if (git(root, 'rev-parse', '--show-toplevel') !== root) return [...paths]
+  const top = git(root, 'rev-parse', '--show-toplevel')
+  if (!top) return [...paths]
+  const subdir = relative(top, root)
+  if (isAbsolute(subdir) || subdir === '..' || subdir.startsWith('..' + sep)) return [...paths]
+  const prefix = subdir ? subdir.split(sep).join('/') + '/' : ''
   const changed = git(
     root,
     'status',
@@ -60,11 +64,16 @@ function dirtyPaths(root: string, reported: string[]) {
     '--ignore-submodules=all',
     '--untracked-files=all',
     '-z',
+    '--',
+    '.',
   )
   for (const record of changed?.split('\0') ?? []) {
     if (!record || paths.size >= 128) break
+    // Porcelain v1 reports worktree-relative paths even with a scoped pathspec.
     const path = record.slice(3)
-    if (permittedFile(root, path)) paths.add(path)
+    if (!path.startsWith(prefix)) continue
+    const localPath = path.slice(prefix.length)
+    if (permittedFile(root, localPath)) paths.add(localPath)
   }
   return [...paths]
 }

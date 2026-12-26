@@ -7,7 +7,8 @@ import { cache, scope, options, sink, type ImportArgs } from './cache.js'
 import { device, deviceConfig } from './device.js'
 import { serve } from './ipc.js'
 import { watchProfile } from '../../packages/adapters/index.js'
-import { sync, retryDelay, SyncError } from '../../packages/sync/index.js'
+import { syncLoop, watchChanges } from './events.js'
+import { sync } from '../../packages/sync/index.js'
 import { indexPending } from '../../packages/search/index.js'
 import { currentBranch } from './actions.js'
 
@@ -53,43 +54,32 @@ export async function daemon(
     device: local ? 'local' : deviceConfig(home)?.id,
   }
   const db = cache(home, local)
-  const server = await serve(home, db, ws)
+  let loop: ReturnType<typeof syncLoop> | undefined
+  const wake = () => loop?.wake()
+  const server = await serve(home, db, ws, wake).catch((error) => {
+    db.close()
+    throw error
+  })
   let stop: undefined | (() => void)
-  let timer: NodeJS.Timeout | undefined,
-    closed = false,
-    running = false,
-    attempt = 0
+  let closed = false
   function close() {
+    if (closed) return
     closed = true
-    clearTimeout(timer)
+    for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, close)
     stop?.()
+    loop?.close()
     server.close(() => {
-      if (!running) db.close()
+      void Promise.resolve(loop?.done).then(() => db.close())
     })
   }
   async function tick() {
-    if (closed) return
-    running = true
-    let delay: number | undefined = 1500
-    try {
-      if (client && binding) {
-        await client.request('/v1/bindings', binding)
-        binding = undefined
-      }
-      if (client) await sync(db, stream, client)
-      attempt = 0
-      const branch = currentBranch(root, ws.branch)
-      if (branch) indexPending(db, stream, { branch, device: ws.device })
-    } catch (e) {
-      const status = e instanceof SyncError ? e.statusCode : 0
-      delay = retryDelay(attempt++, status, String((e as { retryAfter?: number }).retryAfter ?? ''))
-      console.error(JSON.stringify({ status, retry_ms: delay ?? null }))
-    } finally {
-      running = false
-      if (closed) {
-        if (db.isOpen) db.close()
-      } else if (delay !== undefined) timer = setTimeout(tick, delay)
+    if (client && binding) {
+      await client.request('/v1/bindings', binding)
+      binding = undefined
     }
+    if (client) await sync(db, stream, client)
+    const branch = currentBranch(root, ws.branch)
+    if (branch) indexPending(db, stream, { branch, device: ws.device })
   }
   try {
     if (args.source || args.path) {
@@ -98,8 +88,10 @@ export async function daemon(
       const store = sink(db, stream, local)
       const queue = automatic ? recoveryQueue(db, ws, args.profile!, store) : undefined
       stop = watchProfile(db, { ...options({ ...args, root }), source }, queue?.accept ?? store, (report) => {
+        if (!('unavailable' in report) && (report.added || report.updated)) wake()
         if (queue && !('unavailable' in report)) {
           const recovery = queue.flush()
+          if (recovery.queued) wake()
           if (recovery.failed || recovery.queued || recovery.skipped)
             console.error(JSON.stringify({ recovery }))
         }
@@ -108,7 +100,10 @@ export async function daemon(
       })
     }
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close)
-    void tick()
+    loop = syncLoop(tick, (status, delay) => {
+      console.error(JSON.stringify({ status, retry_ms: delay ?? null }))
+    })
+    if (client) void watchChanges(client, stream, wake, loop.signal)
     return {
       stream,
       local,
