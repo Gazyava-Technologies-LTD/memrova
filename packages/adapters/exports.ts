@@ -1,6 +1,8 @@
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { array, decoder, ExportInputError, jsonLines, required, text } from './export-input.js'
+import { gemini } from './gemini.js'
 import { allowed } from './privacy.js'
 import { object } from './records.js'
 import {
@@ -14,19 +16,17 @@ import {
   type SourceRecord,
 } from './shared.js'
 
-const exportSources = ['generic', 'chatgpt-web', 'claude-web', 'opencode'] as const
+const exportSources = ['generic', 'chatgpt-web', 'claude-web', 'opencode', 'gemini-cli'] as const
 
 export interface ExportOptions extends ImportOptions {
   source: (typeof exportSources)[number]
 }
 
-type ExportRecord = Omit<SourceRecord, 'source' | 'origin' | 'kind' | 'cwd'> & {
+export type ExportRecord = Omit<SourceRecord, 'source' | 'origin' | 'kind' | 'cwd'> & {
   cwd?: string
 }
 
-const decoder = new TextDecoder('utf-8', { fatal: true })
 const maxBytes = 64 * 1024 * 1024
-const maxLine = 4 * 1024 * 1024
 
 function snapshot(path: string) {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK)
@@ -48,37 +48,14 @@ function snapshot(path: string) {
   }
 }
 
-function array(value: unknown): unknown[] {
-  if (!Array.isArray(value)) throw new Error('Expected array')
-  return value
-}
-
-function required(value: unknown) {
-  if (typeof value !== 'string' || value.length === 0) throw new Error('Expected string')
-  return value
-}
-
-function text(value: unknown) {
-  if (typeof value !== 'string') throw new Error('Expected message text')
-  return value
-}
-
 function optional(value: unknown) {
   return typeof value === 'string' ? value : undefined
 }
 
-class LineLimit extends Error {}
-
 function* generic(data: Buffer): Generator<ExportRecord> {
   let seq = 0
-  for (let start = 0; start < data.length; ) {
-    const next = data.indexOf(10, start)
-    const end = next === -1 ? data.length : next
-    if (end - start > maxLine) throw new LineLimit()
-    const line = decoder.decode(data.subarray(start, end)).trim()
-    start = end + 1
-    if (!line) continue
-    const row = object(JSON.parse(line))
+  for (const raw of jsonLines(data)) {
+    const row = object(raw)
     if (row.version !== 1) throw new Error('Unknown export record version')
     yield {
       conversation: required(row.conversation_id),
@@ -294,6 +271,10 @@ function* records(data: Buffer, options: ExportOptions, result: Report) {
     yield* generic(data)
     return
   }
+  if (source === 'gemini-cli') {
+    yield* gemini(data, options, result)
+    return
+  }
   const payload: unknown = JSON.parse(decoder.decode(data))
   if (source === 'chatgpt-web') yield* chatgpt(payload, result)
   else if (source === 'claude-web') yield* claude(payload, result)
@@ -327,7 +308,7 @@ export function importExport(db: DatabaseSync, options: ExportOptions, accept: A
     } catch (error) {
       result.read++
       result.errors++
-      result.stopped = error instanceof LineLimit ? 'line_limit' : 'unknown_format'
+      result.stopped = error instanceof ExportInputError ? error.reason : 'unknown_format'
     }
     if (batch.length) {
       atomic(db, () => {

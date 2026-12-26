@@ -75,7 +75,10 @@ const harnesses: readonly Harness[] = [
   },
   {
     id: 'gemini-cli', name: 'Gemini CLI', commands: ['gemini'],
-    documentation: 'https://geminicli.com/docs/', evidence: { history: noCollector },
+    documentation: 'https://geminicli.com/docs/cli/session-management/', testedVersion: '0.74.1',
+    evidence: {
+      history: { status: 'limited', detail: 'One-time import of a selected local session file.', reference: history },
+    },
   },
   {
     id: 'generic', name: 'Generic', commands: [],

@@ -12,6 +12,7 @@ memrova import --source chatgpt-web --path ./conversations.json --profile person
 | `chatgpt-web` | An extracted JSON array of conversations with `mapping` and `current_node` | User and visible assistant text on the current branch                                 |
 | `claude-web`  | An extracted JSON array of conversations with `uuid` and `chat_messages`   | Human and assistant text blocks, or the message `text` field when `content` is absent |
 | `opencode`   | A single OpenCode 1.19.6 JSON session export                               | Visible user and assistant text in the active session                                 |
+| `gemini-cli` | A local Gemini CLI session file (`.jsonl` or legacy `.json`)               | User and model text in the current history after applying rewinds and edits           |
 | `generic`     | A UTF-8 JSON Lines file in the format below                                | Text records mapped to the approved project                                           |
 
 Supply the extracted file directly. Each input must be an uncompressed regular file up to 64 MiB. The Web parsers were tested with synthetic fixtures for these specific structures. The vendors document how to request an export. Their export JSON may change. [OpenAI's export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) · [Anthropic's export instructions](https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-data)
@@ -27,6 +28,19 @@ memrova import --source opencode --path ./session.json --profile personal \
 ```
 
 Memrova skips ignored or generated text blocks, compaction summaries, reverted messages and parts, attachments, tool data and reasoning. It preserves native message and conversation identity across copies of an export. If the file was cut off during writing, export it again and rerun the import with the same project and profile.
+
+## Gemini CLI 0.74.1
+
+Select a saved `session-*.jsonl` or legacy `session-*.json` file from the project's chat directory under `~/.gemini/tmp/`. Use the original local project root as `--root` so Memrova can match its hash to the session. A session with additional workspace directories recorded outside the approved scope is excluded in full. The supported inputs are Gemini CLI's local recordings. [Gemini CLI 0.74.1 session management](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/docs/cli/session-management.md)
+
+```sh
+memrova import --source gemini-cli --path /absolute/path/to/session.jsonl --profile personal \
+  --project demo --root /absolute/path/to/demo --consent --local
+```
+
+Use a fully written file. Import applies the entire JSONL log before saving any messages, since a rewind or edit at the end can change earlier turns. A partial final line stops import as `partial_line`. Memrova skips subagent sessions, tool payloads, referenced file contents, reasoning and marked internal context and summaries. Reimport using the same project and profile to keep message identity across JSONL and legacy JSON copies.
+
+OpenCode undo and Gemini CLI rewind affect the imported snapshot. To remove records already stored by Memrova, use Memrova's deletion workflow. [Deletion behavior](synchronization.md)
 
 ## Generic JSONL v1
 

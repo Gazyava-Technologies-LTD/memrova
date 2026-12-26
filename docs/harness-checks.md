@@ -8,6 +8,7 @@ Checked on 2026-12-26 with Linux x64 and Node 24.22.3. Only synthetic sessions w
 | Claude Code 2.1.358 | Isolated Linux CLI version and help. Official Claude Agent SDK 0.3.358 documentation in `sdk.d.ts` describes JSONL parent links and `getSessionMessages`. Both SDK and adapter read both records in the synthetic transcript. | The fixture was generated locally. Claude Code did not generate the conversation. |
 | Antigravity CLI 1.6.4 | The official archive matched its published SHA-256. In a network-isolated empty profile, `agy conversations --help` listed `list`, `clean` and `compact`. `agy conversations list` reported no saved conversations. Also see the [registration probe](registration.md). | The saved conversation list supports ordering and count. The material available for this release gives no schematized export of message roles, IDs, timestamps or append boundaries. History is `unsupported`. |
 | OpenCode 1.19.6 | The pinned Linux binary imported a two-message synthetic fixture and emitted both messages with `opencode export`. With the exported file, Memrova added two messages on the first import and zero on the repeat. [Tagged CLI docs](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx) · [Tagged export implementation](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/opencode/src/cli/cmd/export.ts) | Local files for sessions stored with `info.version: "1.19.6"`. OpenCode 2.x uses a separate transfer shape. This checks file import only. [Import guide](import-exports.md) |
+| Gemini CLI 0.74.1 | The public CLI package reported version `0.74.1`. The matching core package wrote a local synthetic recording with a rewind and read back two active messages. Memrova added both messages and added zero on replay from the equivalent legacy JSON. [Tagged session docs](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/docs/cli/session-management.md) · [Tagged record schema](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/packages/core/src/services/chatRecordingTypes.ts) | Explicitly selected local session files. Native `--list-sessions` requested auth in the isolated empty profile. The test exercised the local recorder and reader through the published core package. [Import guide](import-exports.md) |
 
 The network returned HTTP 403 for [Codex configuration](https://developers.openai.com/codex/config-reference/), [Claude Code sessions](https://code.claude.com/docs/en/how-claude-code-works.md) and [Antigravity](https://antigravity.google/docs/agent). Recheck the online contracts and real, authorized client output before any broader compatibility claim. These checks do not establish T03 or T04.
 
@@ -32,6 +33,15 @@ For OpenCode, build Memrova and pass the binary from the verified Linux x64 rele
 ```bash
 pnpm build
 sh tests/opencode-harness.sh /absolute/path/to/opencode-1.19.6
+```
+
+For Gemini CLI, install the pinned core package in a temporary directory, then run the file round trip. Bubblewrap isolates the recorder, reader and synthetic profile from the network and the regular home directory.
+
+```bash
+pnpm build
+sandbox=$(mktemp -d)
+npm install --prefix "$sandbox" --ignore-scripts --no-fund --no-audit @google/gemini-cli-core@0.74.1
+sh tests/gemini-harness.sh "$sandbox"
 ```
 
 ## Collection contract

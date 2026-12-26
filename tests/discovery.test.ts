@@ -48,6 +48,11 @@ it('separates executable candidates from earlier synthetic evidence and never ex
     testedVersion: '1.19.6',
     capabilities: { history: { status: 'limited' }, mcp: { status: 'unverified' } },
   })
+  expect(results[5]).toMatchObject({
+    installation: { status: 'not_detected', version: null },
+    testedVersion: '0.74.1',
+    capabilities: { history: { status: 'limited' }, mcp: { status: 'unverified' } },
+  })
   expect(results.at(-1)).toMatchObject({
     installation: { status: 'not_applicable', version: null },
     capabilities: { mcp: { status: 'verified' } },
