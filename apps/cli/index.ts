@@ -82,7 +82,7 @@ async function main() {
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
         'sync --project ID | queue --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
-        'backup keygen|create|verify|journal | restore | export | data import',
+        'backup keygen|create|verify|journal|rotate | restore | export | data import',
       ],
     }
   if (cmd === 'integrations' && action === 'list')
@@ -120,6 +120,7 @@ async function main() {
     if (!path) throw new RangeError('Provide --path')
     const key = recoveryKey(keyFile)
     if (cmd === 'backup') {
+      if (action === 'rotate') return api.rotateBackups(home, path, key)
       if (action === 'create') return api.createBackup(home, path, key)
       if (action === 'verify') return api.verifyBackup(path, key)
       if (action === 'journal') return api.createDeletionJournal(home, path, key)

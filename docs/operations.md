@@ -16,6 +16,20 @@ A snapshot contains the global and catalogued project databases at the same offl
 
 Maintain independent copies of verified archives and separate authenticated deletion journals. Retain the previous verified archive until a new snapshot passes verification. Deletions committed after the latest independently preserved journal may be unknown during disaster recovery. Operations staff must establish the freshness of the journal before opening a destination for writes.
 
+## Rotate encrypted snapshots
+
+Run this command daily during an offline maintenance window. Stop the server and other storage writers first. Use a dedicated private directory outside the server home. On the first run, supply an empty directory or a new path within an existing private parent. Give the backup operator exclusive write access.
+
+```sh
+memrova backup rotate --home /srv/memrova --path /private/recovery/managed --key-file /private/keys/memrova.key
+```
+
+The command takes at most one snapshot per UTC day. It retains the newest snapshot in each of the latest seven occupied days, four occupied weeks and six occupied months. Weeks start on Monday. A snapshot can cover several periods. The result lists the current archive, the retained snapshots by period, and the archive names removed in that run. Repeating the command on the same UTC day verifies and reuses the archive.
+
+The directory is bound to the source and key through its encrypted `.memrova-retention.mrv` marker. Rotation verifies every managed snapshot and the new published archive before pruning. Keep the marker and all managed filenames intact. An unrelated file is outside the rotation set. A corrupt managed snapshot, a different source or key, a busy writer, or a backward UTC date blocks pruning. Inspect and preserve any unreadable archive outside the managed directory before trying again. An interruption during pruning can leave expired archives for the next run. Recovery and transfer still require an independently preserved current deletion journal.
+
+An operator-controlled scheduler can run the same command during a recurring offline window. Each run verifies the retained archives and may need temporary space for snapshots and verification. Keep independent backup copies for recovery if the managed volume fails.
+
 ## Recover or move a server
 
 Freeze writes on the source, then capture the latest deletion journal. Copy the sealed snapshot and journal to the destination over the operator's trusted transfer channel.
@@ -40,7 +54,7 @@ memrova data import --path /private/recovery/portable --journal /private/recover
 
 The manifest identifies the format and the SHA-256 checksum of each stream file. Stream JSONL records contain message roles and provenance, revision history, dependencies, conflict history, and tombstones. Device grants, owner verifiers, pairing codes, and login tickets stay outside the portable bundle. The importer validates the files and rebuilds the search projections in a fresh storage directory. Running the same import again with the same journal returns without duplicating records. A different bundle or journal requires a fresh destination. The import needs the latest independently captured authenticated deletion journal from the export's source, including for a new server.
 
-These commands provide an offline snapshot and transfer workflow. Scheduled retention, managed offsite transfer, S3 integration, automatic cutover, and online snapshots under load are pending.
+Snapshots, rotation, and transfer use an offline maintenance window. Managed offsite transfer, S3 integration, automatic cutover, and online snapshots under load are pending.
 
 ## Mirror deletions while serving requests
 

@@ -78,7 +78,7 @@ function unpack(archive: string, key: Uint8Array, home: string) {
   return manifest
 }
 
-export function createBackup(home: string, archive: string, key: Uint8Array) {
+export function createBackup(home: string, archive: string, key: Uint8Array, capturedAt?: Date) {
   separate(home, archive)
   const release = acquireWriter(home)
   try {
@@ -108,7 +108,7 @@ export function createBackup(home: string, archive: string, key: Uint8Array) {
         format: 'memrova-server',
         version: 1,
         source,
-        createdAt: new Date().toISOString(),
+        createdAt: (capturedAt ?? new Date()).toISOString(),
         databases,
       })
       const sealed = seal(Buffer.concat([json(manifest), ...contents]), key)
