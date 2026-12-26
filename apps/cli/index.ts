@@ -95,6 +95,7 @@ async function main() {
         'inspect-context [ID] [--root DIR] [--local]',
         'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
         'backup keygen|create|verify|journal|rotate | restore | export | data import',
+        'export markdown --home DIR --target FRESH_DIR',
       ],
     }
   if (cmd === 'integrations' && action === 'list')
@@ -117,6 +118,11 @@ async function main() {
       home,
       cli: realpathSync(process.argv[1]),
     })
+  }
+  if (cmd === 'export' && action === 'markdown') {
+    if (!v.home || !v.target || args.length !== 1)
+      throw new RangeError('Usage: memrova export markdown --home DIR --target FRESH_DIR')
+    return (await import('../../packages/backup/markdown.js')).exportMarkdown(home, v.target)
   }
   if (['backup', 'restore', 'export', 'data'].includes(cmd!)) {
     const api = await import('../../packages/backup/index.js')
