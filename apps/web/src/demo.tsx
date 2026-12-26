@@ -192,6 +192,8 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
   )
     throw new ApiError(403, 'demo_readonly')
   if (path === '/v1/projects') result = ['atlas', 'signal']
+  else if (path === '/v1/backups' && method === 'GET')
+    return { state: 'disabled', kind: null, latest: null, started_at: null, finished_at: null } as T
   else if (path === '/v1/devices')
     result = [
       {

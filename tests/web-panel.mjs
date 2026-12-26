@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setup } from '../dist/apps/server/auth.js'
@@ -12,6 +12,7 @@ import { Client } from '../dist/packages/sdk/index.js'
 
 const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const home = await mkdtemp(join(tmpdir(), 'memrova-panel-'))
+const backupHome = await mkdtemp(join(tmpdir(), 'memrova-panel-backup-'))
 const password = randomUUID()
 let app
 let browser
@@ -114,6 +115,127 @@ async function assertContrast(page) {
     const [high, low] = [luminance(foreground), luminance(background)].sort((a, b) => b - a)
     assert.ok((high + 0.05) / (low + 0.05) >= minimum, `${foreground} over ${background}`)
   }
+}
+
+async function verifyCustomThemes(page) {
+  await page.getByRole('heading', { name: 'Custom theme', exact: true }).waitFor()
+  const root = page.locator('html')
+  const property = (target, key) =>
+    target.evaluate((element, name) => getComputedStyle(element).getPropertyValue(name).trim(), key)
+  const previous = await property(root, '--background')
+  const json = page.getByLabel('Theme JSON', { exact: true })
+  const previewButton = page.getByRole('button', { name: 'Preview JSON', exact: true })
+  const apply = page.getByRole('button', { name: 'Apply theme', exact: true })
+  const preview = page.getByRole('region', { name: 'Theme preview' })
+  const picker = page.locator('input[type="file"]')
+  const remote = 'https://theme-fixture.invalid/image'
+  const requests = []
+  const track = (request) => requests.push(new URL(request.url()).pathname)
+  await page.context().route('https://theme-fixture.invalid/**', (route) => route.abort())
+  page.on('request', track)
+  let dark
+  try {
+    for (const [source, failure] of [
+      ['body { color: red }', /Enter valid JSON/],
+      ['null', /JSON object/],
+      ['{"rail":"#222"}', /unknown token/],
+      ['{"__proto__":"#222"}', /unknown token/],
+      [JSON.stringify({ background: `url("${remote}")` }), /Use a hex color for background/],
+      [JSON.stringify({ accent: '#abc; color:red' }), /Use a hex color for accent/],
+      [`{"background":"url(${remote})","background":"${previous}"}`, /appear once/],
+      [JSON.stringify({ text: previous }), /Low contrast for text/],
+      [JSON.stringify({ focus: previous }), /Low contrast for focus/],
+    ]) {
+      await json.fill(source)
+      await previewButton.click()
+      await page.getByRole('alert').getByText(failure).waitFor()
+      assert.equal(await apply.isDisabled(), true)
+      assert.equal(await property(root, '--background'), previous)
+    }
+
+    await page.getByRole('button', { name: 'Light example', exact: true }).click()
+    await preview.waitFor()
+    await page.getByRole('status').getByText('Contrast check passed.').waitFor()
+    assert.equal(await property(preview, '--background'), '#f7fbfa')
+    assert.equal(await property(root, '--background'), previous)
+    const example = await json.inputValue()
+    await json.fill(example + '\n')
+    assert.equal(await apply.isDisabled(), true)
+    await previewButton.click()
+    await preview.waitFor()
+    await previewButton.focus()
+    await page.keyboard.press('Tab')
+    assert.equal(await apply.evaluate((element) => element === document.activeElement), true)
+    await page.keyboard.press('Enter')
+    await page.getByText('Custom theme applied.', { exact: true }).waitFor()
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'custom')
+    assert.equal(await property(root, '--background'), '#f7fbfa')
+    assert.equal(await property(root, 'color-scheme'), 'light')
+    assert.equal(await property(apply, 'outline-color'), 'rgb(11, 91, 75)')
+    assert.equal(await property(apply, 'outline-width'), '2px')
+    await assertContrast(page)
+    for (const width of [1440, 768, 360]) {
+      await page.setViewportSize({ width, height: 800 })
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    }
+    if (process.env.PANEL_THEME_SCREENSHOT) {
+      await page.evaluate(() => window.scrollTo(0, 0))
+      await json.evaluate((element) => {
+        element.scrollTop = 0
+      })
+      await page.screenshot({ path: process.env.PANEL_THEME_SCREENSHOT, fullPage: true })
+    }
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    await json.fill('{"accent":"#145b50"}')
+    await previewButton.click()
+    await preview.waitFor()
+    assert.equal(await property(preview, '--background'), '#f7fbfa')
+    assert.equal(await property(preview, '--accent'), '#145b50')
+    assert.equal(await property(root, '--accent'), '#155d50')
+    await page.getByRole('button', { name: 'Dark example', exact: true }).click()
+    dark = JSON.parse(await json.inputValue())
+    assert.equal(await property(preview, '--background'), '#111821')
+    await picker.setInputFiles({
+      name: 'oversized.json',
+      mimeType: 'application/json',
+      buffer: Buffer.alloc(4097, ' '),
+    })
+    await page.getByRole('alert').getByText('Theme JSON can be up to 4 KB.').waitFor()
+    assert.equal(await apply.isDisabled(), true)
+    await picker.setInputFiles({
+      name: 'memrova-dark.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(dark)),
+    })
+    await page.getByText('JSON file loaded.', { exact: true }).waitFor()
+    await previewButton.click()
+    await apply.click()
+    await page.waitForFunction(
+      () => document.documentElement.style.getPropertyValue('--background') === '#111821',
+    )
+    assert.equal(await property(root, 'color-scheme'), 'dark')
+    await assertContrast(page)
+    await page.getByRole('button', { name: 'Remove custom theme', exact: true }).click()
+    await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+    assert.equal(await property(root, '--background'), previous)
+    await page.getByRole('button', { name: 'Dark example', exact: true }).click()
+    await apply.click()
+    await page.waitForFunction(
+      () => document.documentElement.style.getPropertyValue('--background') === '#111821',
+    )
+    assert.deepEqual(requests, [], 'Import, preview, apply and reset are local')
+  } finally {
+    page.off('request', track)
+  }
+  await page.reload()
+  await page.waitForFunction(
+    () => document.documentElement.style.getPropertyValue('--background') === '#111821',
+  )
+  assert.equal(await root.getAttribute('data-theme'), 'custom')
+  await page.getByRole('button', { name: 'Explore synthetic demo' }).click()
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  return dark
 }
 
 async function verifyTimeline(page, messageId) {
@@ -260,7 +382,10 @@ async function verifyRestrictedLoginModes(browser, url) {
 
 try {
   await setup(home, password)
-  const server = await start({ home, web: true }, '127.0.0.1', 0)
+  const backupDirectory = join(backupHome, 'archives')
+  await mkdir(backupDirectory, { mode: 0o700 })
+  const journal = { path: join(backupHome, 'journal.mrv'), key: randomBytes(32) }
+  const server = await start({ home, web: true, backupDirectory, journal }, '127.0.0.1', 0)
   app = server.app
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
@@ -335,6 +460,7 @@ try {
     .getByRole('navigation', { name: 'Workspace', exact: true })
     .getByRole('button', { name: 'Search', exact: true })
     .click()
+  assert.equal(await page.locator('label.branch').evaluate((el) => getComputedStyle(el).flexDirection), 'row')
   const query = page.getByRole('textbox', { name: 'Search query' })
   await query.fill('JSONL')
   let releaseSearch
@@ -419,6 +545,28 @@ try {
   await scopes.getByRole('button', { name: 'Global', exact: true }).click()
   await page.getByRole('heading', { name: 'Choose a record to review revisions' }).waitFor()
   assert.equal(await page.getByRole('region', { name: 'Revision comparison' }).count(), 0)
+  await page
+    .getByRole('navigation', { name: 'Management' })
+    .getByRole('button', { name: 'Backups', exact: true })
+    .click()
+  assert.equal(await page.locator('label.branch').count(), 0)
+  await page.getByText('Archive verified', { exact: true }).waitFor()
+  await page.getByText(/^snapshot-.*\.mrv$/).waitFor()
+  const createBackup = page.getByRole('button', { name: 'Create encrypted backup' })
+  await createBackup.click()
+  await page.getByText(/^manual-.*\.mrv$/).waitFor()
+  if (process.env.PANEL_BACKUP_SCREENSHOT)
+    await page.screenshot({ path: process.env.PANEL_BACKUP_SCREENSHOT })
+  await page.setViewportSize({ width: 360, height: 800 })
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await createBackup.click()
+  await page
+    .getByRole('alert')
+    .getByText(/Wait a minute/)
+    .waitFor()
+  await page.getByRole('button', { name: 'Refresh status' }).click()
+  await page.getByRole('alert').waitFor({ state: 'hidden' })
+  await page.setViewportSize({ width: 1440, height: 900 })
   const logout = page.waitForResponse((response) => response.url().endsWith('/v1/web/logout'))
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
   assert.equal((await logout).status(), 200)
@@ -469,8 +617,15 @@ try {
   await demoSnapshot.getByText('r2', { exact: true }).waitFor()
   assert.equal(await demoSnapshot.getByText('Conflict variant', { exact: true }).count(), 0)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const customPalette = await verifyCustomThemes(page)
   await page.getByLabel('Language', { exact: true }).selectOption('ru')
   await page.getByRole('heading', { name: 'Настройки', exact: true }).waitFor()
+  await page.getByRole('heading', { name: 'Пользовательская тема', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Светлый пример', exact: true }).click()
+  await page.getByRole('region', { name: 'Предпросмотр темы' }).waitFor()
+  await page.getByRole('button', { name: 'Сбросить пользовательскую тему', exact: true }).click()
+  await page.getByText('Пользовательская тема сброшена.', { exact: true }).waitFor()
+  await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
   assert.equal(await page.locator('html').getAttribute('lang'), 'ru')
   const theme = page.getByLabel('Тема', { exact: true })
   const accent = page.getByLabel('Акцент', { exact: true })
@@ -514,11 +669,25 @@ try {
   await page.context().setOffline(true)
   await page.getByText('Браузер вне сети.').waitFor()
   await page.context().setOffline(false)
+  await page.evaluate((palette) => {
+    const key = 'memrova-appearance'
+    const saved = JSON.parse(localStorage.getItem(key))
+    saved.customTheme = { ...palette, background: 'url(https://theme-fixture.invalid/stored)' }
+    localStorage.setItem(key, JSON.stringify(saved))
+  }, customPalette)
   await page.reload()
   assert.equal(await page.locator('html').getAttribute('lang'), 'ru')
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'system')
   assert.equal(await page.locator('html').getAttribute('data-accent'), 'amber')
   assert.equal(await page.locator('html').getAttribute('data-density'), 'compact')
+  assert.equal(
+    await page.locator('html').evaluate((element) => element.style.getPropertyValue('--background')),
+    '',
+  )
+  assert.equal(
+    await page.evaluate(() => 'customTheme' in JSON.parse(localStorage.getItem('memrova-appearance'))),
+    false,
+  )
   assert.deepEqual(errors, [])
   await verifyRestrictedLoginModes(browser, server.url)
   console.log(`Memrova panel passed on Chromium ${browser.version()} at 1440, 768, 720 and 360 px`)
@@ -526,4 +695,5 @@ try {
   await browser?.close()
   await app?.close()
   await rm(home, { recursive: true, force: true })
+  await rm(backupHome, { recursive: true, force: true })
 }

@@ -24,8 +24,20 @@ Open **Timeline**, select an available memory record, and compare two revisions 
 
 The historical panels show the recorded author, timestamp, status and source links. Removed and added words are highlighted on their respective sides. The comparison also names changes to fields such as status, category, pin, lock and sources. The panel checks sources against the current workspace and branch before showing any historical text. A source link opens the currently available message at the cited ID. **Refresh history** reloads the record and its source checks. The timeline compares one currently discoverable memory record at a time.
 
+## Import a custom theme
+
+Open **Settings → Custom theme** and paste a JSON object or choose a local JSON file up to 4,096 bytes. **Light example** and **Dark example** load complete palettes. Imported fields can be any of `background`, `surface`, `border`, `text`, `muted`, `accent`, `focus`, `success`, `warning` and `danger`. Use opaque hex colors such as `#345` or `#334455`. Omitted fields use the active theme's colors.
+
+Select **Preview JSON** to check how the theme looks. The panel checks text and primary action contrast against the relevant backgrounds at 4.5:1 or higher and checks focus indicators at 3:1 or higher. It rejects duplicate or unknown tokens and accepts only literal hex colors as values. It derives side surfaces and control borders from the validated palette.
+
+Select **Apply theme** to keep the previewed palette in the current browser. **Remove custom theme** restores the previously selected built-in appearance. The import, preview and save run locally in the browser.
+
+## Server backups
+
+The **Backups** page shows the current job and the most recent verified archive for the entire server. A branch or workspace selection cannot limit an archive. Enable [online backups](operations.md#scheduled-and-manual-online-backups) at server startup. Select **Create encrypted backup** for an additional manual copy. The page checks progress without submitting another job. After a network error, refresh the status to see whether the request succeeded. Manual archives remain on the host. A failed operation can leave a previous verified archive visible. Restoration requires separate server access and the latest deletion journal.
+
 ## Browser checks
 
-Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, revision comparison across pages and date boundaries, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
+Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, revision comparison across pages and date boundaries, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Theme checks cover local file import, malformed and low-contrast palettes, keyboard focus, reload and reset, and absence of requests during import and preview. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
 
 These checks cover representative panel routes in Chromium. A full screen-reader and WCAG audit, device testing on actual phones, and the complete T12 acceptance checklist remain separate.

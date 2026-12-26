@@ -42,6 +42,7 @@ import {
   type Search,
   type Source,
 } from './api'
+import { CustomTheme } from './custom-theme'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
 import { RevisionComparison } from './timeline'
 
@@ -58,6 +59,7 @@ export type View =
   | 'inspector'
   | 'analytics'
   | 'integrations'
+  | 'backups'
   | 'diagnostics'
   | 'settings'
 export type Selection =
@@ -265,6 +267,8 @@ export function Workbench(p: Props) {
       return <Inspector {...p} />
     case 'analytics':
       return <AnalyticsView {...p} />
+    case 'backups':
+      return <Backups {...p} />
     case 'integrations':
     case 'diagnostics':
       return <Diagnostics {...p} />
@@ -2159,77 +2163,242 @@ function AnalyticsView(p: Props) {
 
 function Appearance({ t, settings, setSettings }: Props) {
   return (
-    <Card title={t('Appearance', 'Внешний вид')}>
-      <div className="settings-grid">
-        <label>
-          {t('Language', 'Язык')}
-          <select
-            aria-label={t('Language', 'Язык')}
-            value={settings.language}
-            onChange={(event) =>
-              setSettings({ ...settings, language: event.target.value as SettingsValue['language'] })
-            }
-          >
-            <option value="en">English</option>
-            <option value="ru">Русский</option>
-          </select>
-        </label>
-        <label>
-          {t('Theme', 'Тема')}
-          <select
-            aria-label={t('Theme', 'Тема')}
-            value={settings.theme}
-            onChange={(event) =>
-              setSettings({ ...settings, theme: event.target.value as SettingsValue['theme'] })
-            }
-          >
-            <option value="dark">{t('Dark', 'Тёмная')}</option>
-            <option value="light">{t('Light', 'Светлая')}</option>
-            <option value="system">{t('System', 'Системная')}</option>
-          </select>
-        </label>
-        <label>
-          {t('Accent', 'Акцент')}
-          <select
-            aria-label={t('Accent', 'Акцент')}
-            value={settings.accent}
-            onChange={(event) =>
-              setSettings({ ...settings, accent: event.target.value as SettingsValue['accent'] })
-            }
-          >
-            <option value="violet">{t('Violet', 'Фиолетовый')}</option>
-            <option value="mint">{t('Mint', 'Мятный')}</option>
-            <option value="blue">{t('Blue', 'Синий')}</option>
-            <option value="amber">{t('Amber', 'Янтарный')}</option>
-          </select>
-        </label>
-        <label>
-          {t('Density', 'Плотность')}
-          <select
-            aria-label={t('Density', 'Плотность')}
-            value={settings.density}
-            onChange={(event) =>
-              setSettings({ ...settings, density: event.target.value as SettingsValue['density'] })
-            }
-          >
-            <option value="comfortable">{t('Comfortable', 'Обычная')}</option>
-            <option value="compact">{t('Compact', 'Компактная')}</option>
-          </select>
-        </label>
-      </div>
-      <button
-        className="button"
-        onClick={() =>
-          setSettings({
-            theme: 'dark',
-            accent: 'violet',
-            language: settings.language,
-            density: 'comfortable',
-          })
+    <div className="stack">
+      <Card title={t('Appearance', 'Внешний вид')}>
+        <div className="settings-grid">
+          <label>
+            {t('Language', 'Язык')}
+            <select
+              aria-label={t('Language', 'Язык')}
+              value={settings.language}
+              onChange={(event) =>
+                setSettings({ ...settings, language: event.target.value as SettingsValue['language'] })
+              }
+            >
+              <option value="en">English</option>
+              <option value="ru">Русский</option>
+            </select>
+          </label>
+          <label>
+            {t('Theme', 'Тема')}
+            <select
+              aria-label={t('Theme', 'Тема')}
+              value={settings.customTheme ? 'custom' : settings.theme}
+              onChange={(event) => {
+                const theme = event.target.value
+                if (theme === 'dark' || theme === 'light' || theme === 'system')
+                  setSettings({ ...settings, theme, customTheme: undefined })
+              }}
+            >
+              <option value="dark">{t('Dark', 'Тёмная')}</option>
+              <option value="light">{t('Light', 'Светлая')}</option>
+              <option value="system">{t('System', 'Системная')}</option>
+              {settings.customTheme && <option value="custom">{t('Custom', 'Пользовательская')}</option>}
+            </select>
+          </label>
+          <label>
+            {t('Accent', 'Акцент')}
+            <select
+              aria-label={t('Accent', 'Акцент')}
+              value={settings.customTheme ? 'custom' : settings.accent}
+              disabled={Boolean(settings.customTheme)}
+              onChange={(event) =>
+                setSettings({ ...settings, accent: event.target.value as SettingsValue['accent'] })
+              }
+            >
+              <option value="violet">{t('Violet', 'Фиолетовый')}</option>
+              <option value="mint">{t('Mint', 'Мятный')}</option>
+              <option value="blue">{t('Blue', 'Синий')}</option>
+              <option value="amber">{t('Amber', 'Янтарный')}</option>
+              {settings.customTheme && (
+                <option value="custom">{t('From custom theme', 'Из пользовательской темы')}</option>
+              )}
+            </select>
+          </label>
+          <label>
+            {t('Density', 'Плотность')}
+            <select
+              aria-label={t('Density', 'Плотность')}
+              value={settings.density}
+              onChange={(event) =>
+                setSettings({ ...settings, density: event.target.value as SettingsValue['density'] })
+              }
+            >
+              <option value="comfortable">{t('Comfortable', 'Обычная')}</option>
+              <option value="compact">{t('Compact', 'Компактная')}</option>
+            </select>
+          </label>
+        </div>
+        <button
+          className="button"
+          onClick={() =>
+            setSettings({
+              theme: 'dark',
+              accent: 'violet',
+              language: settings.language,
+              density: 'comfortable',
+            })
+          }
+        >
+          {t('Reset appearance', 'Сбросить внешний вид')}
+        </button>
+      </Card>
+      <CustomTheme
+        t={t}
+        active={settings.customTheme}
+        apply={(customTheme) => setSettings({ ...settings, customTheme })}
+        reset={() => setSettings({ ...settings, customTheme: undefined })}
+      />
+    </div>
+  )
+}
+
+type BackupStatus = {
+  state: 'disabled' | 'idle' | 'running' | 'verified' | 'failed'
+  kind: 'daily' | 'manual' | null
+  started_at: string | null
+  finished_at: string | null
+  latest: { archive: string; captured_at: string; databases: number; created: boolean } | null
+}
+
+function Backups({ t, call, online, sample, refresh }: Props) {
+  const [status, setStatus] = useState<BackupStatus>()
+  const [error, setError] = useState<unknown>()
+  const [startError, setStartError] = useState<unknown>()
+  const [attempt, setAttempt] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const refreshStatus = () => {
+    setStartError(undefined)
+    setAttempt((value) => value + 1)
+  }
+  useEffect(() => {
+    if (!online || busy) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    async function readStatus() {
+      try {
+        const result = await call<BackupStatus>('/v1/backups', 'GET', undefined, undefined, controller.signal)
+        if (controller.signal.aborted) return
+        setStatus(result)
+        setError(undefined)
+        if (result.state === 'running') timer = window.setTimeout(readStatus, 1000)
+      } catch (reason) {
+        if (!controller.signal.aborted) setError(reason)
+      }
+    }
+    void readStatus()
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [online, busy, attempt, refresh, call])
+  async function create() {
+    if (!online || busy || sample || !status || status.state === 'running' || status.state === 'disabled')
+      return
+    setBusy(true)
+    setStartError(undefined)
+    try {
+      setStatus(await call<BackupStatus>('/v1/backups', 'POST'))
+    } catch (reason) {
+      setStartError(reason)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const state = {
+    disabled: t('Online backups are off', 'Онлайн-копии отключены'),
+    idle: t('Waiting for the first backup', 'Ожидание первой копии'),
+    running: t('Backup in progress', 'Создаётся копия'),
+    verified: t('Archive verified', 'Архив проверен'),
+    failed: t('Backup failed', 'Ошибка резервного копирования'),
+  }
+  return (
+    <div className="stack">
+      <Card
+        title={t('Server backups', 'Копии сервера')}
+        aside={
+          <button className="button" disabled={busy || !online} onClick={refreshStatus}>
+            {t('Refresh status', 'Обновить статус')}
+          </button>
         }
       >
-        {t('Reset appearance', 'Сбросить внешний вид')}
-      </button>
-    </Card>
+        {(error !== undefined || startError !== undefined) && (
+          <ErrorState t={t} error={error ?? startError} retry={refreshStatus} />
+        )}
+        {!status && online && !error && <Loading t={t} />}
+        {status && (
+          <>
+            <article className="record" role="status">
+              <Database size={18} />
+              <div>
+                <strong>{state[status.state]}</strong>
+                {status.kind && (
+                  <small>
+                    {status.kind === 'daily' ? t('Daily', 'Ежедневная') : t('Manual', 'Ручная')} ·{' '}
+                    {date(status.finished_at ?? status.started_at, t)}
+                  </small>
+                )}
+              </div>
+            </article>
+            {status.state === 'disabled' ? (
+              <div className="notice">
+                {sample
+                  ? t('The demo cannot run backup jobs.', 'В демо создание копий недоступно.')
+                  : t(
+                      'Start the server with --backup-dir, --journal and --key-file to enable backups.',
+                      'Для включения запустите сервер с --backup-dir, --journal и --key-file.',
+                    )}
+              </div>
+            ) : (
+              <>
+                {status.state === 'failed' && (
+                  <div role="alert" className="notice">
+                    {t(
+                      'Check disk space, directory permissions and the deletion journal on the server.',
+                      'Проверьте место на диске, права на каталог и журнал удалений на сервере.',
+                    )}
+                  </div>
+                )}
+                <div className="notice">
+                  {t(
+                    'Includes all projects and global data. Manual archives stay on the server until an operator removes them.',
+                    'Копия включает все проекты и глобальные данные. Ручные архивы хранятся на сервере, пока оператор их не удалит.',
+                  )}
+                </div>
+                <div className="record">
+                  <button
+                    className="button primary"
+                    disabled={!online || busy || status.state === 'running' || sample || !!error}
+                    onClick={() => void create()}
+                  >
+                    {t('Create encrypted backup', 'Создать зашифрованную копию')}
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </Card>
+      {status?.latest && (
+        <Card title={t('Last verified archive', 'Последний проверенный архив')}>
+          <article className="record">
+            <Database size={18} />
+            <div>
+              <strong style={{ overflowWrap: 'anywhere' }}>{status.latest.archive}</strong>
+              <small>
+                {date(status.latest.captured_at, t)} · {t('Databases', 'Базы данных')} ·{' '}
+                {status.latest.databases}
+              </small>
+            </div>
+          </article>
+          <div className="notice">
+            {t(
+              'Daily retention keeps 7 days, 4 weeks and 6 months. Restore into an empty directory with the recovery key and the latest deletion journal. Restored devices require pairing again.',
+              'Ротация сохраняет 7 дневных, 4 недельных и 6 месячных копий. Для восстановления в пустой каталог нужны ключ и свежий журнал удалений. Устройства потребуется привязать заново.',
+            )}
+          </div>
+        </Card>
+      )}
+    </div>
   )
 }

@@ -14,6 +14,7 @@ import {
   GitBranch,
   Globe2,
   History,
+  HardDrive,
   LayoutGrid,
   LogOut,
   Menu,
@@ -28,6 +29,7 @@ import {
 } from 'lucide-react'
 import { ApiError, request, useLoad, type Requester } from './api'
 import { demo } from './demo'
+import { storedTheme, themeAppearance, type ThemePalette } from './theme'
 import { Workbench, type Selection, type View } from './views'
 import './style.css'
 
@@ -44,6 +46,7 @@ const views = [
   ['inspector', 'Context inspector', 'Инспектор контекста', PanelRight],
   ['analytics', 'Analytics', 'Аналитика', ChartNoAxesColumn],
   ['integrations', 'Integrations', 'Интеграции', Archive],
+  ['backups', 'Backups', 'Резервные копии', HardDrive],
   ['diagnostics', 'Diagnostics', 'Диагностика', Shield],
   ['settings', 'Settings', 'Настройки', Settings],
 ] as const
@@ -55,6 +58,7 @@ export type SettingsValue = {
   accent: (typeof accents)[number]
   language: 'en' | 'ru'
   density: 'comfortable' | 'compact'
+  customTheme?: ThemePalette
 }
 function preferences(): SettingsValue {
   let value: Partial<SettingsValue> = {}
@@ -68,6 +72,7 @@ function preferences(): SettingsValue {
     accent: accents.includes(value.accent!) ? value.accent! : 'violet',
     language: value.language === 'ru' ? 'ru' : 'en',
     density: value.density === 'compact' ? 'compact' : 'comfortable',
+    customTheme: storedTheme(value.customTheme),
   }
 }
 
@@ -81,6 +86,10 @@ export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; 
     ),
     owner_required: t('This action requires owner access.', 'Требуется доступ владельца.'),
     demo_readonly: t('The demo is read-only.', 'Демо доступно только для чтения.'),
+    backup_rate_limited: t(
+      'Wait a minute between manual backups.',
+      'Между ручными копиями должна пройти минута.',
+    ),
     rate_limited: t(
       'Too many requests. Try again in a minute.',
       'Слишком много запросов. Повторите через минуту.',
@@ -209,14 +218,23 @@ function App() {
   )
 
   useEffect(() => {
-    document.documentElement.lang = settings.language
-    document.documentElement.dataset.theme = settings.theme
-    document.documentElement.dataset.accent = settings.accent
-    document.documentElement.dataset.density = settings.density
+    const root = document.documentElement
+    root.lang = settings.language
+    root.dataset.theme = settings.customTheme ? 'custom' : settings.theme
+    root.dataset.accent = settings.accent
+    root.dataset.density = settings.density
     try {
       localStorage.setItem('memrova-appearance', JSON.stringify(settings))
     } catch {
       /* preference is optional */
+    }
+    if (!settings.customTheme) return
+    const { colors, scheme } = themeAppearance(settings.customTheme)
+    root.style.setProperty('color-scheme', scheme)
+    for (const [token, value] of Object.entries(colors)) root.style.setProperty(`--${token}`, value)
+    return () => {
+      root.style.removeProperty('color-scheme')
+      for (const token of Object.keys(colors)) root.style.removeProperty(`--${token}`)
     }
   }, [settings])
   useEffect(() => {
@@ -491,7 +509,16 @@ function App() {
                     <h1>{t(title[1], title[2])}</h1>
                     <p>{descriptions(t)[view]}</p>
                   </div>
-                  {view !== 'analytics' && (
+                  {![
+                    'analytics',
+                    'settings',
+                    'backups',
+                    'diagnostics',
+                    'devices',
+                    'integrations',
+                    'projects',
+                    'activity',
+                  ].includes(view) && (
                     <label className="branch">
                       <GitBranch size={16} />
                       <span className="sr-only">{t('Branch', 'Ветка')}</span>
@@ -686,6 +713,10 @@ function descriptions(t: Translate): Record<View, string> {
       'Просматривайте статистику сохранённой истории и доставки контекста в выбранной области.',
     ),
     integrations: t('Check the features advertised by this server.', 'Проверьте доступные функции сервера.'),
+    backups: t(
+      'Check encrypted snapshots for the whole server.',
+      'Проверьте зашифрованные копии всего сервера.',
+    ),
     diagnostics: t(
       'Check the connection and search capabilities.',
       'Проверьте подключение и возможности поиска.',
