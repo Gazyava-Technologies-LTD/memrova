@@ -197,3 +197,45 @@ it('receives a real device change hint, pulls the committed revision and handles
     rmSync(home, { force: true, recursive: true })
   }
 }, 15000)
+
+it('reduces idle polling only after a complete greeting and resumes fast polls on disconnect', async () => {
+  vi.useFakeTimers()
+  const run = vi.fn().mockResolvedValue(undefined)
+  const loop = syncLoop(run, vi.fn())
+  let feed!: ReadableStreamDefaultController<Uint8Array>
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      feed = controller
+    },
+  })
+  const send = (part: string) => feed.enqueue(new TextEncoder().encode(part))
+  const events = vi
+    .fn()
+    .mockResolvedValueOnce(body)
+    .mockRejectedValue(new ApiError(403, 'denied', undefined, false, 0))
+  const watching = watchChanges({ events }, stream, loop.wake, loop.signal, loop.setConnected)
+  try {
+    send(': heartbeat\n\n: connected\r\n')
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(run).toHaveBeenCalledTimes(2)
+    send('\r\n')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(3)
+    send(': connected\n\n: heartbeat\n\n')
+    await vi.advanceTimersByTimeAsync(9999)
+    expect(run).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(run).toHaveBeenCalledTimes(4)
+    send(change)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(5)
+    feed.close()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(run).toHaveBeenCalledTimes(6)
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(run).toHaveBeenCalledTimes(7)
+  } finally {
+    loop.close()
+    await Promise.all([loop.done, watching])
+  }
+})

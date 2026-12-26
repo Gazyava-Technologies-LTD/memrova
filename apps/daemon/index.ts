@@ -103,7 +103,7 @@ export async function daemon(
     loop = syncLoop(tick, (status, delay) => {
       console.error(JSON.stringify({ status, retry_ms: delay ?? null }))
     })
-    if (client) void watchChanges(client, stream, wake, loop.signal)
+    if (client) void watchChanges(client, stream, wake, loop.signal, loop.setConnected)
     return {
       stream,
       local,

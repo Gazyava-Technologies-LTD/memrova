@@ -31,6 +31,7 @@ export async function readChanges(
   stream: string,
   wake: () => void,
   signal: AbortSignal,
+  onConnected?: () => void,
 ) {
   const reader = body.getReader()
   const cancel = () => void reader.cancel().catch(() => {})
@@ -50,6 +51,11 @@ export async function readChanges(
       if (buffer.length > 4096) throw new RangeError('Oversized event')
       for (const frame of frames) {
         if (frame.length > 4096) throw new RangeError('Oversized event')
+        if (frame === ': connected') {
+          onConnected?.()
+          onConnected = undefined
+          continue
+        }
         const match = /^event: ?change\r?\ndata: ?([^\r\n]+)$/.exec(frame)
         if (!match) continue
         let payload
@@ -74,15 +80,18 @@ export async function watchChanges(
   stream: string,
   wake: () => void,
   signal: AbortSignal,
+  setConnected?: (active: boolean) => void,
 ) {
   let attempt = 0
   while (!signal.aborted) {
     let fault: unknown
     const start = Date.now()
     try {
-      await readChanges(await client.events(signal), stream, wake, signal)
+      await readChanges(await client.events(signal), stream, wake, signal, () => setConnected?.(true))
     } catch (error) {
       fault = error
+    } finally {
+      if (!signal.aborted) setConnected?.(false)
     }
     if (signal.aborted) return
     if (Date.now() - start >= 30000) attempt = 0
@@ -96,11 +105,18 @@ export async function watchChanges(
 // notifications received mid-pull. A wake must never shorten server backoff.
 export function syncLoop(run: () => Promise<void>, report: (status: number, delay?: number) => void) {
   const stop = new AbortController()
+  let connected = false
   let pending = false
   let polling: AbortController | undefined
   function wake() {
     pending = true
     polling?.abort()
+  }
+  function setConnected(active: boolean) {
+    if (connected === active) return
+    connected = active
+    // Reconcile changes missed while connecting or losing the event stream.
+    wake()
   }
   async function loop() {
     let attempt = 0
@@ -121,10 +137,10 @@ export function syncLoop(run: () => Promise<void>, report: (status: number, dela
       }
       if (!pending && !stop.signal.aborted) {
         polling = new AbortController()
-        await wait(1500, AbortSignal.any([stop.signal, polling.signal]))
+        await wait(connected ? 10000 : 1500, AbortSignal.any([stop.signal, polling.signal]))
         polling = undefined
       }
     }
   }
-  return { wake, signal: stop.signal, close: () => stop.abort(), done: loop() }
+  return { wake, setConnected, signal: stop.signal, close: () => stop.abort(), done: loop() }
 }

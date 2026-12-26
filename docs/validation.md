@@ -42,7 +42,7 @@ A deletion preview covers all affected IDs. Confirmation requires an unchanged s
 
 ## Event-driven synchronization
 
-Run `MEMROVA_BENCHMARK=1 sh tests/devices-linux.sh` after building. The writer schedules a sync for new filtered transcript messages and queued IPC writes. The receiver listens for the exact project's SSE change notifications. Each notification only schedules a pull. The daemon still checks every 1.5 seconds, coalesces pending wakes, honors Retry-After and stops the sync loop on permanent failure. Local Only does not open this stream.
+Run `MEMROVA_BENCHMARK=1 sh tests/devices-linux.sh` after building. The writer schedules a sync for new filtered transcript messages and queued IPC writes. The receiver listens for the exact project's SSE change notifications. Each notification only schedules a pull. The daemon polls every 1.5 seconds while disconnected. After a complete server greeting it runs a safety check every 10 seconds. It reconciles immediately on connection and loss, coalesces pending wakes, honors Retry-After and stops the sync loop on permanent failure. Local Only does not open this stream.
 
 On the same Linux x64 host with two CLI daemons, GNOME Secret Service 48 and loopback HTTP, all 111 records were present on both clients and the server. Measurements use a cold request, ten warmups and 100 timed samples. Database observation is sampled about every 20 ms. Stage percentiles are independent.
 
@@ -61,3 +61,19 @@ The highest observed delivery time was 244.03 ms. This small project used a synt
 ## Linux repeat on the integrated alpha
 
 A second development host reported AMD EPYC 9V45, Linux x64, a four-core CPU quota and 16 GiB memory limit. With Node 24.22.3 and SQLite 3.54.1, `pnpm benchmark` inserted 1,000,000 short synthetic messages in 4,128.721 ms. The database occupied 236,417,024 bytes. FTS returned 20 matching records per probe. Cold, total time for 10 warmups and p95 of 100 timed calls were 0.725, 2.660 and 0.232 ms for FTS. CLI status on the same database measured 62.986, 526.533 and 57.787 ms respectively. The CLI test uses built JavaScript with process startup. This hardware and corpus differ from the target VPS and normal conversations. See [the idle experiment](idle.md) for a separate process measurement.
+
+### Delivery with a slower idle poll
+
+After changing the idle poll and removing writes for completed, unchanged transcripts, the same loopback command and fixtures on the EPYC 9V45 host returned all 111 records on each peer. There were 100 timed samples per stage, no timeouts and a maximum end-to-end delay of 260.65 ms.
+
+| Measurement | Cold ms | 10 warmups total ms | p95 ms |
+| --- | ---: | ---: | ---: |
+| HTTP health | 12.70 | 14.93 | 0.78 |
+| Append to local cache | 123.36 | 1176.43 | 128.24 |
+| Local cache to server | 0.02 | 41.12 | 21.05 |
+| Server to second cache | 19.41 | 122.31 | 20.68 |
+| End to end | 142.79 | 1339.87 | 150.84 |
+| Hybrid search over IPC | 7.79 | 69.94 | 12.85 |
+| Context over IPC | 9.34 | 87.73 | 12.93 |
+
+The fast path depends on the collector or IPC waking the writer and the receiver getting a server event. If a proxy buffers frames or a change is missed on an open connection, delivery can take the full safety interval. This test covers a working event stream.

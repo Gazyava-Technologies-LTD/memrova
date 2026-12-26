@@ -55,6 +55,17 @@ afterEach(() => {
 })
 
 describe('T02 history and T08 privacy', () => {
+  it('does not rewrite an unchanged checkpoint and still notices same-size replacements', () => {
+    writeFileSync(path, jsonl(claude('1', 'first')))
+    expect(scanLog(cache, log, accept).added).toBe(1)
+    const changes = () => cache.prepare('SELECT total_changes() AS n').get()!.n
+    const before = changes()
+    expect(scanLog(cache, log, accept)).toMatchObject({ read: 0, stopped: null })
+    expect(changes()).toBe(before)
+    writeFileSync(path, jsonl(claude('2', 'other')))
+    expect(scanLog(cache, log, accept).added).toBe(1)
+    expect(scanLog(cache, { ...log, rescan: true }, accept).known).toBe(1)
+  })
   it('resumes complete lines only, detects truncation, prevents cursor advancement on sink failure', () => {
     const a = claude('1', 'Собрать отчёт')
     const b = { ...claude('2', 'second'), parentUuid: '1' }

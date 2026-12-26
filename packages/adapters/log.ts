@@ -81,6 +81,9 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
       !(options.rescan === true && options.importExisting === true) && checkpoint
         ? checkpoint
         : { bytes: 0, seq: 0, context_pos: 0, skip_partial: 0, signature: '' }
+    // A verified, fully consumed file needs no transaction. A partial record or
+    // an explicit historical rescan must still go through the policy checks.
+    if (cursor === checkpoint && cursor.bytes === input.size) return result
     const initialSkip = !last && options.importExisting !== true && options.since === undefined
     let meta: ReturnType<typeof decode> | undefined
     let turn: ReturnType<typeof decode> | undefined
