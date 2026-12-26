@@ -12,7 +12,7 @@ Use the pinned Node and pnpm versions. All tests must use synthetic inputs and d
 | `pnpm benchmark` | One million synthetic archive messages and process startup, 10 warmups and 100 timed samples |
 | `pnpm exec vitest run tests/memory-search.test.ts --silent=false` | Versioned bilingual in-domain concept vocabulary versus FTS, 50 labeled queries |
 | `docker build -t memrova-local:alpha -f docker/Dockerfile .` | Local server image |
-| `docker run --rm --network none -i --entrypoint node memrova-local:alpha --input-type=module < tests/container.mjs` | Isolated container SQLite, web panel, authentication and project catalogue |
+| `docker run --rm --network none -i --entrypoint node memrova-local:alpha --input-type=module < tests/container.mjs` | Isolated container SQLite, web panel, authentication, project catalogue and encrypted online backup |
 
 For a registry behind a trusted private CA, add `--secret id=registry_ca,src=/path/to/trusted-public-ca-bundle.crt` to the BuildKit build. The optional certificate bundle is mounted during dependency installation. Use a PEM file containing public certificates only.
 
@@ -82,7 +82,7 @@ The fast path depends on the collector or IPC waking the writer and the receiver
 
 Use `MEMROVA_MIXED=1 taskset --cpu-list 0,1 pnpm benchmark` on a Linux host with those logical CPUs available. The process and its CLI subprocesses ran on two logical CPUs with the same four-core host quota and 16 GiB shared memory limit. The machine was also running development checks. This controls CPU affinity only. The local Docker daemon did not provide CPU or memory quota enforcement.
 
-The deterministic mixed-v1 corpus cycles through English and Russian sentences with path names, numbered batches and error identifiers. Of the 1,000,000 messages, 60% have one sentence, 30% seven, 9% twenty-two and 1% ninety, plus the identifiers. UTF-8 lengths were 106 to 9,081 bytes, mean 591.82. The database with the FTS projection occupied 1,799,237,632 bytes after checkpoint. Insertion and checkpoint took 19,769.926 ms. At this size the full database exceeds the current encrypted snapshot limit.
+The deterministic mixed-v1 corpus cycles through English and Russian sentences with path names, numbered batches and error identifiers. Of the 1,000,000 messages, 60% have one sentence, 30% seven, 9% twenty-two and 1% ninety, plus the identifiers. UTF-8 lengths were 106 to 9,081 bytes, mean 591.82. The database with the FTS projection occupied 1,799,237,632 bytes after checkpoint. Insertion and checkpoint took 19,769.926 ms. This measurement exposed the old 128 MiB snapshot limit. File-based backup and restore now handle this corpus.
 
 | Operation | Cold ms | 10 warmups total ms | p95 of 100 ms |
 | --- | ---: | ---: | ---: |
@@ -91,3 +91,15 @@ The deterministic mixed-v1 corpus cycles through English and Russian sentences w
 | CLI status | 71.002 | 548.443 | 61.897 |
 
 All searches returned 20 matching messages. Every CLI process saw the expected row count. The short-v1 control with unrestricted host affinity had 38 to 41 bytes per message, p95 FTS 0.286 ms and CLI status 76.481 ms. Both commands exited successfully. These tests exercise the message and FTS tables only. They do not measure an equivalently sized revision history, semantic index or service on a memory-limited VPS.
+
+### Large snapshot recovery
+
+After building, use a private temporary volume with at least 12 GiB free for this opt-in test. It populates the mixed-v1 fixture, creates and verifies a v1 snapshot, produces the independent deletion journal and restores into a fresh directory. It checks the recovered row count and a matching full-text query. The 256 MiB option limits JavaScript old space, not process RSS or operating system caches.
+
+```sh
+MEMROVA_SNAPSHOT=1 MEMROVA_MIXED=1 taskset --cpu-list 0,1 node --max-old-space-size=256 tests/scale.mjs
+```
+
+On the same Linux x64 host the 1,799,237,632-byte message database produced a 1,789,825,507-byte archive including the global database. Creation through successful verification took 35.40 s. Restoration took 40.39 s. The independent journal operation is outside both intervals. Peak parent RSS during the whole benchmark was 211,604 KiB. All 1,000,000 messages survived and 20 exact results were returned for E9999.
+
+A separate `node tests/large-backup.mjs` run verified and restored an online 606,003,681-byte snapshot of a different 34,500-row synthetic corpus. A changed final byte blocked publication of the restore directory. An isolated Moto 5.1.12 emulator transferred a 299,176,567-byte snapshot in both directions, including duplicate handling and a corrupted-object rejection. See [the operating limits](operations.md#snapshot-compatibility-and-resource-use).

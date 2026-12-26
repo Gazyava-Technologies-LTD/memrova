@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { backup, type DatabaseSync } from 'node:sqlite'
 import { Worker } from 'node:worker_threads'
 import { connect, file } from '../database/index.js'
-import { maximumBytes, separate } from './files.js'
+import { snapshotLimit } from './snapshot.js'
+import { separate } from './files.js'
 import { lineage, measure, supportedStorage } from './storage.js'
 import { mirrorJournal, type JournalMirror } from './mirror.js'
 
@@ -24,7 +25,8 @@ async function publish(snapshot: string, directory: string, key: Uint8Array, tim
   return new Promise<Result>((resolve, reject) => {
     const worker = new Worker(new URL('./online-worker.js', import.meta.url), {
       workerData: { snapshot, directory, key, time, daily },
-      env: {},
+      // Keep worker scratch files on the same private volume checked below.
+      env: { TMPDIR: snapshot, TEMP: snapshot, TMP: snapshot },
       execArgv: [],
     })
     let result: Result | undefined
@@ -63,9 +65,9 @@ async function capture(home: string, snapshot: string, directory: string) {
       bytes +=
         Number(db.prepare('PRAGMA page_size').get()!.page_size) *
         Number(db.prepare('PRAGMA page_count').get()!.page_count)
-      if (bytes > maximumBytes) throw new Error('Storage exceeds the archive size limit')
+      if (bytes > snapshotLimit) throw new Error('Storage exceeds the archive size limit')
     }
-    capacity(snapshot, bytes * 4)
+    capacity(snapshot, bytes * 5)
     capacity(directory, bytes)
     for (const { db, path } of readers) {
       await backup(db, path, { rate: 64 })

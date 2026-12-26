@@ -48,10 +48,14 @@ export function write(path: string, data: Uint8Array) {
 }
 
 export function publish(path: string, data: Uint8Array) {
+  publishFile(path, (temporary) => write(temporary, data))
+}
+
+export function publishFile(path: string, prepare: (temporary: string) => void) {
   const parent = dirname(path)
   const temporary = join(parent, '.memrova-' + randomUUID())
   try {
-    write(temporary, data)
+    prepare(temporary)
     linkSync(temporary, path)
     syncDirectory(parent)
   } finally {

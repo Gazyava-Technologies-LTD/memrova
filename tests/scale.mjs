@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { cpus, tmpdir, platform, arch } from 'node:os'
 import { join } from 'node:path'
@@ -108,6 +109,46 @@ try {
       }),
     }),
   )
+  if (process.env.MEMROVA_SNAPSHOT === '1') {
+    const { createBackup, createDeletionJournal, restoreBackup } =
+      await import('../dist/packages/backup/index.js')
+    const scratch = mkdtempSync(join(tmpdir(), 'memrova-scale-recovery-'))
+    try {
+      const key = randomBytes(32)
+      const archive = join(scratch, 'snapshot.mrv')
+      const journal = join(scratch, 'journal.mrv')
+      const fresh = join(scratch, 'restored')
+      const start = performance.now()
+      const manifest = createBackup(home, archive, key)
+      const verified_ms = elapsed(start)
+      assert.equal(manifest.databases.length, 2)
+      createDeletionJournal(home, journal, key)
+      const restore = performance.now()
+      restoreBackup(archive, fresh, key, journal)
+      const restored_ms = elapsed(restore)
+      const restored = connect(file(fresh, 'bench'), false, true).db
+      try {
+        assert.equal(restored.prepare('SELECT count(*) n FROM messages').get().n, 1000000)
+        const rows = searchMessages(restored, 'E9999', 20, stream)
+        assert.equal(rows.length, 20)
+        assert(rows.every((row) => row.redacted_text.endsWith('E9999')))
+      } finally {
+        restored.close()
+      }
+      console.log(
+        JSON.stringify({
+          snapshot: {
+            bytes: statSync(archive).size,
+            verified_ms,
+            restored_ms,
+            peak_rss_kib: process.resourceUsage().maxRSS,
+          },
+        }),
+      )
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

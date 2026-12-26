@@ -6,9 +6,8 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createBackup, createDeletionJournal, restoreBackup } from '../packages/backup/index.js'
-import { archiveLimit } from '../packages/backup/crypto.js'
 import { digest } from '../packages/backup/files.js'
-import { downloadBackup, uploadBackup } from '../packages/backup/s3.js'
+import { downloadBackup, uploadBackup, transferLimit } from '../packages/backup/s3.js'
 import { migrate, status } from '../packages/database/index.js'
 
 let root: string, server: ReturnType<typeof createServer>
@@ -53,7 +52,7 @@ async function fixture() {
       res.write('prefix')
       return
     }
-    if (store.over) return res.writeHead(200, { 'Content-Length': archiveLimit + 1 }).end()
+    if (store.over) return res.writeHead(200, { 'Content-Length': transferLimit + 1 }).end()
     res.end(store.corrupt ? Buffer.from('bad') : store.value)
   })
   server.listen(0, '127.0.0.1')

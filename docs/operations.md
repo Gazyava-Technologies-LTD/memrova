@@ -12,7 +12,7 @@ memrova backup create --home /srv/memrova --path /private/recovery/snapshot.mrv 
 memrova backup verify --path /private/recovery/snapshot.mrv --key-file /private/keys/memrova.key
 ```
 
-A snapshot contains the global and catalogued project databases at the same offline boundary. Creation publishes the AES-256-GCM archive after checking the encrypted package, database checksums, stream epochs and sequences, schema versions, and SQLite integrity. Verification uses a private temporary directory. Set `TMPDIR` to a private, suitable volume if the default temporary filesystem is unsuitable. The archive format limits the combined payload to 128 MiB. The current schema has no attachment store to verify, so nonempty `blobs` directories cause an error.
+A snapshot contains the global and catalogued project databases at the same offline boundary. Creation publishes the AES-256-GCM archive after checking the encrypted package, database checksums, stream epochs and sequences, schema versions, and SQLite integrity. Verification uses a private temporary directory. Set `TMPDIR` to a private, suitable volume if the default temporary filesystem is unsuitable. File-based snapshots support up to 8 GiB of combined plaintext including a manifest up to 4 MiB. Older v1 builds may be limited to 128 MiB. The journal and portable JSONL bundle each retain their 128 MiB limit. The current schema has no attachment store to verify, so nonempty `blobs` directories cause an error.
 
 Maintain independent copies of verified archives and separate authenticated deletion journals. Retain the previous verified archive until a new snapshot passes verification. Deletions committed after the latest independently preserved journal may be unknown during disaster recovery. Operations staff must establish the freshness of the journal before opening a destination for writes.
 
@@ -35,9 +35,15 @@ memrova admin backup status --url https://memrova.example
 
 The owner API uses POST and GET on `/v1/backups`, or SDK methods `startBackup()` and `getBackupStatus()`. No path, key, archive, or message content crosses this API. A running job coalesces requests. Check the returned kind, start time, and final state. A scheduled job already running takes precedence and a separate manual request can be sent after it finishes. Manual starts are limited to one per minute. Server status is in memory. A failed job preserves the previous verified result under `latest`. An enabled Telegram bot also accepts `/backup` from its configured owner in private chat. A chat reply reports start or unavailability only. The operator checks the server for completion.
 
-The server pins a read transaction for every database before yielding to another request. The SQLite backup API copies these WAL views incrementally. A worker compacts the private staging copy, seals and verifies the archive, and performs daily retention. Shutdown waits for a running job. Temporary plaintext SQLite copies need private disk space. Keep the recovery key separate. At present the source page total and archive payload must each fit 128 MiB. The server checks free space, WAL mode, database integrity and source identity. External writers and nonempty attachment stores are unsupported. Local archives do not protect against a lost host. The explicit S3 transfer below is separate from the scheduler. Automatic failover is unavailable.
+The server pins a read transaction for every database before yielding to another request. The SQLite backup API copies these WAL views incrementally. A worker compacts the private staging copy, seals and verifies the archive, and performs daily retention. Shutdown waits for a running job. Temporary plaintext SQLite copies need private disk space. Keep the recovery key separate. The source page total and snapshot payload must each fit 8 GiB. Keep at least five times the page total plus headroom free in private temporary storage, with extra space on the backup volume for the new archive and retained copies. The server checks free space, WAL mode, database integrity and source identity. External writers and nonempty attachment stores are unsupported. Local archives do not protect against a lost host. The explicit S3 transfer below is separate from the scheduler. Automatic failover is unavailable.
 
 `node tests/online-backup.mjs` after building tests a global and two project databases, parallel writes, owner-only access, same-day restart, failed snapshot isolation, restoration and a local move with rollback. The test stops the old process before starting the new one and takes a new snapshot before switching back. It uses synthetic data and separate directories on one host.
+
+## Snapshot compatibility and resource use
+
+Local files keep the original v1 header, AES-256-GCM authentication and per-database SHA-256 checksums. Creation hashes the compacted databases, writes the encrypted payload in 1 MiB blocks, then authenticates and verifies a temporary candidate before linking it into place. A failed operation never replaces an existing archive. During restore, decrypted bytes stay in a private temporary file until authentication completes. Only then can the manifest and SQLite databases be opened. Temporary directories are removed on normal completion or a caught error. Inspect private storage for leftover files after an abrupt process or host failure.
+
+Run `node tests/snapshot-compat.mjs /path/to/older/dist/apps/cli/index.js` after building both versions. The small-fixture test reads archives and journals in both directions. Use `node tests/large-backup.mjs` for an online snapshot, recovery and last-byte corruption check. The [million-message check](validation.md#large-snapshot-recovery) is separate. The supported size ceilings are not measurements of successful transfer at those exact sizes.
 
 ## Rotate encrypted snapshots
 
@@ -85,9 +91,9 @@ memrova backup download --sha256 "$RECEIPT_SHA256" --path /private/recovery/down
   --key-file /private/keys/memrova.key --s3-config /private/keys/memrova.s3.json
 ```
 
-Recovery still requires the latest independent deletion journal. Both operations use the existing 128 MiB payload limit, a single object and a two-minute timeout per request. There is no multipart upload or automatic retry.
+Recovery still requires the latest independent deletion journal. Both operations stream a single encrypted object up to 4 GiB with a two-minute timeout per request. Allow space for a private copy and verification. The local snapshot limit is higher. There is no multipart upload or automatic retry.
 
-The Linux test uses AWS SDK for JavaScript 3.1197.0 against a local test endpoint. Run `pnpm exec vitest run tests/s3.test.ts` for invalid input, conditional writes, corruption, denial, stalled reads, size limits and recovery. With the CLI built and `moto[server,s3]==5.1.12` in a disposable Python environment, run `python tests/s3-moto.py` for the CLI round trip. The emulator test uses synthetic credentials and IPv4 loopback. No external storage provider has been tested.
+The Linux test uses AWS SDK for JavaScript 3.1197.0 against a local test endpoint. Run `pnpm exec vitest run tests/s3.test.ts` for invalid input, conditional writes, corruption, denial, stalled reads, size limits and recovery. With the CLI built and `moto[server,s3]==5.1.12` in a disposable Python environment, run `python tests/s3-moto.py` for the CLI round trip. Set `MEMROVA_S3_LARGE=1` for the larger CLI round trip. The emulator test uses synthetic credentials and IPv4 loopback. No external storage provider has been tested.
 
 ## Recover or move a server
 
@@ -104,7 +110,7 @@ For a move, take the final snapshot after freezing source writes so the destinat
 
 ## Portable data export and import
 
-The portable bundle is plain JSONL and can contain private conversation content. Store and transfer it with the same care as the original data.
+For a separate human-readable view, see [Markdown export](markdown-export.md). The portable bundle is plain JSONL and can contain private conversation content. Store and transfer it with the same care as the original data.
 
 ```sh
 memrova export --home /srv/memrova --target /private/recovery/portable

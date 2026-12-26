@@ -1,11 +1,28 @@
-import { lstatSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  closeSync,
+  constants,
+  copyFileSync,
+  createReadStream,
+  fsyncSync,
+  linkSync,
+  lstatSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { S3Client, GetObjectCommand, PutObjectCommand, S3ServiceException } from '@aws-sdk/client-s3'
 import { z } from 'zod'
-import { archiveLimit } from './crypto.js'
-import { digest, publish, read } from './files.js'
+import { describeFile } from './snapshot.js'
+import { read, syncDirectory } from './files.js'
 import { verifyBackup } from './server.js'
 
+// Single-PUT compatibility across providers. No multipart state is created.
+export const transferLimit = 4 * 1024 ** 3
 const field = z.string().regex(/^[!-~]{1,4096}$/)
 const configSchema = z.strictObject({
   endpoint: z.string().max(2048),
@@ -39,6 +56,8 @@ function destination(path: string) {
       forcePathStyle: true,
       followRegionRedirects: false,
       maxAttempts: 1,
+      // Never let SDK diagnostics (including requests) escape to the terminal.
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
       requestChecksumCalculation: 'WHEN_REQUIRED',
     })
     return { client, bucket }
@@ -51,57 +70,71 @@ function object(bucket: string, hash: string) {
   return { Bucket: bucket, Key: 'memrova/v1/' + hash + '.mrv' }
 }
 
-async function fetchArchive(client: S3Client, bucket: string, hash: string) {
+async function fetchArchive(client: S3Client, bucket: string, hash: string, output?: number) {
   const { Body, ContentLength } = await client.send(new GetObjectCommand(object(bucket, hash)), {
     abortSignal: AbortSignal.timeout(120000),
   })
   if (!(Body instanceof Readable)) throw new Error('Missing object body')
   try {
-    if (ContentLength !== undefined && ContentLength > archiveLimit) throw new Error('Oversized object')
-    const chunks: Buffer[] = []
+    if (ContentLength !== undefined && ContentLength > transferLimit) throw new Error('Oversized object')
+    const checksum = createHash('sha256')
     let size = 0
     for await (const chunk of Body) {
       size += chunk.length
-      if (size > archiveLimit) throw new Error('Oversized object')
-      chunks.push(chunk)
+      if (size > transferLimit) throw new Error('Oversized object')
+      checksum.update(chunk)
+      if (output !== undefined) writeFileSync(output, chunk)
     }
-    const data = Buffer.concat(chunks, size)
-    if ((ContentLength !== undefined && size !== ContentLength) || digest(data) !== hash)
+    if ((ContentLength !== undefined && size !== ContentLength) || checksum.digest('hex') !== hash)
       throw new Error('S3 archive checksum mismatch')
-    return data
+    return size
   } finally {
     Body.destroy()
   }
 }
 
 export async function uploadBackup(config: string, source: string, key: Uint8Array) {
-  // Pin the bytes before verification. An online rotation may replace a path.
-  const data = read(source, archiveLimit)
-  verifyBackup(data, key)
-  const sha256 = digest(data)
-  const { client, bucket } = destination(config)
+  const stat = lstatSync(source)
+  if (!stat.isFile() || stat.size > transferLimit) throw new RangeError('Choose a snapshot up to 4 GiB')
+  const scratch = mkdtempSync(join(tmpdir(), 'memrova-upload-'))
   try {
-    let created = true
+    // Rotation may remove or replace the original during transfer. Only the
+    // private copy verified below can be signed and uploaded.
+    const staged = join(scratch, 'snapshot.mrv')
+    copyFileSync(source, staged, constants.COPYFILE_EXCL)
+    const { bytes, sha256 } = describeFile(staged)
+    if (bytes > transferLimit) throw new Error('Oversized object')
+    verifyBackup(staged, key)
+    const { client, bucket } = destination(config)
     try {
-      await client.send(
-        new PutObjectCommand({
-          ...object(bucket, sha256),
-          IfNoneMatch: '*',
-          Body: data,
-          ContentType: 'application/octet-stream',
-          ChecksumSHA256: Buffer.from(sha256, 'hex').toString('base64'),
-        }),
-        { abortSignal: AbortSignal.timeout(120000) },
-      )
-    } catch (error) {
-      if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412) throw error
-      created = false
+      let created = true
+      const body = createReadStream(staged)
+      try {
+        await client.send(
+          new PutObjectCommand({
+            ...object(bucket, sha256),
+            IfNoneMatch: '*',
+            Body: body,
+            ContentLength: bytes,
+            ContentType: 'application/octet-stream',
+            ChecksumSHA256: Buffer.from(sha256, 'hex').toString('base64'),
+          }),
+          { abortSignal: AbortSignal.timeout(120000) },
+        )
+      } catch (error) {
+        if (!(error instanceof S3ServiceException) || error.$metadata.httpStatusCode !== 412) throw error
+        created = false
+      } finally {
+        body.destroy()
+      }
+      // A successful PUT, an ETag or an existing key alone is insufficient.
+      await fetchArchive(client, bucket, sha256)
+      return { sha256, bytes, created, verified: true }
+    } finally {
+      client.destroy()
     }
-    // A successful PUT, an ETag or an existing key alone is insufficient.
-    await fetchArchive(client, bucket, sha256)
-    return { sha256, bytes: data.length, created, verified: true }
   } finally {
-    client.destroy()
+    rmSync(scratch, { recursive: true, force: true })
   }
 }
 
@@ -109,11 +142,26 @@ export async function downloadBackup(config: string, target: string, key: Uint8A
   if (!/^[a-f0-9]{64}$/.test(sha256)) throw new RangeError('Expected a lowercase SHA-256 digest')
   if (lstatSync(target, { throwIfNoEntry: false })) throw new RangeError('Choose a fresh archive path')
   const { client, bucket } = destination(config)
+  const parent = dirname(target)
   try {
-    const data = await fetchArchive(client, bucket, sha256)
-    verifyBackup(data, key)
-    publish(target, data)
-    return { sha256, bytes: data.length, verified: true }
+    const scratch = mkdtempSync(join(parent, '.memrova-download-'))
+    try {
+      const staged = join(scratch, 'snapshot.mrv')
+      const output = openSync(staged, 'wx', 0o600)
+      let bytes
+      try {
+        bytes = await fetchArchive(client, bucket, sha256, output)
+        fsyncSync(output)
+      } finally {
+        closeSync(output)
+      }
+      verifyBackup(staged, key)
+      linkSync(staged, target)
+      syncDirectory(parent)
+      return { sha256, bytes, verified: true }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   } finally {
     client.destroy()
   }
