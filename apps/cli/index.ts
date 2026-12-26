@@ -91,6 +91,7 @@ async function main() {
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
         'sync --project ID | queue --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
+        'inspect-context [ID] [--root DIR] [--local]',
         'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
         'backup keygen|create|verify|journal|rotate | restore | export | data import',
       ],
@@ -197,7 +198,7 @@ async function main() {
       realpathSync(event.cwd) !== root
     )
       return {}
-    const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_get', {})
+    const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_hook', {})
     const context = packet.result
     if (context && typeof context === 'object' && 'text' in context && context.text) {
       const age = packet.local ? 'local only' : 'last pull ' + (packet.last_pull ?? 'unknown')
@@ -209,6 +210,14 @@ async function main() {
       }
     }
     return {}
+  }
+  if (cmd === 'inspect-context') {
+    if (args.length > 1 || v.branch || v.project)
+      throw new RangeError('Usage: memrova inspect-context [ID] [--root DIR] [--local]')
+    return (await import('../daemon/ipc.js')).invoke(home, root, 'context_inspect', {
+      id: action,
+      local: v.local,
+    })
   }
   if (cmd === 'sync' || cmd === 'queue') {
     const { cache, scope } = await import('../daemon/cache.js')

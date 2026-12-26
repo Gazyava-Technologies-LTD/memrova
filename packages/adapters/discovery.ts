@@ -51,7 +51,7 @@ const harnesses: readonly Harness[] = [
       history: { status: 'verified', detail: 'Native CLI JSONL with a local Messages fixture and a separate Agent SDK check.', reference: history },
       mcp: { status: 'verified', detail: 'Native registration and local stdio handshake.', reference: registration },
       skills: { status: 'limited', detail: 'Registration writes the skill. Native discovery is unverified.', reference: registration },
-      startupHook: { status: 'limited', detail: 'Isolated registration and standalone hook probe. Native execution is unverified.', reference: registration },
+      startupHook: { status: 'verified', detail: 'Native SessionStart delivered a structured handoff to a local Messages fixture. Model behavior unverified.', reference: registration },
     },
   },
   {

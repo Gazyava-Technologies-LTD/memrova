@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { z } from 'zod'
 import { tools, type Tool } from '../../packages/mcp/tools.js'
 import { searchMessages } from '../../packages/database/messages.js'
 import { previewDeletion, queueStatus } from '../../packages/sync/index.js'
@@ -11,6 +12,7 @@ import {
   getMemory,
   searchMemories,
   getHandoffs,
+  inspectLocalContext,
   prepareContext,
 } from '../../packages/memory/index.js'
 import { allowed, redact } from '../../packages/adapters/privacy.js'
@@ -25,6 +27,8 @@ export interface Workspace {
   private?: boolean
   paused?: boolean
 }
+export type LocalAction = Tool | 'context_hook' | 'context_inspect'
+const inspection = z.strictObject({ id: z.uuid().optional(), local: z.literal(true).optional() })
 function git(root: string, ...args: string[]) {
   try {
     return execFileSync('git', ['-C', root, '--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
@@ -93,9 +97,10 @@ function snapshot(root: string, paths: string[]) {
   }
   return files
 }
-export function action(db: DatabaseSync, ws: Workspace, name: Tool, input: unknown) {
+export function action(db: DatabaseSync, ws: Workspace, name: LocalAction, input: unknown) {
   const { root, stream, local, device } = ws
-  if (!Object.hasOwn(tools, name)) throw new RangeError('Unsupported tool')
+  if (name !== 'context_hook' && name !== 'context_inspect' && !Object.hasOwn(tools, name))
+    throw new RangeError('Unsupported tool')
   if (
     ['memory_remember', 'memory_update', 'handoff_save'].includes(name) &&
     (ws.private || ws.paused || !allowed({ root, project: stream, profile: 'workspace' }, root, ''))
@@ -105,6 +110,12 @@ export function action(db: DatabaseSync, ws: Workspace, name: Tool, input: unkno
   if (!branch) throw new RangeError('No current branch. Provide --branch for a non-Git project.')
   const head = git(root, 'rev-parse', '--verify', 'HEAD')
   const scope = { branch, head, device }
+  const logScope = () => ({
+    workspace: createHash('sha256').update(root).digest('hex'),
+    branch,
+    local,
+    device,
+  })
   const save = writer(db, stream, local)
   const result = (() => {
     switch (name) {
@@ -167,11 +178,20 @@ export function action(db: DatabaseSync, ws: Workspace, name: Tool, input: unkno
       }
       case 'handoff_get':
         return getHandoffs(db, stream, { ...scope, ...tools[name].parse(input) })
-      case 'context_get': {
-        const options = { ...scope, ...tools[name].parse(input) }
+      case 'context_get':
+      case 'context_hook': {
+        const options = { ...scope, ...tools.context_get.parse(input) }
         const handoffs = getHandoffs(db, stream, options)
         const files = handoffs.length === 1 ? snapshot(root, handoffs[0].payload.dirty_paths) : {}
-        return prepareContext(db, stream, { ...options, files }, localConcepts)
+        const origin = name === 'context_hook' ? 'hook' : 'request'
+        return prepareContext(db, stream, { ...options, files }, localConcepts, { ...logScope(), origin })
+      }
+      case 'context_inspect': {
+        const options = inspection.parse(input)
+        if (options.local && !local) throw new RangeError('Expected a Local Only daemon')
+        const report = inspectLocalContext(db, stream, logScope(), options.id)
+        if (options.id && !report) throw new RangeError('Context report not found in the current scope')
+        return report ?? null
       }
       case 'memory_forget_preview':
         return { local_preview: previewDeletion(db, stream, tools[name].parse(input).id) }

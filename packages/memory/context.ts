@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import type { z } from 'zod'
 import { searchMemories, sourcesAvailable, type LocalEmbedding } from '../search/index.js'
 import { ensureMemoryTables } from '../search/schema.js'
@@ -76,7 +76,22 @@ export interface Reason {
   reason: string
 }
 
-export function prepareContext(db: DatabaseSync, stream: string, request: unknown, model?: LocalEmbedding) {
+export interface LocalContextScope {
+  workspace: string
+  branch: string
+  local: boolean
+  device?: string
+}
+
+type LocalContextOrigin = LocalContextScope & { origin: 'hook' | 'request' }
+
+export function prepareContext(
+  db: DatabaseSync,
+  stream: string,
+  request: unknown,
+  model?: LocalEmbedding,
+  localScope?: LocalContextOrigin,
+) {
   const input = contextInput.parse(request)
   ensureMemoryTables(db)
   const budget = Math.min(
@@ -207,11 +222,12 @@ export function prepareContext(db: DatabaseSync, stream: string, request: unknow
     skipped,
   }
   atomic(db, () => {
+    const stored = localScope ? { ...metadata, local_scope: localScope } : metadata
     db.prepare(`INSERT INTO context_log(context_id,stream,prepared_at,metadata) VALUES(?,?,?,?)`).run(
       context_id,
       stream,
       prepared_at,
-      JSON.stringify(metadata),
+      JSON.stringify(stored),
     )
     if (text) {
       const save = db.prepare('INSERT OR IGNORE INTO context_fingerprints(stream,digest) VALUES(?,?)')
@@ -224,12 +240,63 @@ export function prepareContext(db: DatabaseSync, stream: string, request: unknow
 
 export function inspectContext(db: DatabaseSync, id: string) {
   const row = db.prepare('SELECT * FROM context_log WHERE context_id=?').get(id)
-  if (!row) return undefined
-  const { metadata, ...times } = row
+  return row && contextStatus(row)
+}
+
+function contextStatus(row: Record<string, SQLOutputValue>) {
+  const { context_id, stream, prepared_at, sent_at, acknowledged_at } = row
+  const { policy, agent, budget, counter, estimated_tokens, state, warnings, mode, included, skipped } =
+    JSON.parse(String(row.metadata))
   return {
-    ...times,
-    ...JSON.parse(String(metadata)),
-    delivery: row.acknowledged_at ? 'acknowledged' : row.sent_at ? 'sent' : 'prepared',
+    context_id,
+    stream,
+    prepared_at,
+    sent_at,
+    acknowledged_at,
+    policy,
+    agent,
+    budget,
+    counter,
+    estimated_tokens,
+    state,
+    warnings,
+    mode,
+    included,
+    skipped,
+    delivery: acknowledged_at ? 'acknowledged' : sent_at ? 'sent' : 'prepared',
+  }
+}
+
+export function inspectLocalContext(db: DatabaseSync, stream: string, scope: LocalContextScope, id?: string) {
+  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='context_log'").get()) return
+  const row = db
+    .prepare(
+      `SELECT *, json_extract(metadata, '$.local_scope.origin') AS origin
+       FROM context_log WHERE stream=?
+         AND json_extract(metadata, '$.local_scope.workspace')=?
+         AND json_extract(metadata, '$.local_scope.branch')=?
+         AND json_extract(metadata, '$.local_scope.local')=?
+         AND json_extract(metadata, '$.local_scope.device') IS ?
+         AND ${id === undefined ? "origin='hook'" : "context_id=? AND origin IN ('hook','request')"}
+       ORDER BY rowid DESC LIMIT 1`,
+    )
+    .get(
+      stream,
+      scope.workspace,
+      scope.branch,
+      Number(scope.local),
+      scope.device ?? null,
+      ...(id === undefined ? [] : [id]),
+    )
+  if (!row) return
+  const report = contextStatus(row)
+  const revision = db.prepare('SELECT 1 FROM sync_revisions WHERE stream=? AND entity_id=? AND revision=?')
+  const stillStored = (reason: Reason) => !!revision.get(stream, reason.entity_id, reason.revision)
+  return {
+    ...report,
+    origin: row.origin,
+    included: report.included.filter(stillStored),
+    skipped: report.skipped.filter(stillStored),
   }
 }
 

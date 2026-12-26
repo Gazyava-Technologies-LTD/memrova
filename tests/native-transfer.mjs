@@ -86,6 +86,7 @@ function anthropic(res) {
   res.end()
 }
 let received
+const claudeRequests = []
 function openai(res, data) {
   received = JSON.parse(data)
   const output = {
@@ -129,7 +130,10 @@ const fixture = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk)
   const data = Buffer.concat(chunks).toString()
 
-  if (req.url.startsWith('/v1/messages?') || req.url === '/v1/messages') return anthropic(res)
+  if (req.url.startsWith('/v1/messages?') || req.url === '/v1/messages') {
+    claudeRequests.push(JSON.parse(data))
+    return anthropic(res)
+  }
   if (req.url === '/v1/responses') return openai(res, data)
   res.writeHead(404).end()
 })
@@ -144,17 +148,32 @@ const stream = 'project:demo'
 const password = randomUUID()
 await setup(storage, password)
 const server = await start({ home: storage }, '127.0.0.1', 0)
+// Give only B a second listener on the same live application. Its HTTP
+// connection can fail while A and the owner continue to use their endpoint.
+const networkB = createServer((req, res) => server.app.routing(req, res))
+async function reconnect(port) {
+  networkB.listen(port, '127.0.0.1')
+  await once(networkB, 'listening')
+}
+async function disconnect() {
+  const closed = once(networkB, 'close')
+  networkB.close()
+  networkB.closeAllConnections()
+  await closed
+}
+await reconnect(0)
+const portB = networkB.address().port
 const service = await serve(home, second, { root: b, stream, local: false })
 try {
   const anon = new Client(server.url)
   const owner = await anon.login(password)
   await owner.createProject('demo')
-  async function device(name) {
+  async function device(name, endpoint = server.url) {
     const grant = await anon.claim(name, (await owner.issuePairing()).code)
-    return new Client(server.url, grant.token)
+    return new Client(endpoint, grant.token)
   }
   const writer = await device('First'),
-    reader = await device('Second')
+    reader = await device('Second', 'http://127.0.0.1:' + portB)
   for (const [client, root] of [
     [writer, a],
     [reader, b],
@@ -236,11 +255,13 @@ trust_level = "trusted"
   const output = await run('codex', ['exec', '--json', 'продолжай'], b)
   assert(output.includes('"type":"turn.completed"'))
   const imported = []
+  const saveCodex = sink(second, stream)
   const codexLogs = scanProfile(
     second,
     { source: 'codex', path: CODEX_HOME, root: b, profile: 'codex', project: 'demo', importExisting: true },
     (m) => {
       imported.push(m)
+      return saveCodex(m)
     },
   )
   assert.equal(codexLogs.stopped, null)
@@ -276,7 +297,20 @@ trust_level = "trusted"
   const logs = second.prepare('SELECT context_id FROM context_log').all()
   assert.equal(logs.length, 1)
   assert.equal(inspectContext(second, logs[0].context_id).delivery, 'sent')
+  const inspectHook = async (...ids) =>
+    JSON.parse(
+      await run(process.execPath, [cli, 'inspect-context', ...ids, '--home', home, '--root', b, '--json'], b),
+    ).result
+  const receipt = await inspectHook()
+  assert.equal(receipt.context_id, logs[0].context_id)
+  assert.equal(receipt.origin, 'hook')
+  assert.equal(receipt.delivery, 'sent')
+  assert(receipt.sent_at && !receipt.acknowledged_at)
+  assert(receipt.warnings.includes('automatic_recovery_unverified'))
+  assert(receipt.warnings.includes('dirty_files_require_review'))
+  assert(!JSON.stringify(receipt).includes(question))
   const input = JSON.stringify(delivery)
+  assert(input.includes(receipt.context_id))
 
   for (const part of [
     question,
@@ -295,13 +329,24 @@ trust_level = "trusted"
   const updated = (await invoke(home, b, 'context_get', {})).result
   assert(!updated.warnings.includes('dirty_files_require_review'))
   assert(updated.warnings.includes('head_unconfirmed'))
+  assert.deepEqual(await inspectHook(), receipt)
+  assert.deepEqual(await inspectHook(receipt.context_id), receipt)
+  assert.equal((await sync(second, stream, reader)).applied, 4)
+  await sync(first, stream, writer)
   await reconcile(writer, reader, owner, sources[0].id)
+  await receiveInClaude(writer, reader, imported.slice(0, 2), cli)
   await verifyScope(writer, reader, sources[0].id)
+  const choiceReceipt = await inspectHook()
+  assert.notEqual(choiceReceipt.context_id, receipt.context_id)
+  assert.equal(choiceReceipt.state, 'choose')
+  assert.equal(choiceReceipt.delivery, 'sent')
+  assert(choiceReceipt.warnings.includes('ambiguous_task'))
   assert.equal((await register('uninstall', opts)).changed, true)
   console.log(
     'Claude Code wrote the exchange. The untrusted Codex hook sent no context. The trusted hook delivered the two source IDs, missing file and unverified quotes with the single user prompt. Inspector recorded sent.',
   )
 } finally {
+  if (networkB.listening) await disconnect()
   service.close()
   await server.app.close()
   first.close()
@@ -327,19 +372,24 @@ async function reconcile(writer, reader, owner, source) {
   }
   const uploadA = () => sync(first, stream, writer)
   const uploadB = () => sync(second, stream, reader)
-  const offline = async () => {
-    throw Error('offline')
-  }
   enqueue(first, stream, decision('format', 'Use JSONL'))
   await uploadA()
   await uploadB()
+  // A pooled keep-alive connection may observe the peer closing before
+  // a fresh connection sees the closed port.
+  const connectionFailure = (error) =>
+    error instanceof TypeError && ['ECONNREFUSED', 'UND_ERR_SOCKET', 'ECONNRESET'].includes(error.cause?.code)
+  await disconnect()
   enqueue(second, stream, decision('format', 'Prefer CSV', 1))
   enqueue(second, stream, decision('b', 'Check empty input'))
-  await assert.rejects(sync(second, stream, { push: offline, pull: offline }), /offline/)
+  await assert.rejects(uploadB(), connectionFailure)
   assert.equal(queueStatus(second, stream).pending, 2)
   enqueue(first, stream, decision('format', 'Prefer JSONL', 1))
   enqueue(first, stream, decision('a', 'Check invalid input'))
   assert.equal((await uploadA()).pending, 0)
+  await assert.rejects(uploadB(), connectionFailure)
+  assert.equal(queueStatus(second, stream).pending, 2)
+  await reconnect(portB)
   assert.equal((await uploadB()).conflicts, 1)
   assert.equal((await uploadA()).conflicts, 1)
   const state = (db) =>
@@ -373,7 +423,7 @@ async function reconcile(writer, reader, owner, source) {
     await uploadB()
     assert.deepEqual(compare(), after)
     console.log(
-      'Git fast-forward cleared the file warning. Two independent decisions and both variants survived an offline transport failure. Owner resolution converged and repeat sync was unchanged.',
+      'Git fast-forward cleared the file warning. Two independent decisions and both variants survived a closed TCP listener on the path to B. Owner resolution converged and repeat sync was unchanged.',
     )
   } finally {
     disk.close()
@@ -459,4 +509,90 @@ async function verifyScope(writer, reader, source) {
   console.log(
     'A linked worktree, detached HEAD, fork, explicit package scope and branch switch stayed isolated. Native Codex received two choices without task details.',
   )
+}
+
+// Codex rollouts are archived. No inferred pairing by adjacency. Use an
+// explicit handoff referencing one native session for the reverse direction.
+async function receiveInClaude(writer, reader, messages, cli) {
+  assert.equal(messages[0].conversation_id, messages[1].conversation_id)
+  const sources = messages.map((m) => m.id)
+  const payload = {
+    task_id: 'codex-return',
+    branch: 'main',
+    goal: 'Review the response from Codex',
+    next: 'Check the original Codex turn before editing',
+    done: [],
+    checks: [],
+    pending: [],
+    failed_attempts: [],
+    dirty_paths: [],
+    sources,
+  }
+  async function checkpoint(done) {
+    const saved = await invoke(home, b, 'handoff_save', {
+      op_id: randomUUID(),
+      entity_id: payload.task_id,
+      base_rev: done ? 1 : null,
+      payload: done ? { ...payload, lifecycle: 'done' } : payload,
+    })
+    assert.equal(saved.result.outcome, 'pending')
+    assert.equal((await sync(second, stream, reader)).applied, 1)
+    await sync(first, stream, writer)
+  }
+  await checkpoint(false)
+  const deviceA = join(HOME, 'deviceA')
+  const profilePath = join(HOME, 'claude-return')
+  mkdirSync(profilePath)
+  const daemon = await serve(deviceA, first, { root: a, stream, local: false })
+  const options = { source: 'claude-code', root: a, home: deviceA, profilePath, cli }
+  try {
+    assert.equal((await register('apply', options)).changed, true)
+    claudeRequests.length = 0
+    const output = await run(
+      'claude',
+      ['-p', 'продолжай', '--max-turns', '1', '--model', 'sonnet', '--tools', '', '--output-format', 'json'],
+      a,
+      {
+        CLAUDE_CONFIG_DIR: profilePath,
+        ANTHROPIC_API_KEY: 'synthetic-fixture',
+        ANTHROPIC_BASE_URL: url,
+      },
+    )
+    assert.equal(JSON.parse(output).result, reply)
+    const receipt = JSON.parse(
+      await run(process.execPath, [cli, 'inspect-context', '--home', deviceA, '--root', a, '--json'], a),
+    ).result
+    assert.equal(receipt?.delivery, 'sent')
+    assert.equal(receipt.state, 'resume')
+    const request = claudeRequests.find((r) => JSON.stringify(r.messages).includes(receipt.context_id))
+    assert(request, 'Claude Code must forward the hook packet to the local Messages endpoint')
+    const delivered = JSON.stringify(request.messages)
+    for (const part of ['продолжай', payload.goal, payload.next, ...sources])
+      assert(delivered.includes(part), part)
+    assert(!delivered.includes(question))
+    const turns = []
+    const report = scanProfile(
+      first,
+      {
+        source: 'claude-code',
+        path: profilePath,
+        root: a,
+        profile: 'return',
+        project: 'demo',
+        importExisting: true,
+      },
+      (m) => {
+        turns.push(m.redacted_text)
+      },
+    )
+    assert.equal(report.failed + report.blocked, 0)
+    assert.deepEqual(turns, ['продолжай', reply])
+    assert.equal((await register('uninstall', options)).changed, true)
+    console.log(
+      'Claude Code received an explicit Codex handoff with both source IDs. Reimport excluded injected context.',
+    )
+  } finally {
+    await new Promise((resolve) => daemon.close(resolve))
+  }
+  await checkpoint(true)
 }

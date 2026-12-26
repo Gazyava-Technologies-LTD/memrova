@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import { once } from 'node:events'
 import type { DatabaseSync } from 'node:sqlite'
 import { directory } from '../../packages/database/index.js'
-import { action, type Workspace } from './actions.js'
-import type { Tool } from '../../packages/mcp/tools.js'
+import { action, type LocalAction, type Workspace } from './actions.js'
 import { markDelivery } from '../../packages/memory/index.js'
 
 function socket(home: string) {
@@ -36,7 +35,13 @@ export async function serve(home: string, db: DatabaseSync, ws: Workspace, onPen
       const result = packet.result
       if (result && typeof result === 'object' && 'outcome' in result && result.outcome === 'pending')
         onPending?.()
-      if (result && typeof result === 'object' && 'context_id' in result)
+      if (
+        (name === 'context_get' || name === 'context_hook') &&
+        result &&
+        typeof result === 'object' &&
+        'context_id' in result &&
+        (name !== 'context_hook' || ('text' in result && result.text))
+      )
         res.once('finish', () => {
           if (db.isOpen) markDelivery(db, String(result.context_id), 'sent')
         })
@@ -53,7 +58,7 @@ export async function serve(home: string, db: DatabaseSync, ws: Workspace, onPen
 export function invoke(
   home: string,
   root: string,
-  name: Tool,
+  name: LocalAction,
   input: unknown,
 ): Promise<ReturnType<typeof action>> {
   return new Promise((resolve, reject) => {
