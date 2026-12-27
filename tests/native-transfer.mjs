@@ -1,8 +1,10 @@
 import { strict as assert } from 'node:assert'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { createServer } from 'node:http'
-import { mkdirSync, writeFileSync, appendFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, appendFileSync, copyFileSync, unlinkSync } from 'node:fs'
 import { once } from 'node:events'
 import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
@@ -85,17 +87,29 @@ function anthropic(res) {
   for (const event of events) res.write('event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n')
   res.end()
 }
+const reversePrompt = 'Check the working directory before reviewing the export outline'
 let received
 const claudeRequests = []
 function openai(res, data) {
   received = JSON.parse(data)
-  const output = {
-    id: 'msg_synthetic',
-    type: 'message',
-    role: 'assistant',
-    content: [{ type: 'output_text', text: 'Recorded.', annotations: [] }],
-    status: 'completed',
-  }
+  const command =
+    received.input.at(-1)?.role === 'user' && received.input.at(-1).content.at(-1)?.text === reversePrompt
+  const output = command
+    ? {
+        id: 'fc_synthetic',
+        type: 'function_call',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'pwd' }),
+        call_id: 'call_synthetic',
+        status: 'completed',
+      }
+    : {
+        id: 'msg_synthetic',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'Recorded.', annotations: [] }],
+        status: 'completed',
+      }
   const events = [
     { type: 'response.created', response: { id: 'resp_synthetic', status: 'in_progress', output: [] } },
     {
@@ -103,13 +117,17 @@ function openai(res, data) {
       output_index: 0,
       item: { ...output, content: [], status: 'in_progress' },
     },
-    {
-      type: 'response.output_text.delta',
-      item_id: output.id,
-      output_index: 0,
-      content_index: 0,
-      delta: 'Recorded.',
-    },
+    ...(command
+      ? []
+      : [
+          {
+            type: 'response.output_text.delta',
+            item_id: output.id,
+            output_index: 0,
+            content_index: 0,
+            delta: 'Recorded.',
+          },
+        ]),
     { type: 'response.output_item.done', item: output, output_index: 0 },
     {
       type: 'response.completed',
@@ -335,6 +353,7 @@ trust_level = "trusted"
   await sync(first, stream, writer)
   await reconcile(writer, reader, owner, sources[0].id)
   await receiveInClaude(writer, reader, imported.slice(0, 2), cli)
+  await automaticReturn(owner, writer, reader, cli)
   await verifyScope(writer, reader, sources[0].id)
   const choiceReceipt = await inspectHook()
   assert.notEqual(choiceReceipt.context_id, receipt.context_id)
@@ -573,8 +592,125 @@ async function receiveInClaude(writer, reader, messages, cli) {
     await sync(first, stream, writer)
   }
   await checkpoint(false)
-  const deviceA = join(HOME, 'deviceA')
-  const profilePath = join(HOME, 'claude-return')
+  await checkClaudeDelivery(cli, 'explicit', stream, [payload.goal, payload.next, ...sources])
+  await checkpoint(true)
+}
+
+// Exercise the real foreground collector as well as the independently synchronized cache.
+async function watchCodex(cli, path, project, prompt) {
+  const localHome = join(HOME, 'local-codex-control')
+  const daemon = spawn(
+    process.execPath,
+    [
+      cli,
+      'daemon',
+      '--local',
+      '--home',
+      localHome,
+      '--root',
+      b,
+      '--source',
+      'codex',
+      '--profile',
+      project,
+      '--path',
+      path,
+      '--project',
+      project,
+      '--auto-checkpoint',
+      '--json',
+    ],
+    { cwd: b, stdio: ['ignore', 'pipe', 'inherit'] },
+  )
+  const lines = createInterface({ input: daemon.stdout })
+  const exit = once(daemon, 'exit')
+  try {
+    const [status] = await once(lines, 'line', { signal: AbortSignal.timeout(6000) })
+    assert.equal(JSON.parse(status).automatic, true)
+    const output = await run('codex', ['exec', '--json', prompt], b, { CODEX_HOME: path })
+    const command = output
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .find((x) => x.type === 'item.completed' && x.item.type === 'command_execution')
+    assert.equal(command?.item.exit_code, 0)
+    assert.equal(command.item.aggregated_output.trim(), b)
+    for (let i = 0; i < 60; i++) {
+      const packet = (await invoke(localHome, b, 'context_get', {})).result
+      if (packet.state === 'resume') {
+        assert(packet.warnings.includes('automatic_recovery_unverified'))
+        assert(packet.text.includes(prompt))
+        return
+      }
+      await sleep(100)
+    }
+    assert.fail('No automatic checkpoint from the live Codex watcher')
+  } finally {
+    lines.close()
+    daemon.kill('SIGTERM')
+    assert.deepEqual(await exit, [0, null])
+  }
+}
+
+async function automaticReturn(owner, writer, reader, cli) {
+  const project = 'reverse'
+  const stream = 'project:' + project
+  await owner.createProject(project)
+  const path = join(HOME, 'return-codex')
+  mkdirSync(path)
+  copyFileSync(join(CODEX_HOME, 'config.toml'), join(path, 'config.toml'))
+  const queue = recoveryQueue(
+    second,
+    { root: b, stream, local: false },
+    project,
+    sink(second, stream),
+    'codex',
+  )
+  const scan = () =>
+    scanProfile(
+      second,
+      { source: 'codex', path, root: b, profile: project, project, onCodexTurn: queue.codexTurn },
+      queue.accept,
+    )
+  assert.equal(scan().read, 0)
+  const prompt = reversePrompt
+  const filename = join(b, 'outline.ts')
+  writeFileSync(filename, '// synthetic, only on the second device')
+  try {
+    await watchCodex(cli, path, project, prompt)
+    const report = scan()
+    assert.equal(report.errors + report.failed + report.blocked, 0)
+    assert.equal(report.added, 4)
+    assert.deepEqual(queue.flush(), { queued: 1, skipped: 0, failed: 0 })
+    assert.equal(scan().read, 0)
+    assert.equal(queue.flush().queued, 0)
+    assert.equal((await sync(second, stream, reader)).applied, 5)
+    await sync(first, stream, writer)
+    const messages = first
+      .prepare('SELECT id,redacted_text FROM messages WHERE stream=? ORDER BY seq')
+      .all(stream)
+    assert.equal(messages.length, 4)
+    assert.equal(messages[0].redacted_text, prompt)
+    assert.equal(messages[1].redacted_text, 'exec_command')
+    assert(messages[2].redacted_text.includes(b))
+    assert.equal(messages[3].redacted_text, 'Recorded.')
+    await checkClaudeDelivery(cli, 'automatic', stream, [
+      prompt,
+      'Recorded.',
+      'automatic_recovery_unverified',
+      'dirty_files_require_review',
+      'outline.ts',
+      'missing',
+      ...messages.map((x) => x.id),
+    ])
+  } finally {
+    unlinkSync(filename)
+  }
+}
+
+async function checkClaudeDelivery(cli, mode, stream, required) {
+  const deviceA = join(HOME, 'deviceA-' + mode)
+  const profilePath = join(HOME, 'claude-return-' + mode)
   mkdirSync(profilePath)
   const daemon = await serve(deviceA, first, { root: a, stream, local: false })
   const options = { source: 'claude-code', root: a, home: deviceA, profilePath, cli }
@@ -600,9 +736,9 @@ async function receiveInClaude(writer, reader, messages, cli) {
     const request = claudeRequests.find((r) => JSON.stringify(r.messages).includes(receipt.context_id))
     assert(request, 'Claude Code must forward the hook packet to the local Messages endpoint')
     const delivered = JSON.stringify(request.messages)
-    for (const part of ['продолжай', payload.goal, payload.next, ...sources])
-      assert(delivered.includes(part), part)
+    for (const part of ['продолжай', ...required]) assert(delivered.includes(part), part)
     assert(!delivered.includes(question))
+    assert(!delivered.includes(b), 'a tool result must not expose the other checkout path')
     const turns = []
     const report = scanProfile(
       first,
@@ -610,8 +746,8 @@ async function receiveInClaude(writer, reader, messages, cli) {
         source: 'claude-code',
         path: profilePath,
         root: a,
-        profile: 'return',
-        project: 'demo',
+        profile: 'return-' + mode,
+        project: stream.slice('project:'.length),
         importExisting: true,
       },
       (m) => {
@@ -622,10 +758,11 @@ async function receiveInClaude(writer, reader, messages, cli) {
     assert.deepEqual(turns, ['продолжай', reply])
     assert.equal((await register('uninstall', options)).changed, true)
     console.log(
-      'Claude Code received an explicit Codex handoff with both source IDs. Reimport excluded injected context.',
+      'Claude Code received the ' +
+        mode +
+        ' Codex handoff with every source ID. Reimport excluded injected context.',
     )
   } finally {
     await new Promise((resolve) => daemon.close(resolve))
   }
-  await checkpoint(true)
 }

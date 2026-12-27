@@ -89,7 +89,7 @@ async function main() {
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
-        'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
+        'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code|codex --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION]',
         'sync --project ID | queue --project ID',

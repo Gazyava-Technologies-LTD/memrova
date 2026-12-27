@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { historySchema, type HistoryMessage, type Accept } from '../../packages/adapters/index.js'
+import { hash } from '../../packages/adapters/shared.js'
+import type { CodexTurn } from '../../packages/adapters/codex-turns.js'
 import { isRecursive } from '../../packages/memory/schema.js'
 import { action, type Workspace } from './actions.js'
 import { allowed } from '../../packages/adapters/privacy.js'
@@ -58,12 +60,65 @@ function exchange(db: DatabaseSync, stream: string, message: string) {
   }
 }
 
-// The collector enqueues only an opaque ID in its checkpoint transaction.
+function codexExchange(db: DatabaseSync, stream: string, profile: string, turn: CodexTurn) {
+  const read = db.prepare('SELECT payload FROM messages WHERE stream=? AND id=?')
+  function original(id: string, role: string, digest: string, kind = 'text') {
+    const row = read.get(stream, id)
+    if (!row) return
+    const value = historySchema.parse(JSON.parse(String(row.payload)))
+    if (
+      value.source === 'codex' &&
+      value.id === id &&
+      value.conversation_id === turn.conversation &&
+      value.profile === profile &&
+      value.origin_type === 'log' &&
+      value.role === role &&
+      value.kind === kind &&
+      value.branch &&
+      hash(value.redacted_text) === digest &&
+      !isRecursive(db, stream, value.redacted_text)
+    )
+      return value
+  }
+  const request = original(turn.user, 'user', turn.userHash)
+  const reply = original(turn.reply, 'assistant', turn.replyHash)
+  if (!request || !reply || !recent(reply) || turn.commands.length % 2 || turn.commands.length > 16) return
+  const chain = [request]
+  for (const [index, entry] of turn.commands.entries()) {
+    const output = index % 2 === 1
+    const tool = original(
+      entry.id,
+      output ? 'tool' : 'assistant',
+      entry.digest,
+      output ? 'tool_result' : 'tool_call',
+    )
+    if (!tool) return
+    chain.push(tool)
+  }
+  chain.push(reply)
+  for (const [index, record] of chain.entries()) {
+    const previous = chain[index - 1]
+    if (
+      record.branch !== request.branch ||
+      (previous && (previous.seq >= record.seq || previous.occurred_at > record.occurred_at))
+    )
+      return
+  }
+  return { request, reply, sources: chain.map((x) => x.id) }
+}
+
+// The collector enqueues only opaque IDs and hashes in its checkpoint transaction.
 // Git inspection happens later, outside that transaction, on the approved root.
-export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, store: Accept) {
+export function recoveryQueue(
+  db: DatabaseSync,
+  ws: Workspace,
+  profile: string,
+  store: Accept,
+  source: 'codex' | 'claude-code' = 'claude-code',
+) {
   const { root, stream } = ws
   const scope = createHash('sha256')
-    .update(JSON.stringify([root, stream, profile]))
+    .update(JSON.stringify(source === 'codex' ? [root, stream, profile, source] : [root, stream, profile]))
     .digest('hex')
   db.exec(`CREATE TABLE IF NOT EXISTS recovery_queue (
     scope TEXT NOT NULL, conversation TEXT NOT NULL, message TEXT NOT NULL,
@@ -77,6 +132,7 @@ export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, 
     if (
       !ws.private &&
       !ws.paused &&
+      source === 'claude-code' &&
       m.source === 'claude-code' &&
       m.profile === profile &&
       m.role === 'assistant' &&
@@ -88,12 +144,17 @@ export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, 
       add.run(scope, m.conversation_id, m.id)
     return true
   }
+  function codexTurn(turn: CodexTurn) {
+    if (source === 'codex' && !ws.private && !ws.paused)
+      add.run(scope, turn.conversation, JSON.stringify(turn))
+  }
   function flush() {
     const result = { queued: 0, skipped: 0, failed: 0 }
     for (const row of pending.all(scope)) {
       const id = String(row.message)
       try {
-        const pair = exchange(db, stream, id)
+        const pair =
+          source === 'codex' ? codexExchange(db, stream, profile, JSON.parse(id)) : exchange(db, stream, id)
         if (
           !pair ||
           !allowed({ root, profile, project: stream, privateMode: ws.private, paused: ws.paused }, root, '')
@@ -101,7 +162,7 @@ export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, 
           result.skipped++
         } else {
           const { request, reply, sources } = pair
-          const entity_id = 'recovery:' + id
+          const entity_id = 'recovery:' + reply.id
           const saved = action(db, ws, 'handoff_save', {
             op_id: entity_id,
             entity_id,
@@ -139,5 +200,5 @@ export function recoveryQueue(db: DatabaseSync, ws: Workspace, profile: string, 
     }
     return result
   }
-  return { accept, flush }
+  return { accept, flush, codexTurn }
 }

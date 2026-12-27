@@ -58,8 +58,8 @@ function render(options: AutostartOptions, unitPath: string) {
     )
       throw new RangeError('Select a supported source, profile name and profile directory to watch')
   }
-  if (options.autoCheckpoint && source !== 'claude-code')
-    throw new RangeError('Automatic checkpoints require a Claude Code profile')
+  if (options.autoCheckpoint && !source)
+    throw new RangeError('Automatic checkpoints require a Claude Code or Codex profile')
 
   const root = absolute(options.root, 'project root')
   const home = absolute(options.home, 'Memrova home')

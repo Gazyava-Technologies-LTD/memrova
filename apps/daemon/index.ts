@@ -20,8 +20,11 @@ export async function daemon(
   const stream = scope(args.project)
   const local = !!args.local
   const automatic = !!args['auto-checkpoint']
-  if (automatic && (args.source !== 'claude-code' || !args.path || !args.profile))
-    throw new RangeError('--auto-checkpoint requires an authorized Claude Code profile')
+  if (
+    automatic &&
+    ((args.source !== 'claude-code' && args.source !== 'codex') || !args.path || !args.profile)
+  )
+    throw new RangeError('--auto-checkpoint requires an authorized Claude Code or Codex profile')
   const client = local ? null : await device(home)
   let binding: Record<string, unknown> | undefined
   if (client) {
@@ -86,18 +89,27 @@ export async function daemon(
       const { source } = args
       if (source !== 'claude-code' && source !== 'codex') throw new RangeError('Choose a supported --source')
       const store = sink(db, stream, local)
-      const queue = automatic ? recoveryQueue(db, ws, args.profile!, store) : undefined
-      stop = watchProfile(db, { ...options({ ...args, root }), source }, queue?.accept ?? store, (report) => {
-        if (!('unavailable' in report) && (report.added || report.updated)) wake()
-        if (queue && !('unavailable' in report)) {
-          const recovery = queue.flush()
-          if (recovery.queued) wake()
-          if (recovery.failed || recovery.queued || recovery.skipped)
-            console.error(JSON.stringify({ recovery }))
-        }
-        if ('unavailable' in report || report.read || report.failed || report.blocked)
-          console.error(JSON.stringify(report))
-      })
+      const queue = automatic ? recoveryQueue(db, ws, args.profile!, store, source) : undefined
+      stop = watchProfile(
+        db,
+        {
+          ...options({ ...args, root }),
+          source,
+          onCodexTurn: source === 'codex' ? queue?.codexTurn : undefined,
+        },
+        queue?.accept ?? store,
+        (report) => {
+          if (!('unavailable' in report) && (report.added || report.updated)) wake()
+          if (queue && !('unavailable' in report)) {
+            const recovery = queue.flush()
+            if (recovery.queued) wake()
+            if (recovery.failed || recovery.queued || recovery.skipped)
+              console.error(JSON.stringify({ recovery }))
+          }
+          if ('unavailable' in report || report.read || report.failed || report.blocked)
+            console.error(JSON.stringify(report))
+        },
+      )
     }
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close)
     loop = syncLoop(tick, (status, delay) => {

@@ -3,12 +3,14 @@ import { resolve } from 'node:path'
 import { zstdDecompressSync, gunzipSync } from 'node:zlib'
 import type { DatabaseSync } from 'node:sqlite'
 import { atomic, hash, ingest, prepareCache, report, type Accept, type ImportOptions } from './shared.js'
+import { codexTurns, type CodexTurn } from './codex-turns.js'
 import { claudeLinks } from './claude-links.js'
 import { claude, codex, object, session } from './records.js'
 
 export interface LogOptions extends ImportOptions {
   source: 'codex' | 'claude-code'
   rescan?: boolean
+  onCodexTurn?: (turn: CodexTurn) => void
 }
 interface Checkpoint {
   bytes: number
@@ -91,6 +93,10 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
       meta = decode(lines(input, 0).next().value!.line)
       if (cursor.context_pos) turn = decode(lines(input, cursor.context_pos).next().value!.line)
     }
+    const turns =
+      options.source === 'codex' && options.onCodexTurn
+        ? codexTurns(cache, options, file, cursor.bytes, options.onCodexTurn)
+        : undefined
     const links =
       options.source === 'claude-code' ? claudeLinks(cache, options, file, cursor.bytes > 0) : undefined
     const stream = lines(input, cursor.bytes)
@@ -136,22 +142,39 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
             done = true
             break
           }
+          let accepted: string | undefined
           if (row) {
             if (initialSkip || cursor.skip_partial === 1) row.skip = true
             const policy = cursor.skip_partial === 2 ? { ...options, privateMode: true } : options
+            const countBefore = result.added
             const id = ingest(cache, policy, row, result, accept, links?.parent(value))
+            if (id && result.added > countBefore) accepted = id
             links?.accepted(value, id)
             cursor.seq++
           } else if (links && value.type === 'attachment') {
             if (initialSkip || cursor.skip_partial) links.clear()
             else links.attachment(value)
           }
+          turns?.observe(
+            value,
+            meta,
+            row,
+            accepted,
+            !initialSkip && !cursor.skip_partial && !options.paused && !options.privateMode,
+          )
           cursor.skip_partial = 0
           cursor.bytes += line.length + 1
         }
         // A rescan may be interrupted between batches. Keep the existing private
         // barrier on disk until the protected line has a durable denied ID.
         if (privatePartial !== undefined && cursor.bytes <= privatePartial) return
+        turns?.save(
+          cursor.bytes,
+          !!cursor.skip_partial ||
+            !!options.paused ||
+            !!options.privateMode ||
+            (result.stopped !== null && result.stopped !== 'partial_line'),
+        )
         cache
           .prepare('INSERT OR REPLACE INTO import_offsets VALUES(?, ?, ?, ?, ?, ?)')
           .run(

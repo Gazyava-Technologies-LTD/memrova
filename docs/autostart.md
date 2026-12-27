@@ -17,7 +17,7 @@ memrova_unit verify
 memrova_unit uninstall
 ```
 
-Add `--source codex` or `--source claude-code` with `--profile NAME --profile-path DIR` to watch a selected profile. The profile path is separate from the unit path. The unit passes `--private`, `--paused` and `--auto-checkpoint` to the daemon when specified. Automatic checkpoints require Claude Code. [History collection](harness-checks.md) · [Automatic transcript recovery](registration.md)
+Add `--source codex` or `--source claude-code` with `--profile NAME --profile-path DIR` to watch a selected profile. The profile path is separate from the unit path. The unit passes `--private`, `--paused` and `--auto-checkpoint` to the daemon when specified. Automatic checkpoints require Claude Code or the [supported Codex exec release and turn format](codex-recovery.md). [History collection](harness-checks.md) · [Automatic transcript recovery](registration.md)
 
 `apply` creates a private unit and leaves existing files byte-for-byte intact. `verify` checks its ownership, contents and launch paths. `registered` means the file matches the requested configuration. A separate operator action in the user manager is required to activate the unit. When enabled there, the unit targets the user's `default.target`.
 

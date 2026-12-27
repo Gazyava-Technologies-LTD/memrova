@@ -1,0 +1,28 @@
+# A checkpoint from a Codex exec session
+
+Start the collector before the first turn you want to recover. Give the profile an explicit name and select its Codex home. Use an approved project and Git checkout.
+
+```sh
+memrova daemon --root "$PWD" --project export --source codex --profile work \
+  --path "$CODEX_HOME" --auto-checkpoint
+```
+
+With a paired daemon in the other checkout and a [trusted receiving hook](registration.md), start a new Claude Code session on the same project and branch. Use `продолжай` as the prompt. Inspect the cited messages and check Git before editing. Missing files must travel separately. To keep the exchange on one machine use `--local`. To stop automatic capture restart without `--auto-checkpoint`.
+
+## Which turns qualify
+
+The supported producer is Linux x64 Codex CLI `0.172.0-alpha.2`, running `codex exec` in a user thread. This is a conservative fallback for a single text request followed by one complete text answer. The turn can include up to eight sequential successful `exec_command` calls. Parallel, incomplete, failed or other tool calls, multiple messages, other versions, ambiguous ancestry, a different working directory at turn start, a non-matching Git branch, incomplete or failed turns and messages requiring redaction do not qualify. The history collector has its own wider coverage. Save a structured handoff to carry explicit checks and next steps.
+
+The watcher checks the release's [protocol types](https://github.com/openai/codex/blob/rust-v0.172.0-alpha.2/codex-rs/protocol/src/protocol.rs) and [rollout event policy](https://github.com/openai/codex/blob/rust-v0.172.0-alpha.2/codex-rs/rollout/src/policy.rs) against a native CLI transcript. It requires root attribution on `task_started`, the matching `turn_context`, matching turn IDs on all response items, two accepted text messages, matching user and agent `item_completed` records for that thread and turn, the agent message ID and a successful `task_complete` with the same final text. Each command also requires a unique call ID, a successful matching `CommandExecution` event from this thread and a matching output record. The original tool records contribute source IDs. Their output stays outside the checkpoint text. Two consecutive transcript messages alone cannot establish this link.
+
+The cursor and pending queue retain IDs and digests, with no second copy of the message text. Updates commit in the same SQLite transaction as the accepted records and file offset. The daemon checks all original messages again before saving. Only a fresh reply from the last five minutes can qualify. The resulting quotes carry `automatic_recovery_unverified` and an empty list of checks. A structured checkpoint takes priority. The agent's text supplies no independent evidence that a command succeeded.
+
+## Local checks
+
+```sh
+pnpm exec vitest run tests/codex-recovery.test.ts tests/recovery.test.ts
+pnpm build
+sh tests/native-transfer.sh /path/to/isolated/claude
+```
+
+See the [native transport instructions](registration.md#native-client-transport-check) for the exact binaries, network isolation and trust checks. The test uses synthetic provider responses. It checks the payload that reached the local Messages endpoint and the visible history after reimport. A live answer across two machines still requires the [T03 procedure](sync-report.md).
