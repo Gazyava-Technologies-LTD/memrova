@@ -29,7 +29,9 @@ import {
 } from 'lucide-react'
 import { ApiError, request, useLoad, type Requester } from './api'
 import { demo } from './demo'
-import { storedTheme, themeAppearance, type ThemePalette } from './theme'
+import { themeAppearance } from './theme'
+import { useAppearance } from './appearance'
+export type { Appearance as SettingsValue } from '../../../packages/core/appearance'
 import { Workbench, type Selection, type View } from './views'
 import './style.css'
 
@@ -50,31 +52,7 @@ const views = [
   ['diagnostics', 'Diagnostics', 'Диагностика', Shield],
   ['settings', 'Settings', 'Настройки', Settings],
 ] as const
-const accents = ['violet', 'mint', 'blue', 'amber'] as const
-const themes = ['dark', 'light', 'system'] as const
 export type Translate = (en: string, ru: string) => string
-export type SettingsValue = {
-  theme: (typeof themes)[number]
-  accent: (typeof accents)[number]
-  language: 'en' | 'ru'
-  density: 'comfortable' | 'compact'
-  customTheme?: ThemePalette
-}
-function preferences(): SettingsValue {
-  let value: Partial<SettingsValue> = {}
-  try {
-    value = JSON.parse(localStorage.getItem('memrova-appearance') || '{}') ?? {}
-  } catch {
-    /* use defaults */
-  }
-  return {
-    theme: themes.includes(value.theme!) ? value.theme! : 'dark',
-    accent: accents.includes(value.accent!) ? value.accent! : 'violet',
-    language: value.language === 'ru' ? 'ru' : 'en',
-    density: value.density === 'compact' ? 'compact' : 'comfortable',
-    customTheme: storedTheme(value.customTheme),
-  }
-}
 
 export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; retry?: () => void }) {
   const code = error instanceof ApiError ? error.code : 'network'
@@ -177,8 +155,6 @@ export function Layer({ title, close, children }: { title: string; close: () => 
 }
 
 function App() {
-  const [settings, setSettings] = useState(preferences)
-  const t: Translate = (en, ru) => (settings.language === 'ru' ? ru : en)
   const [token, setToken] = useState('')
   const [sample, setSample] = useState(false)
   const [view, setView] = useState<View>('overview')
@@ -213,6 +189,8 @@ function App() {
     },
     [sample, token],
   )
+  const { settings, setSettings, appearanceSync } = useAppearance(call, Boolean(token) && !sample)
+  const t: Translate = (en, ru) => (settings.language === 'ru' ? ru : en)
   const projects = useLoad(auth ? `${sample}:${refresh}:${token}` : '', (signal) =>
     auth ? call<string[]>('/v1/projects', 'GET', undefined, undefined, signal) : undefined,
   )
@@ -223,6 +201,8 @@ function App() {
     root.dataset.theme = settings.customTheme ? 'custom' : settings.theme
     root.dataset.accent = settings.accent
     root.dataset.density = settings.density
+    root.dataset.font = settings.font
+    root.style.fontSize = (14 * settings.scale) / 100 + 'px'
     try {
       localStorage.setItem('memrova-appearance', JSON.stringify(settings))
     } catch {
@@ -559,6 +539,7 @@ function App() {
                     sample,
                     settings,
                     setSettings,
+                    appearanceSync,
                     online,
                   }}
                 />
@@ -723,10 +704,7 @@ function descriptions(t: Translate): Record<View, string> {
       'Check the connection and search capabilities.',
       'Проверьте подключение и возможности поиска.',
     ),
-    settings: t(
-      'Adjust the appearance and language on this browser.',
-      'Настройте внешний вид и язык в этом браузере.',
-    ),
+    settings: t('Adjust appearance, text size and language.', 'Настройте внешний вид, размер текста и язык.'),
   }
 }
 

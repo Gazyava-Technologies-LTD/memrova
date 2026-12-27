@@ -19,6 +19,12 @@
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: 14px;
 }
+:root[data-font='system'] {
+  font-family: system-ui, sans-serif;
+}
+:root[data-font='mono'] {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
 :root[data-accent='mint'] {
   --accent: #82dfbb;
   --focus: #a8eacb;

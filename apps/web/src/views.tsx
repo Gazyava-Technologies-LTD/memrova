@@ -42,6 +42,7 @@ import {
   type Search,
   type Source,
 } from './api'
+import { AppearanceStatus, defaults, type AppearanceSync } from './appearance'
 import { CustomTheme } from './custom-theme'
 import { KnowledgeGraph } from './knowledge-graph'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
@@ -87,6 +88,7 @@ type Props = {
   reload: () => void
   sample: boolean
   settings: SettingsValue
+  appearanceSync: AppearanceSync
   setSettings: (settings: SettingsValue) => void
   online: boolean
 }
@@ -2167,7 +2169,7 @@ function AnalyticsView(p: Props) {
   )
 }
 
-function Appearance({ t, settings, setSettings }: Props) {
+function Appearance({ t, settings, setSettings, appearanceSync }: Props) {
   return (
     <div className="stack">
       <Card title={t('Appearance', 'Внешний вид')}>
@@ -2234,18 +2236,39 @@ function Appearance({ t, settings, setSettings }: Props) {
               <option value="compact">{t('Compact', 'Компактная')}</option>
             </select>
           </label>
+          <label>
+            {t('Interface font', 'Шрифт интерфейса')}
+            <select
+              aria-label={t('Interface font', 'Шрифт интерфейса')}
+              value={settings.font}
+              onChange={(event) =>
+                setSettings({ ...settings, font: event.target.value as SettingsValue['font'] })
+              }
+            >
+              <option value="inter">Inter</option>
+              <option value="system">{t('System', 'Системный')}</option>
+              <option value="mono">{t('Monospace', 'Моноширинный')}</option>
+            </select>
+          </label>
+          <label>
+            {t('Text size', 'Размер текста')}
+            <select
+              aria-label={t('Text size', 'Размер текста')}
+              value={settings.scale}
+              onChange={(event) =>
+                setSettings({ ...settings, scale: Number(event.target.value) as SettingsValue['scale'] })
+              }
+            >
+              {[90, 100, 110, 125].map((value) => (
+                <option key={value} value={value}>
+                  {value}%
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
-        <button
-          className="button"
-          onClick={() =>
-            setSettings({
-              theme: 'dark',
-              accent: 'violet',
-              language: settings.language,
-              density: 'comfortable',
-            })
-          }
-        >
+        <AppearanceStatus sync={appearanceSync} t={t} />
+        <button className="button" onClick={() => setSettings({ ...defaults, language: settings.language })}>
           {t('Reset appearance', 'Сбросить внешний вид')}
         </button>
       </Card>

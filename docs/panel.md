@@ -1,6 +1,14 @@
 # Memrova web panel
 
-Start the server with `memrova server start --web`, open the printed address, and sign in with the owner password. The sign-in screen also opens a synthetic demo. Appearance preferences are saved in the current browser.
+Start the server with `memrova server start --web`, open the printed address, and sign in with the owner password. The sign-in screen also opens a synthetic demo. The owner’s appearance follows them across signed-in panels. Demo edits stay in the current browser.
+
+## Share appearance across devices
+
+Choose a language, theme, accent, density, interface font and text size in **Settings**. The first signed-in edit saves the full appearance. Inter uses a system fallback if unavailable. No fonts are downloaded. Reset preserves the language. The panel loads the latest version at sign-in, on focus, when connectivity returns and every 30 seconds while visible. A closed tab cannot send pending changes. Wait for **Synced across devices** before leaving. The local browser keeps the last displayed settings for the next sign-in screen.
+
+If two devices edit the same revision, the second panel asks whether to load the server settings or replace them with its current appearance. This choice applies to all appearance fields together. A lost response can be retried without creating a duplicate version. Offline edits retry while the tab remains open. Signing out discards pending retries.
+
+Owner sessions can call `getAppearance()` and `saveAppearance({ revision, settings })` in the SDK. GET and POST use `/v1/appearance`. Revision zero with null settings means no saved appearance. A stale write returns HTTP 409. This owner-specific record is cleared when a restore removes the owner.
 
 ## Search and sources
 
@@ -38,7 +46,7 @@ Open **Settings → Custom theme** and paste a JSON object or choose a local JSO
 
 Select **Preview JSON** to check how the theme looks. The panel checks text and primary action contrast against the relevant backgrounds at 4.5:1 or higher and checks focus indicators at 3:1 or higher. It rejects duplicate or unknown tokens and accepts only literal hex colors as values. It derives side surfaces and control borders from the validated palette.
 
-Select **Apply theme** to keep the previewed palette in the current browser. **Remove custom theme** restores the previously selected built-in appearance. The import, preview and save run locally in the browser.
+Select **Apply theme** to save the previewed palette. **Remove custom theme** restores the previously selected built-in appearance. Import and preview run locally. Only the applied color values sync to the owner’s server.
 
 ## Server backups
 

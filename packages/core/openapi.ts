@@ -1,3 +1,4 @@
+import { appearanceResult, appearanceUpdate } from './appearance.js'
 import { z } from 'zod'
 import { claimSchema, grantSchema, protocol, version } from './protocol.js'
 import { pullResult, pullSchema, pushResult, pushSchema, receiptSchema } from '../sync/protocol.js'
@@ -46,6 +47,22 @@ type Route = {
   errors?: number[]
 }
 const routes: Route[] = [
+  {
+    path: '/v1/appearance',
+    method: 'get',
+    operationId: 'getAppearance',
+    auth: 'owner',
+    response: appearanceResult,
+  },
+  {
+    path: '/v1/appearance',
+    method: 'post',
+    operationId: 'saveAppearance',
+    auth: 'owner',
+    body: appearanceUpdate,
+    response: appearanceResult,
+    errors: [409, 413],
+  },
   {
     path: '/v1/backups',
     method: 'get',

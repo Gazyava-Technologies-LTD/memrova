@@ -16,5 +16,6 @@
 - Added read-only synchronization reports, event-driven idle polling, a Linux Local Only trace and a mixed-length million-message benchmark.
 - Added a keyboard-accessible knowledge graph and separate Markdown views of current project memory.
 - Streamed encrypted snapshots and S3 transfers through private staging files, retaining the existing v1 format.
+- Synchronized owner appearance across signed-in panels with offline retries, contrast checks and explicit conflict resolution.
 
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

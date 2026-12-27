@@ -1,3 +1,4 @@
+import { appearanceRoutes } from './appearance.js'
 import { backups } from './backups.js'
 import { onlineDirectory } from '../../packages/backup/online.js'
 import { mirrorJournal, type JournalMirror } from '../../packages/backup/mirror.js'
@@ -169,6 +170,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
     )
       throw new SyncError(401, 'unauthorized')
   })
+  appearanceRoutes(app, db, owner)
   const requestBackup = backups(app, home, owner, backupDirectory, journal)
   routes(
     app,

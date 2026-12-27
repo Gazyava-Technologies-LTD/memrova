@@ -1,3 +1,5 @@
+import { appearanceResult, appearanceUpdate } from '../core/appearance.js'
+export type { Appearance, AppearanceResult } from '../core/appearance.js'
 import type { z } from 'zod'
 import * as http from '../core/http.js'
 import type { openapi } from '../core/openapi.js'
@@ -131,6 +133,12 @@ export class Client {
   }
   claim(name: string, code: string) {
     return this.json(grantSchema, '/v1/pairings/claim', { code, name, version })
+  }
+  getAppearance() {
+    return this.json(appearanceResult, '/v1/appearance')
+  }
+  saveAppearance(input: z.input<typeof appearanceUpdate>) {
+    return this.json(appearanceResult, '/v1/appearance', appearanceUpdate.parse(input))
   }
   getBackupStatus() {
     return this.json(http.backupStatus, '/v1/backups')
