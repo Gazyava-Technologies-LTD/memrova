@@ -15,6 +15,9 @@ For Claude Code, use `--source claude-code --path "$CLAUDE_CONFIG_DIR"` and laun
 | --- | --- | --- | --- |
 | Codex CLI | `config.toml` in the selected `CODEX_HOME` | `skills/memrova/SKILL.md` | Profile `hooks.json`. Review the hook in Codex and approve it through the native trust UI. |
 | Claude Code | Project-local entry in `.claude.json` in the selected `CLAUDE_CONFIG_DIR` | `skills/memrova/SKILL.md` | Profile `settings.json`. Claude Code can suppress hooks through settings, policy, and `--bare`. |
+| [Antigravity CLI](#antigravity-cli-164) | `mcp_config.json` in the selected `.gemini/config` directory | Unverified | Unverified |
+| [OpenCode CLI](#opencode-cli-267-and-1196) | `opencode.json` or `opencode.jsonc` with an explicit release number | Unverified | Unverified |
+| [Gemini CLI](gemini-registration.md) | `mcpServers.memrova` in the selected `.gemini/settings.json`. Check workspace trust before use. | Unverified | Unverified |
 
 The `SessionStart` hook requests local context on startup and resume only, and checks the event's canonical working directory against the registered root. MCP launches in the agent's working directory and tool calls require that workspace to be configured in the local daemon. Startup hooks are omitted on Windows pending verification of its hook shell. Use MCP or the portable skill when hooks are unavailable.
 

@@ -58,7 +58,7 @@ it('separates executable candidates from earlier synthetic evidence and never ex
   expect(results[5]).toMatchObject({
     installation: { status: 'not_detected', version: null },
     testedVersion: '0.74.1',
-    capabilities: { history: { status: 'limited' }, mcp: { status: 'unverified' } },
+    capabilities: { history: { status: 'limited' }, mcp: { status: 'verified', reference: 'docs/gemini-registration.md' } },
   })
   expect(results.at(-1)).toMatchObject({
     installation: { status: 'not_applicable', version: null },

@@ -114,10 +114,16 @@ async function main() {
     if (
       !v.root ||
       !v.path ||
-      (source !== 'codex' && source !== 'claude-code' && source !== 'antigravity' && source !== 'opencode') ||
+      (source !== 'codex' &&
+        source !== 'claude-code' &&
+        source !== 'antigravity' &&
+        source !== 'opencode' &&
+        source !== 'gemini-cli') ||
       !['plan', 'apply', 'verify', 'uninstall'].includes(operation)
     )
-      throw new RangeError('Provide --source codex|claude-code|antigravity|opencode, --root and --path')
+      throw new RangeError(
+        'Provide --source codex|claude-code|antigravity|opencode|gemini-cli, --root and --path',
+      )
     const { register } = await import('../../packages/registration/index.js')
     return register(operation as Parameters<typeof register>[0], {
       source,

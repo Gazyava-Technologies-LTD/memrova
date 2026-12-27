@@ -18,6 +18,7 @@ import {
   type State,
 } from './config.js'
 import { commit, missing, read, subdirectories } from './files.js'
+import { geminiMcp, geminiSubstitution } from './gemini.js'
 import { isOpenCodeVersion, openCodeMcp } from './opencode.js'
 
 type Action = 'plan' | 'apply' | 'verify' | 'uninstall'
@@ -75,8 +76,9 @@ async function readProfileFile(profile: string, pathname: string) {
 
 async function mcpEntry(profile: string, state: State, removing: boolean): Promise<Entry> {
   const { source } = state
+  if (source === 'opencode') return openCodeMcp(profile, state, removing)
+  if (source === 'gemini-cli') return geminiMcp(profile, state, removing)
   const owned = state.created.mcp !== undefined
-  if (source === 'opencode') return openCodeMcp(profile, state, owned, removing)
   const pathname = join(
     profile,
     { codex: 'config.toml', 'claude-code': '.claude.json', antigravity: 'mcp_config.json' }[source],
@@ -155,8 +157,8 @@ export async function register(action: Action, opts: Options) {
   if (!['plan', 'apply', 'verify', 'uninstall'].includes(action))
     throw new RangeError('Unknown registration action')
   const { source, harnessVersion } = opts
-  if (!['codex', 'claude-code', 'antigravity', 'opencode'].includes(source))
-    throw new RangeError('Use codex, claude-code, antigravity or opencode as source')
+  if (!['codex', 'claude-code', 'antigravity', 'opencode', 'gemini-cli'].includes(source))
+    throw new RangeError('Use codex, claude-code, antigravity, opencode or gemini-cli as source')
   if (source === 'opencode' && !isOpenCodeVersion(harnessVersion))
     throw new RangeError('Provide --harness-version 2.6.7 or 1.19.6 for OpenCode')
   if (source !== 'opencode' && harnessVersion !== undefined)
@@ -170,6 +172,8 @@ export async function register(action: Action, opts: Options) {
   const node = pathOption(process.execPath)
   if (source === 'opencode' && [home, cli, node].some((pathname) => /\{(?:env|file):/i.test(pathname)))
     throw new RangeError('OpenCode command paths cannot contain configuration substitutions')
+  if (source === 'gemini-cli' && [home, cli, node].some(geminiSubstitution))
+    throw new RangeError('Gemini CLI command paths cannot contain configuration substitutions')
   const marker = join(profile, '.memrova-registration.json')
   const mutating = action === 'apply' || action === 'uninstall'
   const lock = join(profile, '.memrova-registration.lock')
@@ -203,7 +207,7 @@ export async function register(action: Action, opts: Options) {
         'This profile uses a different Memrova installation. Uninstall it before changing its paths.',
       )
     }
-    const mcpOnly = source === 'antigravity' || source === 'opencode'
+    const mcpOnly = source === 'antigravity' || source === 'opencode' || source === 'gemini-cli'
     const hookPath = join(profile, source === 'codex' ? 'hooks.json' : 'settings.json')
     const skillPath = join(profile, 'skills', 'memrova', 'SKILL.md')
     const removing = action === 'uninstall'
