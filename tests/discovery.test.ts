@@ -52,13 +52,19 @@ it('separates executable candidates from earlier synthetic evidence and never ex
     testedVersion: '2.6.7',
     capabilities: {
       history: { status: 'limited', detail: expect.stringContaining('1.19.6 and 2.6.7') },
+      plugins: { status: 'limited', reference: 'docs/opencode-context.md' },
+      startupHook: { status: 'unverified' },
       mcp: { status: 'verified', reference: 'docs/registration.md' },
     },
   })
   expect(results[5]).toMatchObject({
     installation: { status: 'not_detected', version: null },
     testedVersion: '0.74.1',
-    capabilities: { history: { status: 'limited' }, mcp: { status: 'verified', reference: 'docs/gemini-registration.md' } },
+    capabilities: {
+      history: { status: 'limited' },
+      mcp: { status: 'verified', reference: 'docs/gemini-registration.md' },
+      startupHook: { status: 'limited', reference: 'docs/gemini-start-evidence.md' },
+    },
   })
   expect(results.at(-1)).toMatchObject({
     installation: { status: 'not_applicable', version: null },

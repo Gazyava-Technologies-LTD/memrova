@@ -232,3 +232,19 @@ it.skipIf(!process.getuid)(
   },
   15_000,
 )
+
+it.skipIf(!process.getuid)(
+  'suppresses automatic context in private, paused and ignored workspaces',
+  async () => {
+    await withDaemon(true, async ({ root, db, ws }) => {
+      seed(db)
+      for (const flags of [{ private: true }, { paused: true }]) {
+        expect(() => action(db, { ...ws, ...flags }, 'context_hook', {})).toThrow(/disabled/)
+      }
+      const { writeFileSync } = await import('node:fs')
+      writeFileSync(join(root, '.memoryignore'), '*')
+      expect(() => action(db, ws, 'context_hook', {})).toThrow(/disabled/)
+      expect(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='context_log'").get()).toBeUndefined()
+    })
+  },
+)

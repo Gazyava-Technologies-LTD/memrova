@@ -102,7 +102,7 @@ export function action(db: DatabaseSync, ws: Workspace, name: LocalAction, input
   if (name !== 'context_hook' && name !== 'context_inspect' && !Object.hasOwn(tools, name))
     throw new RangeError('Unsupported tool')
   if (
-    ['memory_remember', 'memory_update', 'handoff_save'].includes(name) &&
+    ['memory_remember', 'memory_update', 'handoff_save', 'context_hook'].includes(name) &&
     (ws.private || ws.paused || !allowed({ root, project: stream, profile: 'workspace' }, root, ''))
   )
     throw new RangeError('Collection disabled')

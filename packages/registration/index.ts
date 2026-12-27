@@ -18,7 +18,8 @@ import {
   type State,
 } from './config.js'
 import { commit, missing, read, subdirectories } from './files.js'
-import { geminiMcp, geminiSubstitution } from './gemini.js'
+import { geminiSettings, geminiSubstitution } from './gemini.js'
+import { openCodeContext, validContextModel } from './opencode-context.js'
 import { isOpenCodeVersion, openCodeMcp } from './opencode.js'
 
 type Action = 'plan' | 'apply' | 'verify' | 'uninstall'
@@ -29,6 +30,8 @@ type Options = {
   home: string
   cli: string
   harnessVersion?: string
+  startupHook?: boolean
+  contextModel?: string
 }
 const skillHash = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -77,7 +80,7 @@ async function readProfileFile(profile: string, pathname: string) {
 async function mcpEntry(profile: string, state: State, removing: boolean): Promise<Entry> {
   const { source } = state
   if (source === 'opencode') return openCodeMcp(profile, state, removing)
-  if (source === 'gemini-cli') return geminiMcp(profile, state, removing)
+  if (source === 'gemini-cli') throw new RangeError('Gemini CLI settings require a combined plan')
   const owned = state.created.mcp !== undefined
   const pathname = join(
     profile,
@@ -141,14 +144,26 @@ async function hookProbe(state: State, otherDirectory: string) {
     const child = execFile(
       state.node,
       hookArgs(state),
-      { cwd: state.root, timeout: 3000 },
+      {
+        cwd: otherDirectory,
+        timeout: 3000,
+        env:
+          state.source === 'gemini-cli'
+            ? { ...process.env, GEMINI_PROJECT_DIR: otherDirectory, GEMINI_SESSION_ID: 'probe' }
+            : process.env,
+      },
       (error, stdout) => {
         result(!error && stdout.trim() === '{}' ? 'ready' : 'failed')
       },
     )
     child.stdin?.on('error', () => undefined)
     child.stdin?.end(
-      JSON.stringify({ hook_event_name: 'SessionStart', source: 'startup', cwd: otherDirectory }),
+      JSON.stringify({
+        hook_event_name: state.source === 'opencode' ? 'OpenCodeRequest' : 'SessionStart',
+        session_id: 'probe',
+        source: 'startup',
+        cwd: otherDirectory,
+      }),
     )
   })
 }
@@ -161,8 +176,20 @@ export async function register(action: Action, opts: Options) {
     throw new RangeError('Use codex, claude-code, antigravity, opencode or gemini-cli as source')
   if (source === 'opencode' && !isOpenCodeVersion(harnessVersion))
     throw new RangeError('Provide --harness-version 2.6.7 or 1.19.6 for OpenCode')
-  if (source !== 'opencode' && harnessVersion !== undefined)
-    throw new RangeError('--harness-version applies to OpenCode registration')
+  if (opts.startupHook && source !== 'gemini-cli' && source !== 'opencode')
+    throw new RangeError('--startup-hook requires Gemini CLI or OpenCode')
+  if ((source === 'opencode' && opts.startupHook) || opts.contextModel !== undefined) {
+    if (source !== 'opencode' || !opts.startupHook || !validContextModel(opts.contextModel))
+      throw new RangeError('OpenCode requires --startup-hook --context-model PROVIDER/MODEL')
+  }
+  if (
+    source === 'gemini-cli' &&
+    (opts.startupHook || harnessVersion !== undefined) &&
+    harnessVersion !== '0.74.1'
+  )
+    throw new RangeError('Gemini CLI startup requires --harness-version 0.74.1')
+  if (source !== 'opencode' && source !== 'gemini-cli' && harnessVersion !== undefined)
+    throw new RangeError('--harness-version applies to OpenCode or Gemini CLI registration')
   const requestedProfile = pathOption(opts.profilePath)
   const profile = await canonical(requestedProfile)
   const root = await realpath(pathOption(opts.root))
@@ -172,7 +199,7 @@ export async function register(action: Action, opts: Options) {
   const node = pathOption(process.execPath)
   if (source === 'opencode' && [home, cli, node].some((pathname) => /\{(?:env|file):/i.test(pathname)))
     throw new RangeError('OpenCode command paths cannot contain configuration substitutions')
-  if (source === 'gemini-cli' && [home, cli, node].some(geminiSubstitution))
+  if (source === 'gemini-cli' && [home, cli, node, root].some(geminiSubstitution))
     throw new RangeError('Gemini CLI command paths cannot contain configuration substitutions')
   const marker = join(profile, '.memrova-registration.json')
   const mutating = action === 'apply' || action === 'uninstall'
@@ -193,38 +220,47 @@ export async function register(action: Action, opts: Options) {
     const state =
       original === undefined
         ? ({
-            version: 1, source, root, home, cli, node, created: {},
+            version: 1,
+            source,
+            root,
+            home,
+            cli,
+            node,
+            created: {},
             harnessVersion: isOpenCodeVersion(harnessVersion) ? harnessVersion : undefined,
           } satisfies State)
         : registrationState(original, marker)
     if (state.source !== source || state.root !== root) {
       throw new RangeError('This profile has a Memrova registration for another source or project')
     }
-    if (state.harnessVersion !== harnessVersion)
-      throw new RangeError('The selected profile uses a different OpenCode version. Uninstall its recorded version first.')
+    if (source === 'opencode' && state.harnessVersion !== harnessVersion)
+      throw new RangeError(
+        'The selected profile uses a different OpenCode version. Uninstall its recorded version first.',
+      )
     if (action !== 'uninstall' && (state.home !== home || state.cli !== cli || state.node !== node)) {
       throw new RangeError(
         'This profile uses a different Memrova installation. Uninstall it before changing its paths.',
       )
     }
-    const mcpOnly = source === 'antigravity' || source === 'opencode' || source === 'gemini-cli'
-    const hookPath = join(profile, source === 'codex' ? 'hooks.json' : 'settings.json')
-    const skillPath = join(profile, 'skills', 'memrova', 'SKILL.md')
     const removing = action === 'uninstall'
-    const [mcp, hookCurrent, skillCurrent] = await Promise.all([
-      mcpEntry(profile, state, removing),
-      mcpOnly ? undefined : read(hookPath),
-      mcpOnly ? undefined : readProfileFile(profile, skillPath),
-    ])
-    const entries: Entry[] = [
-      mcp,
-      mcpOnly
-        ? { feature: 'hook', path: profile, status: 'unsupported' }
-        : hook(hookPath, hookCurrent, state, !!state.created.hook, removing),
-      mcpOnly
-        ? { feature: 'skill', path: profile, status: 'unsupported' }
-        : await skill(skillPath, skillCurrent, state, removing),
-    ]
+    const entries: Entry[] = []
+    if (source === 'gemini-cli') {
+      entries.push(...(await geminiSettings(profile, state, removing, !!opts.startupHook)))
+    } else {
+      entries.push(await mcpEntry(profile, state, removing))
+      if (source === 'opencode')
+        entries.push(await openCodeContext(profile, state, opts.contextModel, removing))
+      else if (source === 'antigravity')
+        entries.push({ feature: 'hook', path: profile, status: 'unsupported' })
+      else {
+        const hookPath = join(profile, source === 'codex' ? 'hooks.json' : 'settings.json')
+        entries.push(hook(hookPath, await read(hookPath), state, !!state.created.hook, removing))
+      }
+    }
+    if (source === 'claude-code' || source === 'codex') {
+      const skillPath = join(profile, 'skills', 'memrova', 'SKILL.md')
+      entries.push(await skill(skillPath, await readProfileFile(profile, skillPath), state, removing))
+    } else entries.push({ feature: 'skill', path: profile, status: 'unsupported' })
     const changes = entries.map(({ feature, status, path, target, detail }) => ({
       feature,
       status,

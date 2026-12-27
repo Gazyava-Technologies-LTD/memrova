@@ -16,8 +16,8 @@ For Claude Code, use `--source claude-code --path "$CLAUDE_CONFIG_DIR"` and laun
 | Codex CLI | `config.toml` in the selected `CODEX_HOME` | `skills/memrova/SKILL.md` | Profile `hooks.json`. Review the hook in Codex and approve it through the native trust UI. |
 | Claude Code | Project-local entry in `.claude.json` in the selected `CLAUDE_CONFIG_DIR` | `skills/memrova/SKILL.md` | Profile `settings.json`. Claude Code can suppress hooks through settings, policy, and `--bare`. |
 | [Antigravity CLI](#antigravity-cli-164) | `mcp_config.json` in the selected `.gemini/config` directory | Unverified | Unverified |
-| [OpenCode CLI](#opencode-cli-267-and-1196) | `opencode.json` or `opencode.jsonc` with an explicit release number | Unverified | Unverified |
-| [Gemini CLI](gemini-registration.md) | `mcpServers.memrova` in the selected `.gemini/settings.json`. Check workspace trust before use. | Unverified | Unverified |
+| [OpenCode CLI](#opencode-cli-267-and-1196) | `opencode.json` or `opencode.jsonc` with an explicit release number | Unverified | [Optional context plugin](opencode-context.md) |
+| [Gemini CLI](gemini-registration.md) | `mcpServers.memrova` in the selected `.gemini/settings.json`. Check workspace trust before use. | Unverified | [Optional SessionStart](gemini-registration.md#optional-startup-context) |
 
 The `SessionStart` hook requests local context on startup and resume only, and checks the event's canonical working directory against the registered root. MCP launches in the agent's working directory and tool calls require that workspace to be configured in the local daemon. Startup hooks are omitted on Windows pending verification of its hook shell. Use MCP or the portable skill when hooks are unavailable.
 
@@ -60,7 +60,7 @@ memrova integrations verify --source opencode --harness-version 2.6.7 \
   --path "$OPENCODE_PROFILE_DIR" --root "$PWD" --home "$MEMROVA_HOME"
 ```
 
-The installer selects `opencode.json` if present, otherwise `opencode.jsonc` if present. A new profile gets `opencode.json`. It records the version and filename in its ownership file, backs up changed files, and preserves unrelated settings and JSONC comments. Both files are checked for a conflicting Memrova server before writing. Run `integrations uninstall` with the recorded version and the same paths to remove the owned MCP entry. This installer registers MCP only. The native MCP listing shows connection status, and Memrova's separate `verify` checks the tool inventory. Availability can also depend on OpenCode project or managed settings. Agent tool use and automatic context injection remain unverified.
+The installer selects `opencode.json` if present, otherwise `opencode.jsonc` if present. A new profile gets `opencode.json`. It records the version and filename in its ownership file, backs up changed files, and preserves unrelated settings and JSONC comments. Both files are checked for a conflicting Memrova server before writing. Run `integrations uninstall` with the recorded version and the same paths to remove the owned MCP entry. The default registers MCP only. [Optional model context](opencode-context.md) requires separate flags. The native MCP listing shows connection status, and Memrova's separate `verify` checks the tool inventory. Availability can also depend on OpenCode project or managed settings. Agent tool use remains unverified.
 
 On Linux x64, run the matching check with a built Memrova CLI, Bubblewrap, and the untouched archive from the corresponding official release. [OpenCode 2.6.7 release](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) · [OpenCode 1.19.6 release](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)
 

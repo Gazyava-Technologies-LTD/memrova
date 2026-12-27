@@ -71,7 +71,7 @@ const harnesses: readonly Harness[] = [
     documentation: 'https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/cli/commands.mdx#session', testedVersion: '2.6.7',
     evidence: {
       history: { status: 'limited', detail: 'Live read-only SQLite collection and JSON export import on 1.19.6 and 2.6.7 for supported local sessions.', reference: 'docs/opencode-live.md' },
-      plugins: { status: 'limited', detail: 'Native event probes only. The daemon reads persisted history independently.', reference: 'docs/opencode-live.md' },
+      plugins: { status: 'limited', detail: 'Optional model-scoped system context on 1.19.6 and 2.6.7. The history collector works separately.', reference: 'docs/opencode-context.md' },
       mcp: { status: 'verified', detail: 'Native 1.19.6 and 2.6.7 connect to the installed stdio server in isolated profiles. Tool inventory is verified through the Memrova probe.', reference: registration },
     },
   },
@@ -80,6 +80,7 @@ const harnesses: readonly Harness[] = [
     documentation: 'https://geminicli.com/docs/cli/session-management/', testedVersion: '0.74.1',
     evidence: {
       history: { status: 'limited', detail: 'Live collection from the selected 0.74.1 runtime directory and one-time session imports.', reference: 'docs/gemini-live.md' },
+      startupHook: { status: 'limited', detail: 'Optional SessionStart for 0.74.1 in a trusted workspace. Tested headless startup and resume with a local endpoint.', reference: 'docs/gemini-start-evidence.md' },
       mcp: { status: 'verified', detail: 'Native 0.74.1 connected in a trusted synthetic workspace and left the server disabled in an untrusted workspace.', reference: 'docs/gemini-registration.md' },
     },
   },

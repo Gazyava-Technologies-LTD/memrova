@@ -26,6 +26,8 @@ pnpm memrova server start --web
 
 В другом терминале владельца выполните `pnpm memrova projects add export` и `pnpm memrova server pair`. На каждом устройстве в отдельном каталоге данных запустите `pnpm memrova setup --name workstation`. Код одноразовый, действует пять минут. Для удалённого сервера нужен доверенный TLS, укажите `--url https://your-server.example`. На Linux требуется разблокированный Secret Service. Вне loopback сервис запускается с `--host 0.0.0.0 --cert FILE --key FILE`.
 
+Автоматическая передача контекста в [OpenCode](docs/opencode-context.md) и [Gemini CLI](docs/gemini-registration.md#optional-startup-context) включается отдельно. При этом агент может отправить текст своему провайдеру модели даже при `--local`.
+
 Для [сбора истории Gemini CLI](docs/gemini-live.md) передайте службе `--source gemini-cli --profile NAME --path /path/to/.gemini --harness-version 0.74.1`. Используйте корневой каталог профиля с файлом projects.json.
 
 Для [непрерывного сбора OpenCode](docs/opencode-live.md) добавьте службе `--source opencode --profile NAME --path DB --harness-version VERSION`. Поддержаны версии 1.19.6 и 2.6.7. Укажите файл SQLite выбранного профиля.

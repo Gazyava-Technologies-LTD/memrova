@@ -49,6 +49,8 @@ async function main() {
       project: str,
       source: str,
       'harness-version': str,
+      'startup-hook': { type: 'boolean' },
+      'context-model': str,
       path: str,
       profile: str,
       'profile-path': str,
@@ -95,7 +97,7 @@ async function main() {
         'daemon --project ID --root DIR [--local] --source gemini-cli --profile NAME --path DIR --harness-version 0.74.1 [--paused|--private]',
         'daemon --project ID --root DIR [--local] --source opencode --profile NAME --path DB --harness-version 1.19.6|2.6.7 [--paused|--private]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
-        'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION]',
+        'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION] [--startup-hook [--context-model PROVIDER/MODEL]]',
         'sync --project ID | queue --project ID',
         'sync-report server|device --home DIR --project ID',
         'sync-report compare SERVER A B [SERVER2 A2 B2]',
@@ -135,6 +137,8 @@ async function main() {
       home,
       cli: realpathSync(process.argv[1]),
       harnessVersion: v['harness-version'],
+      startupHook: v['startup-hook'],
+      contextModel: v['context-model'],
     })
   }
   if (cmd === 'export' && action === 'markdown') {
@@ -223,25 +227,40 @@ async function main() {
   if (cmd === 'daemon') return (await import('../daemon/index.js')).daemon(home, v)
   if (cmd === 'import') return (await import('../daemon/cache.js')).collect(home, v)
   if (cmd === 'hook') {
-    const event = JSON.parse(readFileSync(0, 'utf8'))
-    if (
-      event.hook_event_name !== 'SessionStart' ||
-      typeof event.cwd !== 'string' ||
-      realpathSync(event.cwd) !== root
-    )
-      return {}
-    const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_hook', {})
-    const context = packet.result
-    if (context && typeof context === 'object' && 'text' in context && context.text) {
-      const age = packet.local ? 'local only' : 'last pull ' + (packet.last_pull ?? 'unknown')
-      return {
-        hookSpecificOutput: {
-          hookEventName: 'SessionStart',
-          additionalContext: 'Memrova (' + age + ')\n' + context.text,
-        },
+    const gemini = v.source === 'gemini-cli'
+    const opencode = v.source === 'opencode'
+    try {
+      const event = JSON.parse(readFileSync(0, 'utf8'))
+      if (
+        event.hook_event_name !== (opencode ? 'OpenCodeRequest' : 'SessionStart') ||
+        (opencode && realpathSync(process.cwd()) !== root) ||
+        typeof event.cwd !== 'string' ||
+        realpathSync(event.cwd) !== root ||
+        (gemini &&
+          (!['startup', 'resume'].includes(event.source) ||
+            !event.session_id ||
+            process.env.GEMINI_SESSION_ID !== event.session_id ||
+            process.env.GEMINI_PROJECT_DIR !== event.cwd ||
+            realpathSync(process.cwd()) !== root))
+      )
+        return {}
+      const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_hook', {})
+      const context = packet.result
+      if (context && typeof context === 'object' && 'text' in context && context.text) {
+        const age = packet.local ? 'local only' : 'last pull ' + (packet.last_pull ?? 'unknown')
+        return {
+          hookSpecificOutput: {
+            hookEventName: 'SessionStart',
+            additionalContext: 'Memrova (' + age + ')\n' + context.text,
+          },
+        }
       }
+      return {}
+    } catch (error) {
+      // Gemini also consumes hook JSON on stderr on command failure.
+      if (gemini || opencode) return {}
+      throw error
     }
-    return {}
   }
   if (cmd === 'inspect-context') {
     if (args.length > 1 || v.branch || v.project)

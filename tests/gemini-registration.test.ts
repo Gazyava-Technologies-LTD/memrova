@@ -91,3 +91,75 @@ it('refuses an edited owned command and leaves policies intact during uninstall'
   expect(await register('uninstall', opts)).toMatchObject({ changed: true })
   expect(parse(await readFile(file, 'utf8'))).toEqual({ mcp: { excluded: ['memrova'] } })
 })
+
+it('merges an opt-in start hook and MCP in one JSONC edit and removes only owned entries', async () => {
+  const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
+  await mkdir(profilePath)
+  const before =
+    '{\r\n  "hooks":{"SessionStart":[\r\n  // Preserve this comment\r\n  {"matcher":"startup","hooks":[{"command":"foreign","type":"command"}]}]},\r\n  "other":true\r\n}\r\n'
+  await writeFile(file, before)
+  const plan = await register('plan', opts)
+  expect(plan.changes.map((x) => x.status)).toEqual(['add', 'add', 'unsupported'])
+  expect(await readFile(file, 'utf8')).toBe(before)
+  const applied = await register('apply', opts)
+  expect(applied).toMatchObject({ changed: true, registered: true })
+  const installed = await readFile(file, 'utf8')
+  const config = parse(installed)
+  expect(config.mcpServers.memrova.command).toBe(process.execPath)
+  expect(config.hooks.SessionStart).toHaveLength(2)
+  const ours = config.hooks.SessionStart.find(
+    (x: { hooks: { name?: string }[] }) => x.hooks[0]?.name === 'memrova',
+  )
+  expect(ours).toMatchObject({
+    matcher: '*',
+    hooks: [{ type: 'command', timeout: 5000, command: expect.stringContaining("'--source' 'gemini-cli'") }],
+  })
+  expect(await register('apply', opts)).toMatchObject({ changed: false })
+  const edit = (s: string) => s.replace('Preserve this comment', 'Later operator change')
+  await writeFile(file, edit(installed))
+  expect((await register('plan', options())).changes[1]?.status).toBe('present')
+  expect(await register('uninstall', options())).toMatchObject({ changed: true })
+  expect(await readFile(file, 'utf8')).toBe(edit(before))
+})
+
+it('upgrades an MCP-only profile, preserves policy and refuses an edited hook', async () => {
+  const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
+  await register('apply', options())
+  expect(await register('apply', opts)).toMatchObject({ changed: true })
+  const installed = await readFile(file, 'utf8')
+  const edited = installed.replace('5000', '2000')
+  await writeFile(file, edited)
+  await expect(register('uninstall', options())).rejects.toThrow(/edited/)
+  expect(await readFile(file, 'utf8')).toBe(edited)
+  await writeFile(file, installed.replace('{', '{"hooksConfig":{"enabled":false},'))
+  expect(await register('verify', options())).toMatchObject({ registered: false, verified: false })
+  await register('uninstall', options())
+  expect(parse(await readFile(file, 'utf8'))).toEqual({ hooksConfig: { enabled: false } })
+})
+
+it('does not enable disabled hooks, overwrite unmanaged hooks or assume compatibility', async () => {
+  const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
+  await expect(register('plan', { ...opts, harnessVersion: 'latest' })).rejects.toThrow(/0.74.1/)
+  await expect(register('plan', { ...opts, source: 'codex' })).rejects.toThrow()
+  await mkdir(profilePath)
+  for (const entry of [
+    { hooksConfig: { enabled: false } },
+    { hooksConfig: { disabled: ['memrova'] } },
+    { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'test', name: 'memrova' }] }] } },
+    { hooks: { SessionStart: 'other' } },
+  ]) {
+    const original = JSON.stringify(entry)
+    await writeFile(file, original)
+    await expect(register('apply', opts)).rejects.toThrow()
+    expect(await readFile(file, 'utf8')).toBe(original)
+    expect(await readdir(profilePath)).toEqual(['settings.json'])
+  }
+})
+
+it('returns a newly initialized Gemini profile to its initial absence of settings', async () => {
+  const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
+  await register('apply', opts)
+  expect((await register('plan', opts)).registered).toBe(true)
+  await register('uninstall', opts)
+  expect(await readdir(profilePath)).not.toContain('settings.json')
+})

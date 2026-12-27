@@ -57,11 +57,11 @@ function token(text: string, start: number, end: number, ...kinds: SyntaxKind[])
   }
 }
 
-const endOf = (node: Node) => node.offset + node.length
-const hasComment = (text: string, start: number, end: number) =>
+export const endOf = (node: Node) => node.offset + node.length
+export const hasComment = (text: string, start: number, end: number) =>
   token(text, start, end, SyntaxKind.LineCommentTrivia, SyntaxKind.BlockCommentTrivia) !== undefined
 
-function removeProperty(text: string, property: Node) {
+export function removeProperty(text: string, property: Node) {
   const parent = property.parent!
   const children = parent.children!
   const index = children.indexOf(property)

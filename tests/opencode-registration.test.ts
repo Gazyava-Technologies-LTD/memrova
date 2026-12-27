@@ -149,3 +149,86 @@ it('removes its own new file and retains comments added in an introduced contain
   expect(remaining).toContain('// Why this scope was chosen.')
   expect(parse(remaining)).toEqual({ mcp: { servers: {} } })
 })
+
+it('pins the optional system plugin to an explicit model and detects config changes', async () => {
+  const baseOpts = options('1.19.6')
+  const opts = { ...baseOpts, startupHook: true, contextModel: 'fixture/fixture' }
+  const file = join(profilePath, 'plugins', 'memrova.js')
+  const plan = await register('plan', opts)
+  expect(plan.changes[1]).toMatchObject({ feature: 'hook', path: file, status: 'add' })
+  expect(await readdir(base)).toEqual(['project'])
+  await register('apply', baseOpts)
+  expect(await register('apply', opts)).toMatchObject({ changed: true })
+  const expected = await readFile(file, 'utf8')
+  expect(expected).toContain('experimental.chat.system.transform')
+  expect(expected).toContain('fixture/fixture')
+  expect(expected).not.toContain('shell: true')
+  expect(await register('apply', opts)).toMatchObject({ changed: false })
+  expect((await register('plan', baseOpts)).changes[1]?.status).toBe('present')
+  await expect(register('apply', { ...opts, contextModel: 'different/model' })).rejects.toThrow(/model/)
+  const edited = expected + '// manual changes\n'
+  await writeFile(file, edited)
+  expect(await register('verify', baseOpts)).toMatchObject({ verified: false })
+  await expect(register('uninstall', baseOpts)).rejects.toThrow(/edited/)
+  expect(await readFile(file, 'utf8')).toBe(edited)
+  await writeFile(file, expected)
+  const foreign = join(profilePath, 'plugins', 'other.js')
+  await writeFile(foreign, '// another plugin')
+  await register('uninstall', baseOpts)
+  expect(await readdir(join(profilePath, 'plugins'))).toEqual(['other.js'])
+  expect(await readFile(foreign, 'utf8')).toBe('// another plugin')
+})
+
+it('rejects unsupported plugin versions, implicit models, links and unmanaged plugin paths', async () => {
+  const opts = { ...options('1.19.6'), startupHook: true, contextModel: 'fixture/fixture' }
+  for (const other of [
+    { harnessVersion: '2.7.0' },
+    { contextModel: undefined },
+    { contextModel: '*/*' },
+    { startupHook: false },
+  ]) {
+    await expect(register('plan', { ...opts, ...other })).rejects.toThrow()
+  }
+  await mkdir(profilePath)
+  const plugins = join(profilePath, 'plugins')
+  const { symlink } = await import('node:fs/promises')
+  await symlink(root, plugins, 'dir')
+  await expect(register('apply', opts)).rejects.toThrow(/directory/)
+  expect(await readdir(root)).toEqual([])
+  await rm(plugins)
+  await mkdir(plugins)
+  const file = join(plugins, 'memrova.js')
+  await writeFile(file, '// foreign')
+  await expect(register('apply', opts)).rejects.toThrow(/unmanaged/)
+  expect(await readFile(file, 'utf8')).toBe('// foreign')
+  expect(await readdir(profilePath)).toEqual(['plugins'])
+})
+
+it('manages the separate 2.6.7 server plugin while preserving foreign settings and plugin directories', async () => {
+  const opts = { ...options(), startupHook: true, contextModel: 'fixture/fixture' }
+  const dir = join(profilePath, 'plugins', 'memrova')
+  const file = join(dir, 'index.js')
+  const foreign = join(profilePath, 'plugins', 'foreign')
+  await mkdir(foreign, { recursive: true })
+  const settings = join(profilePath, 'opencode.jsonc')
+  const original = '{\n  // Retain provider settings\n  "plugins":["./plugins/foreign"],\n}\n'
+  await writeFile(settings, original)
+  const plan = await register('plan', opts)
+  expect(plan.changes[1]).toMatchObject({ feature: 'hook', path: file, status: 'add' })
+  expect(await register('apply', opts)).toMatchObject({ changed: true })
+  expect((await register('plan', options())).registered).toBe(true)
+  const plugin = await readFile(file, 'utf8')
+  expect(plugin).toContain("ctx.session.hook('context'")
+  expect(plugin).not.toContain('experimental.chat.system.transform')
+  expect(await register('apply', opts)).toMatchObject({ changed: false })
+  await writeFile(file, plugin + '// user text')
+  await expect(register('uninstall', options())).rejects.toThrow(/edited/)
+  await writeFile(file, plugin)
+  await register('uninstall', options())
+  expect(await readFile(settings, 'utf8')).toBe(original)
+  expect(await readdir(foreign)).toEqual([])
+  await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, 'package.json'), '{}')
+  await expect(register('apply', opts)).rejects.toThrow(/unmanaged/)
+})

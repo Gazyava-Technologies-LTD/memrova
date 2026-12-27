@@ -146,7 +146,18 @@ function readSession(data: Buffer, path: string) {
 }
 
 const toolParts = ['functionCall', 'functionResponse', 'executableCode', 'codeExecutionResult']
-const internalText = /<(?:session_context|hook_context|state_snapshot|intent_summary)\b/i
+const internalText =
+  /<(?:session_context|hook_context|state_snapshot|intent_summary)\b|&lt;memrova-(?:context|internal)\b/i
+
+// Headless 0.74.1 joins escaped SessionStart context and the real user
+// prompt in one part. Only recover text after a complete leading envelope.
+function originalPrompt(value: string) {
+  if (!value.startsWith('<hook_context>')) return value
+  const separator = '</hook_context>\n\n'
+  const end = value.indexOf(separator)
+  if (end < 0 || value.indexOf('<', 1) !== end) return ''
+  return value.slice(end + separator.length)
+}
 
 function visibleText(content: unknown, user: boolean, result: Report) {
   const visible: string[] = []
@@ -163,6 +174,7 @@ function visibleText(content: unknown, user: boolean, result: Report) {
       if (part.thought !== undefined && part.thought !== false) throw new Error('Invalid thought flag')
       value = text(part.text)
     }
+    if (user) value = originalPrompt(value)
     const trimmed = value.trimStart()
     if (user && trimmed.startsWith('Content from @')) {
       result.attachmentsSkipped++

@@ -161,3 +161,23 @@ it('fails closed on unknown Gemini operations even after a visible message', () 
   expect(load(jsonl(header(), first))).toMatchObject({ added: 1, stopped: null })
   expect(messages.map((row) => row.redacted_text)).toEqual(['Visible after retry'])
 })
+
+it('recovers the original headless prompt without recording injected or echoed hook context', () => {
+  const prefix =
+    '<hook_context>Memrova (local only)\n&lt;memrova-context id="synthetic"&gt;' +
+    marker +
+    '&lt;/memrova-context&gt;</hook_context>'
+  const result = load(
+    jsonl(
+      header(),
+      message('one', [{ text: prefix + '\n\nOriginal user question' }]),
+      message('two', [{ text: prefix + '\n\nHidden echo' }], 'gemini'),
+      message('three', prefix),
+      message('four', '<hook_context>' + marker + '\n\nBroken boundary'),
+      message('five', '&lt;memrova-context id="echo"&gt;' + marker + '&lt;/memrova-context&gt;', 'gemini'),
+    ),
+  )
+  expect(result.added).toBe(1)
+  expect(messages[0]?.redacted_text).toBe('Original user question')
+  expect(JSON.stringify(messages)).not.toContain(marker)
+})

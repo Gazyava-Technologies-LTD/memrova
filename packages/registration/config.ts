@@ -63,9 +63,17 @@ function formatted(value: Dictionary, original: string | undefined) {
   )
 }
 
-const shell = (arg: string) => "'" + arg.replaceAll("'", "'\"'\"'") + "'"
+export const shell = (arg: string) => "'" + arg.replaceAll("'", "'\"'\"'") + "'"
 export const mcpArgs = (state: State) => [state.cli, 'mcp', '--home', state.home]
-export const hookArgs = (state: State) => [state.cli, 'hook', '--home', state.home, '--root', state.root]
+export const hookArgs = (state: State) => [
+  state.cli,
+  'hook',
+  '--home',
+  state.home,
+  '--root',
+  state.root,
+  ...(state.source === 'gemini-cli' || state.source === 'opencode' ? ['--source', state.source] : []),
+]
 
 export async function inspectCodex(config: string | undefined) {
   const scratch = await mkdtemp(join(tmpdir(), 'memrova-codex-config-'))
