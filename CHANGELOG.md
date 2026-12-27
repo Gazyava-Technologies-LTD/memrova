@@ -22,4 +22,10 @@
 - Added expiring device sync requests with cursor checks in the panel, CLI, SDK and Telegram. Unused preconnections no longer delay server shutdown.
 - Added paginated graph search and traversal with current source checks in the panel and SDK.
 
+- Added a 30-day per-database storage history and five Linux process-crash checks.
+- Added native OpenCode and Gemini CLI MCP registration with reversible JSONC edits.
+- Added automatic recovery for completed Codex exec turns, including cited command records and a live local watcher test.
+- Added optional scheduled consolidation and grouped conflict and storage notifications.
+- Accelerated source validation and hybrid search on a 100,000-vector synthetic index.
+
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

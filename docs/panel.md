@@ -16,6 +16,10 @@ Search uses the selected workspace. **Why this result?** shows the ranking facto
 
 Use **Open source** to jump to the exact message. The panel looks up the conversation for citations that store only a message ID. A missing, disputed, or out-of-branch citation may be unavailable.
 
+## Track database size
+
+Open **Analytics** and select a project or the global database. The [storage chart and accessible table](storage-history.md) cover 30 UTC days. Each observation measures the SQLite file and its write-ahead log. A gap means that no measurement was recorded.
+
 ## Explore the knowledge graph
 
 Open **Knowledge graph** to browse the current workspace and branch. **Next nodes** and **Previous nodes** move through pages of 20 records, newest revisions first. Search matches record text or ID across the entire selected scope, including Cyrillic text. Filter by category or by an available incoming or outgoing relationship. The diagram supports category grouping, zoom and scrolling. **Table** lists the same records with relationship counts for the displayed links.

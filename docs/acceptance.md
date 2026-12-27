@@ -16,7 +16,7 @@ The current build is a private development alpha. It has no published release or
 | T12 | [Panel tests](panel.md) in Chromium cover RU/EN, navigation, focus, errors, offline, timeline, a paginated graph beyond 100 nodes with validated source links, themes, synchronized appearance in two isolated browser contexts, [30-day disk usage](storage-history.md), source export and backup operations. | Physical phone, full accessibility review and complete analytics. |
 | T13 | [Sign-in modes](client.md), [device sync commands](device-sync.md) and [notification tests](telegram-notifications.md) use synthetic signatures and a local transport replacement. | Live bot, Telegram WebView, all event types and multi-host device sync. |
 | T16 | [Lifecycle](lifecycle.md) exercises installation, upgrade, same-schema rollback and reinstall from local npm archives. | Schema-changing upgrades, login startup, ARM, macOS and Windows. |
-| T17 | [Benchmarks](validation.md) cover FTS, process startup, delivery, hybrid search and context. [Idle sampling](idle.md) reports service and server resource use. | Production distributions, constrained VPS hardware, WAN and a large semantic index. |
+| T17 | [Benchmarks](validation.md) cover FTS, process startup, delivery, [100,000-vector hybrid search](validation.md#hybrid-search-with-100000-vectors) and context. [Idle sampling](idle.md) reports service and server resource use. | Production distributions, constrained VPS hardware, WAN and a large learned embedding model. |
 
 ## Reproduce the core build
 

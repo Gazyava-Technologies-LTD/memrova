@@ -37,8 +37,10 @@ function hit(row: Record<string, SQLOutputValue>): Hit {
 
 // Both vector and lexical candidates are filtered in SQL before any cutoff.
 // Evidence must still resolve to an unambiguous original in this stream.
+// Without the reverse index SQLite can walk all sources for this stream
+// once per candidate using the (stream,source_id,entity_id) primary key.
 export const sourcesAvailable = `NOT EXISTS (
-  SELECT 1 FROM sync_sources s LEFT JOIN sync_heads e
+  SELECT 1 FROM sync_sources s INDEXED BY sync_references LEFT JOIN sync_heads e
     ON e.stream=s.stream AND e.entity_id=s.source_id
   LEFT JOIN sync_revisions latest ON latest.stream=e.stream AND latest.entity_id=e.entity_id
     AND latest.revision=e.revision
@@ -192,14 +194,18 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
         fallback = 'invalid local embedding'
       }
       if (embedding) {
+        // Start from this stream's active index and score its compatible
+        // vectors before fetching revision JSON. Apply the full visibility
+        // and evidence policy before the top-k cutoff, just as for FTS.
         const rows = db
           .prepare(
             `SELECT r.*,vec_distance_cosine(v.vector,?) distance
-          ${fromIndex} JOIN memory_vectors v ON v.key=i.key
-          WHERE ${visible} AND v.model=? AND v.dimension=? AND distance < 1
+          FROM memory_index i CROSS JOIN memory_vectors v ON v.key=i.key
+          CROSS JOIN sync_revisions r USING(stream,entity_id,revision)
+          WHERE i.stream=? AND ${visible} AND v.model=? AND v.dimension=? AND distance < 1
           ORDER BY distance, r.entity_id LIMIT ?`,
           )
-          .all(embedding, ...filters, model.model, model.dimension, pool)
+          .all(embedding, stream, ...filters, model.model, model.dimension, pool)
         if (rows.length) {
           merge(rows, 'vector')
           mode = 'hybrid'

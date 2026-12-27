@@ -92,6 +92,7 @@ function fixture() {
     )
   return {
     path,
+    line,
     meta,
     start,
     context,
@@ -248,11 +249,11 @@ it.each([
   'incomplete',
   'private',
   'tool-before-question',
+  'late-output',
 ] as const)('checks the complete command chain before recovery (%s)', (reason) => {
   const f = fixture()
   const metadata = { internal_chat_message_metadata_passthrough: { turn_id: 't1' } }
-  const line = (type: string, payload: object) =>
-    JSON.stringify({ type, timestamp: new Date().toISOString(), payload }) + '\n'
+  const { line } = f
   const call = line('response_item', {
     type: 'function_call',
     name: 'exec_command',
@@ -280,6 +281,14 @@ it.each([
     output: 'Synthetic path',
     ...metadata,
   })
+  const resultLine =
+    reason === 'late-output'
+      ? JSON.stringify({ ...JSON.parse(output), timestamp: '2100-01-01T00:00:00.000Z' }) + '\n'
+      : reason === 'incomplete'
+        ? ''
+        : reason === 'other-turn'
+          ? output.replace('t1', 't2')
+          : output
   const prefix = f.meta + f.start + f.context + (reason === 'tool-before-question' ? '' : f.user + f.userItem)
   writeFileSync(f.path, prefix + call)
   f.collect()
@@ -288,7 +297,7 @@ it.each([
   f.collect({ paused: reason === 'private' })
   appendFileSync(
     f.path,
-    (reason === 'incomplete' ? '' : reason === 'other-turn' ? output.replace('t1', 't2') : output) +
+    resultLine +
       (reason === 'tool-before-question' ? f.user + f.userItem : '') +
       f.agentItem +
       f.response +

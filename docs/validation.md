@@ -103,3 +103,26 @@ MEMROVA_SNAPSHOT=1 MEMROVA_MIXED=1 taskset --cpu-list 0,1 node --max-old-space-s
 On the same Linux x64 host the 1,799,237,632-byte message database produced a 1,789,825,507-byte archive including the global database. Creation through successful verification took 35.40 s. Restoration took 40.39 s. The independent journal operation is outside both intervals. Peak parent RSS during the whole benchmark was 211,604 KiB. All 1,000,000 messages survived and 20 exact results were returned for E9999.
 
 A separate `node tests/large-backup.mjs` run verified and restored an online 606,003,681-byte snapshot of a different 34,500-row synthetic corpus. A changed final byte blocked publication of the restore directory. An isolated Moto 5.1.12 emulator transferred a 299,176,567-byte snapshot in both directions, including duplicate handling and a corrupted-object rejection. See [the operating limits](operations.md#snapshot-compatibility-and-resource-use).
+
+## Hybrid search with 100,000 vectors
+
+Build the candidate, then run the test with two permitted logical CPUs on Linux. For a control, copy the same test file into a built checkout of `384bcb3` and use the same command with `timeout 40s` and a temporary directory. A timeout can leave the synthetic database in the chosen temporary directory.
+
+```sh
+pnpm build
+taskset --cpu-list 0,1 node tests/vector-scale.mjs
+```
+
+This is a local read benchmark. It populates the query tables, FTS triggers and vector store directly. Each of 100,000 decisions cites a distinct message revision. The first 10,000 sorted decisions are on another branch. The next 1,000 cite messages on that other branch. Both sets must stay out of the results. The test alternates groups of eight Russian queries with eight bilingual queries to exercise vector matches alone and fused FTS/vector results. Each query computes a new local embedding, checks sources and scope, and must return the five expected in-scope matches. Retrieval uses the offline 75-dimensional dictionary encoder `memrova-ru-en-concepts-v1`. This workload measures neither a general multilingual model nor sync throughput.
+
+On Linux x64 6.18.64, AMD EPYC 9V45, Node 24.22.3, SQLite 3.54.1 and sqlite-vec v0.1.9, the data file measured 168,054,784 bytes, including 30,000,000 bytes of vector payload. Decision bodies averaged 140.622 bytes. Local calls have no network round trip. OS caches were left intact.
+
+The control completed setup in 5.82 seconds but did not return its first query within the remaining time of the 40-second process limit (exit 124). SQLite selected the source primary key using only the stream prefix inside a correlated lookup and read revision JSON before vector scoring. The updated plan looks up evidence through `sync_references(stream,entity_id)` and joins compatible vectors in the active stream before reading revision JSON. All visibility and evidence predicates run before the result limit.
+
+| First query | 10 warmups total | Timed samples | p50 | p95 | Maximum |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 106.508 ms | 1,371.910 ms | 100 | 115.069 ms | 184.509 ms | 308.131 ms |
+
+All 111 calls completed and the timed p95 met the 500 ms target (exit 0). The setup used 5.93 seconds. The 1 vCPU / 512 MiB and 2 vCPU / 2 GiB VPS profiles remain untested. CPU affinity alone cannot establish those memory and storage limits.
+
+A separate `taskset --cpu-list 0` run on the same host also completed with exit 0. First query 113.623 ms, 10 warmups 1,437.589 ms, p50 152.100 ms, p95 219.920 ms, maximum 282.369 ms over 100 samples.
