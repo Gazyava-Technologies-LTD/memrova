@@ -186,12 +186,10 @@ export function ingest(
     .all(options.project, id)
   const same = known.some((prev) => prev.digest === digest)
   if (!same && accept(value) === false) return finish('excluded')
-  db.prepare('INSERT OR REPLACE INTO import_seen VALUES (?, ?, ?, ?)').run(
-    options.project,
-    id,
-    digest,
-    row.origin,
-  )
+  db.prepare(
+    `INSERT INTO import_seen VALUES (?, ?, ?, ?)
+    ON CONFLICT(project,id,origin) DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest`,
+  ).run(options.project, id, digest, row.origin)
   finish(same ? 'known' : known.length ? 'updated' : 'added')
   return id
 }

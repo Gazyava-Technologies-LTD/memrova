@@ -49,7 +49,7 @@ const jsonl = (...rows) => rows.map((row) => JSON.stringify(row) + '\n').join(''
 async function until(label, probe) {
   const end = Date.now() + 10_000
   for (;;) {
-    const result = probe()
+    const result = await probe()
     if (result) return result
     if (Date.now() >= end) throw new Error('Timed out waiting for ' + label)
     await setTimeout(100)
@@ -66,7 +66,7 @@ async function commandAt(cwd, ...args) {
 }
 const command = (...args) => commandAt(root, ...args)
 
-async function withDaemon(exercise) {
+async function withDaemon(exercise, extra = []) {
   const child = spawn(
     process.execPath,
     [
@@ -81,6 +81,7 @@ async function withDaemon(exercise) {
       'demo',
       '--branch',
       'main',
+      ...extra,
       ...common,
     ],
     { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -280,6 +281,20 @@ try {
   prepareOpenCode()
   append('before activation', 0, Date.now() - 60_000)
 
+  await assert.rejects(
+    command(
+      'daemon',
+      '--local',
+      '--project',
+      'demo',
+      '--sources',
+      config,
+      '--sources-sha256',
+      '0'.repeat(64),
+    ),
+    (error) => error.code === 2 && error.stdout === '' && !error.stderr.includes(base),
+  )
+  assert.ok(!existsSync(home))
   let baseline, checkpoint
   await withDaemon(async () => {
     assert.deepEqual(rows(), [])
@@ -288,6 +303,20 @@ try {
     await until('the four source messages and the Claude reply', () => rows().length === 5)
     await checkSearch('public one')
     await checkCollectors()
+    const sourceDb = new DatabaseSync(openCode)
+    try {
+      const changed = async (state) => {
+        const stats = (await command('collectors', '--local')).result.collectors
+        assert.equal(stats.find((row) => row.source === 'gemini-cli').state, 'ready')
+        return stats.find((row) => row.source === 'opencode').state === state
+      }
+      sourceDb.exec("INSERT INTO migration VALUES('99999999999999_drift')")
+      await until('isolated schema failure', () => changed('blocked'))
+      sourceDb.exec("DELETE FROM migration WHERE id='99999999999999_drift'")
+      await until('OpenCode recovery', () => changed('ready'))
+    } finally {
+      sourceDb.close()
+    }
     await assert.rejects(
       commandAt(foreign, 'collectors'),
       (error) => error.code === 1 && error.stdout === '' && !error.stderr.includes(base),
@@ -336,6 +365,18 @@ try {
       readCache((db) => db.prepare('SELECT count(*) n FROM outbox').get().n),
       0,
     )
+  })
+  await withDaemon(async () => {
+    const report = await command('collectors', '--local')
+    assert.equal(report.result.collectors.length, 4)
+    assert.ok(report.result.collectors.every((row) => row.state === 'suppressed' && !row.automatic))
+    append('private gap', 3)
+  }, ['--private'])
+  await withDaemon(async () => {
+    await checkCollectors()
+    assert.equal(rows().length, 9)
+    assert.equal((await command('search', 'private gap')).result.length, 0)
+    assert.deepEqual((await command('handoff', 'get')).result, [checkpoint])
   })
   console.log(
     'One Local Only daemon collected four sources, saved one Claude checkpoint and restarted without duplicates.',

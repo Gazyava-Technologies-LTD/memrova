@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  linkSync,
   mkdirSync,
+  realpathSync,
   mkdtempSync,
   renameSync,
   rmSync,
@@ -21,6 +23,7 @@ import { enqueueMessage, initializeCache } from '../packages/sync/index.js'
 
 const start = Date.parse('2026-04-04T10:00:00Z')
 const stream = 'project:demo'
+const nativeRoot = (root: string) => (process.platform === 'win32' ? root.toLowerCase() : root)
 const hash = (root: string) => createHash('sha256').update(root).digest('hex')
 const line = (record: unknown) => JSON.stringify(record) + '\n'
 const jsonl = (...records: unknown[]) => records.map(line).join('')
@@ -62,7 +65,7 @@ function reopen() {
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
   vi.setSystemTime(start)
-  temp = mkdtempSync(join(tmpdir(), 'memrova-gemini-live-'))
+  temp = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-gemini-live-')))
   options = { path: join(temp, '.gemini'), root: join(temp, 'project'), project: 'demo', profile: 'fixture' }
   chats = join(options.path, 'tmp', 'project', 'chats')
   transcript = join(chats, 'session-2026-04-04T10-00-12345678.jsonl')
@@ -70,9 +73,9 @@ beforeEach(() => {
   mkdirSync(options.root)
   writeFileSync(
     join(options.path, 'projects.json'),
-    JSON.stringify({ projects: { [options.root]: 'project' } }),
+    JSON.stringify({ projects: { [nativeRoot(options.root)]: 'project' } }),
   )
-  writeFileSync(join(chats, '..', '.project_root'), options.root)
+  writeFileSync(join(chats, '..', '.project_root'), nativeRoot(options.root))
   db = new DatabaseSync(join(temp, 'cache.db'))
   initializeCache(db)
 })
@@ -204,10 +207,10 @@ it('keeps the approved root and private state when the project path is replaced 
   const other = join(temp, 'foreign')
   renameSync(options.root, original)
   mkdirSync(other)
-  symlinkSync(other, options.root)
+  symlinkSync(other, options.root, process.platform === 'win32' ? 'junction' : 'dir')
   const registry = join(options.path, 'projects.json')
-  writeFileSync(registry, JSON.stringify({ projects: { [other]: 'project' } }))
-  writeFileSync(join(chats, '..', '.project_root'), other)
+  writeFileSync(registry, JSON.stringify({ projects: { [nativeRoot(other)]: 'project' } }))
+  writeFileSync(join(chats, '..', '.project_root'), nativeRoot(other))
   expect(scan()).toMatchObject({ added: 0, failed: 1 })
   next()
   writeFileSync(transcript, jsonl(header('outside', other), message('two', 'movedrootforeign')))
@@ -253,12 +256,13 @@ it('limits collection to the approved project and rejects links, oversize files 
   writeFileSync(join(chats, 'session-oversize.jsonl'), jsonl(header('oversize'), sentinel))
   truncateSync(join(chats, 'session-oversize.jsonl'), 64 * 1024 * 1024 + 1)
   writeFileSync(join(other, 'session.jsonl'), jsonl(header('symlink'), sentinel))
-  symlinkSync(join(other, 'session.jsonl'), join(chats, 'session-link.jsonl'))
+  const link = process.platform === 'win32' ? linkSync : symlinkSync
+  link(join(other, 'session.jsonl'), join(chats, 'session-link.jsonl'))
   writeFileSync(transcript, jsonl(header(), message('okay', 'scopedpublicanswer')))
   const owner = join(chats, '..', '.project_root')
   writeFileSync(owner, other)
   expect(scan()).toMatchObject({ added: 0, failed: 1 })
-  writeFileSync(owner, options.root)
+  writeFileSync(owner, nativeRoot(options.root))
   expect(scan({ excludedProjects: ['demo'] }).added).toBe(0)
   expect(scan({ excludedProfiles: ['fixture'] }).added).toBe(0)
   expect(scan({ excludedConversations: [header().sessionId] })).toMatchObject({ added: 0, outsideProject: 7 })
@@ -289,7 +293,7 @@ it('rolls back the queue on interruption and polls after the registry appears', 
     writeFileSync(transcript, jsonl(header(), message('new', 'repeatablepublic')))
     writeFileSync(
       join(options.path, 'projects.json'),
-      JSON.stringify({ projects: { [options.root]: 'project' } }),
+      JSON.stringify({ projects: { [nativeRoot(options.root)]: 'project' } }),
     )
     vi.advanceTimersByTime(100)
     expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ added: 0, failed: 1 }))

@@ -1,4 +1,13 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  chmodSync,
+  mkdirSync,
+  realpathSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, beforeEach, it, expect } from 'vitest'
@@ -8,7 +17,7 @@ import { tools } from '../packages/mcp/tools.js'
 
 let base: string, path: string, profile: string
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), 'memrova-sources-'))
+  base = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-sources-')))
   path = join(base, 'sources.json')
   profile = join(base, 'profile')
   mkdirSync(profile)
@@ -69,12 +78,16 @@ it('rejects changed, ambiguous or unsafe manifests and profile links', () => {
   writeFileSync(path, '\n', { flag: 'a' })
   expect(() => selections({ sources: path, 'sources-sha256': digest })).toThrow(/changed/)
   expect(() => selections({ 'sources-sha256': digest })).toThrow()
-  symlinkSync(path, path + '.link')
+  if (process.platform === 'win32') linkSync(path, path + '.link')
+  else symlinkSync(path, path + '.link')
   expect(() => readSources(path + '.link')).toThrow()
-  chmodSync(path, 0o666)
-  expect(() => readSources(path)).toThrow()
-  chmodSync(path, 0o600)
-  symlinkSync(profile, profile + '.link', 'dir')
+  rmSync(path + '.link')
+  if (process.getuid) {
+    chmodSync(path, 0o666)
+    expect(() => readSources(path)).toThrow()
+    chmodSync(path, 0o600)
+  }
+  symlinkSync(profile, profile + '.link', process.platform === 'win32' ? 'junction' : 'dir')
   save([{ ...first(), path: profile + '.link' }])
   expect(() => readSources(path)).toThrow()
   writeFileSync(path, ' '.repeat(65537))

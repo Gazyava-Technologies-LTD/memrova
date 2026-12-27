@@ -57,4 +57,4 @@ node tests/multi-source.mjs
 sh tests/devices-linux.sh
 ```
 
-The Linux CLI test uses four synthetic profiles, a source-linked Claude checkpoint, a stopped and restarted daemon, foreign-root refusal, and a nine-message index with no duplicate revisions. The [two-device test](live-device-check.md) exercises paired mode, a private interval and recovery from a temporary OpenCode schema mismatch while Gemini CLI keeps syncing.
+The Linux CLI test covers a mismatched file digest, four synthetic profiles, a source-linked Claude checkpoint, recovery from a blocked reader, suppression through restart, foreign-root refusal and nine messages with no duplicate revisions. The [two-device test](live-device-check.md) exercises paired mode, a private interval and recovery from a temporary OpenCode schema mismatch while Gemini CLI keeps syncing.

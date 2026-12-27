@@ -1,8 +1,17 @@
 import { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, renameSync, readFileSync } from 'node:fs'
+import {
+  realpathSync,
+  mkdtempSync,
+  mkdirSync,
+  rmSync,
+  writeFileSync,
+  symlinkSync,
+  renameSync,
+  readFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { afterEach, expect, it, describe } from 'vitest'
+import { afterEach, expect, it, describe, vi } from 'vitest'
 import { cache, sink } from '../apps/daemon/cache.js'
 import { searchMessages } from '../packages/database/messages.js'
 import { importExport } from '../packages/adapters/exports.js'
@@ -12,6 +21,7 @@ import { hash, type Accept } from '../packages/adapters/shared.js'
 const clean: (() => void)[] = []
 afterEach(() => {
   for (const close of clean.splice(0).reverse()) close()
+  vi.useRealTimers()
 })
 const stream = 'project:example'
 const start = Date.parse('2026-03-05T00:00:00Z')
@@ -19,7 +29,7 @@ for (const version of ['1.19.6', '2.6.7'] as const)
   describe('OpenCode ' + version, () => {
     const modern = version === '2.6.7'
     function fixture(local = false) {
-      const base = mkdtempSync(join(tmpdir(), 'memrova-live-'))
+      const base = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-live-')))
       const root = join(base, 'project'),
         path = join(base, 'opencode.db'),
         home = join(base, 'cache')
@@ -226,11 +236,58 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       renameSync(f.root, f.root + '-old')
       const foreign = join(f.base, 'other')
       mkdirSync(foreign)
-      symlinkSync(foreign, f.root, 'dir')
+      symlinkSync(foreign, f.root, process.platform === 'win32' ? 'junction' : 'dir')
       f.addSession('ses_new', foreign)
       f.add(1, 'ChangedRoot', { sessionID: 'ses_new' })
       expect(() => f.scan(start + 50)).toThrow()
       expect(f.rows()).toEqual([])
+    })
+
+    it('recovers turns written after first authorization when a busy reader cannot take its initial snapshot', () => {
+      const f = fixture()
+      f.add(1, 'Earlier', { time: start - 50 })
+      f.add(2, 'EqualBoundary', { time: start })
+      f.raw.exec('PRAGMA journal_mode=DELETE; BEGIN EXCLUSIVE')
+      try {
+        expect(() => f.scan(start)).toThrow(/locked|busy/)
+      } finally {
+        f.raw.exec('COMMIT')
+      }
+      f.add(3, 'WhileWaiting')
+      f.add(4, 'StillFuture', { time: start + 1000 })
+      f.restart()
+      expect(f.scan(start + 50).added).toBe(1)
+      expect(f.scan(start + 1200).added).toBe(0)
+      expect(f.rows()).toEqual(['WhileWaiting'])
+    })
+
+    it('checks long-running replies by ID without replaying newer history on each WAL update', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      f.add(1, 'DelayedAnswer', { assistant: true, partial: true })
+      for (let n = 2; n < 22; n++) f.add(n, 'Intervening' + n)
+      vi.setSystemTime(start + 10_000)
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ added: 20, partial: 1 })
+      f.add(22, 'LatestActivity', { time: start + 10_550 })
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ added: 1, known: 0, partial: 1 })
+      f.raw
+        .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_1'`)
+        .run(start + 11_001)
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ added: 1, known: 1, partial: 0 })
+      expect(f.search('DelayedAnswer')).toHaveLength(1)
+      expect(f.db().prepare('SELECT seq FROM messages WHERE redacted_text=?').get('DelayedAnswer')?.seq).toBe(
+        modern ? 1 : 0,
+      )
+      expect(
+        f.db().prepare('SELECT seq FROM messages WHERE redacted_text=?').get('LatestActivity')?.seq,
+      ).toBe(modern ? 22 : 21)
     })
 
     it('never backfills private or paused messages, even after an unavailable source and a later export', () => {

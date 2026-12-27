@@ -92,7 +92,8 @@ it('refuses an edited owned command and leaves policies intact during uninstall'
   expect(parse(await readFile(file, 'utf8'))).toEqual({ mcp: { excluded: ['memrova'] } })
 })
 
-it('merges an opt-in start hook and MCP in one JSONC edit and removes only owned entries', async () => {
+const linux = it.runIf(process.platform === 'linux')
+linux('merges an opt-in start hook and MCP in one JSONC edit and removes only owned entries', async () => {
   const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
   await mkdir(profilePath)
   const before =
@@ -122,7 +123,7 @@ it('merges an opt-in start hook and MCP in one JSONC edit and removes only owned
   expect(await readFile(file, 'utf8')).toBe(edit(before))
 })
 
-it('upgrades an MCP-only profile, preserves policy and refuses an edited hook', async () => {
+linux('upgrades an MCP-only profile, preserves policy and refuses an edited hook', async () => {
   const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
   await register('apply', options())
   expect(await register('apply', opts)).toMatchObject({ changed: true })
@@ -137,7 +138,7 @@ it('upgrades an MCP-only profile, preserves policy and refuses an edited hook', 
   expect(parse(await readFile(file, 'utf8'))).toEqual({ hooksConfig: { enabled: false } })
 })
 
-it('does not enable disabled hooks, overwrite unmanaged hooks or assume compatibility', async () => {
+linux('does not enable disabled hooks, overwrite unmanaged hooks or assume compatibility', async () => {
   const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
   await expect(register('plan', { ...opts, harnessVersion: 'latest' })).rejects.toThrow(/0.74.1/)
   await expect(register('plan', { ...opts, source: 'codex' })).rejects.toThrow()
@@ -156,10 +157,20 @@ it('does not enable disabled hooks, overwrite unmanaged hooks or assume compatib
   }
 })
 
-it('returns a newly initialized Gemini profile to its initial absence of settings', async () => {
+linux('returns a newly initialized Gemini profile to its initial absence of settings', async () => {
   const opts = { ...options(), startupHook: true, harnessVersion: '0.74.1' }
   await register('apply', opts)
   expect((await register('plan', opts)).registered).toBe(true)
   await register('uninstall', opts)
   expect(await readdir(profilePath)).not.toContain('settings.json')
 })
+
+it.runIf(process.platform !== 'linux')(
+  'keeps the optional command disabled on unverified platforms',
+  async () => {
+    await expect(
+      register('apply', { ...options(), startupHook: true, harnessVersion: '0.74.1' }),
+    ).rejects.toThrow(/Linux/)
+    expect(await readdir(profilePath)).toEqual([])
+  },
+)

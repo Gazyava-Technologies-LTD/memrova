@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   appendFileSync,
   mkdirSync,
+  realpathSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -40,7 +41,7 @@ const accept = (m: HistoryMessage) => {
 }
 
 beforeEach(() => {
-  tmp = mkdtempSync(join(tmpdir(), 'memrova-fixture-'))
+  tmp = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-fixture-')))
   root = join(tmp, 'repo')
   mkdirSync(root)
   path = join(tmp, 'history.jsonl')

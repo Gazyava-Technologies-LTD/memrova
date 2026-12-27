@@ -31,10 +31,23 @@ export interface OpenCodeOptions extends ImportOptions {
 }
 
 const maxBytes = 4 * 1024 * 1024
-type ScanState = { oldestPartial?: number; recentSince?: number }
-function partial(state: ScanState, totals: ProfileReport, time: number) {
-  totals.partial++
-  state.oldestPartial = Math.min(state.oldestPartial ?? time, time)
+type Pending = Map<string, Map<string, number>>
+type ScanState = {
+  recentSince?: number
+  previous?: Pending
+  pending: Pending
+}
+
+// Bound the fast path even when an abandoned response never completes.
+// Additional incomplete rows are picked up by the periodic full scan.
+function partial(state: ScanState, totals: ProfileReport, conversation: string, key: string, seq: number) {
+  if (++totals.partial > 256) return
+  let pending = state.pending.get(conversation)
+  if (!pending) {
+    pending = new Map()
+    state.pending.set(conversation, pending)
+  }
+  pending.set(key, seq)
 }
 
 function authorize(db: DatabaseSync, options: OpenCodeOptions, now: number) {
@@ -59,12 +72,11 @@ function authorize(db: DatabaseSync, options: OpenCodeOptions, now: number) {
   ) STRICT;`)
   // Commit permission boundaries before attempting to open a busy, missing
   // or not-yet-created profile. A private window survives a daemon restart.
+  let first = false
   atomic(db, () => {
-    db.prepare('INSERT OR IGNORE INTO import_oc_sources VALUES(?,?,?)').run(
-      source,
-      now,
-      lstatSync(options.path, { throwIfNoEntry: false }) ? 1 : 0,
-    )
+    first = !!db
+      .prepare('INSERT OR IGNORE INTO import_oc_sources VALUES(?,?,?)')
+      .run(source, now, lstatSync(options.path, { throwIfNoEntry: false }) ? 1 : 0).changes
     if (options.privateMode || options.paused)
       db.prepare(
         `INSERT OR IGNORE INTO import_oc_private
@@ -73,24 +85,27 @@ function authorize(db: DatabaseSync, options: OpenCodeOptions, now: number) {
     else db.prepare('UPDATE import_oc_private SET ended=? WHERE scope=? AND ended IS NULL').run(now, scope)
   })
   const permit = db.prepare('SELECT since,snapshot FROM import_oc_sources WHERE source=?').get(source)!
-  return { id: source, since: Number(permit.since), snapshot: !!permit.snapshot }
+  return { first, id: source, since: Number(permit.since), snapshot: !!permit.snapshot }
 }
 
 // If the database existed on first selection, timestamp alone is insufficient.
-// Remember any equal or future-dated IDs from the first consistent snapshot.
+// An immediate snapshot can exclude every existing ID. After a read failure,
+// honor the original time boundary and skip equal and still-future IDs.
 // Only the live path consumes this baseline. Explicit imports remain possible.
 function baseline(
   db: DatabaseSync,
   input: DatabaseSync,
   options: OpenCodeOptions,
   permit: ReturnType<typeof authorize>,
+  now: number,
 ) {
   if (permit.snapshot)
     atomic(db, () => {
       const table = options.harnessVersion === '2.6.7' ? 'session_message' : 'message'
       const remember = db.prepare('INSERT OR IGNORE INTO import_oc_existing VALUES(?,?)')
-      const rows = input.prepare(`SELECT session_id,id FROM ${table} WHERE time_created>=?`)
-      for (const row of rows.iterate(permit.since)) remember.run(permit.id, hash(row.session_id, row.id))
+      const rows = input.prepare(`SELECT session_id,id FROM ${table} WHERE time_created=? OR time_created>?`)
+      for (const row of rows.iterate(permit.since, permit.first ? permit.since : now))
+        remember.run(permit.id, hash(row.session_id, row.id))
       db.prepare('UPDATE import_oc_sources SET snapshot=0 WHERE source=?').run(permit.id)
     })
   return new Set(
@@ -154,9 +169,13 @@ function* read(
     WHERE parent_id IS NULL AND workspace_id IS NULL AND revert IS NULL
     ${modern ? 'AND fork_session_id IS NULL AND fork_boundary IS NULL' : ''}`)
   const table = modern ? 'session_message' : 'message'
-  const rows = source.prepare(`SELECT id,time_created,${modern ? 'type,seq,' : ''}
-   CASE WHEN length(cast(data AS blob))<=${maxBytes} THEN data END AS data FROM ${table}
-   WHERE session_id=? AND time_created>=? ORDER BY ${modern ? 'seq' : 'time_created,id'}`)
+  const fields = `SELECT id,time_created,${modern ? 'type,seq,' : ''}
+   CASE WHEN length(cast(data AS blob))<=${maxBytes} THEN data END AS data FROM ${table}`
+  const order = `ORDER BY ${modern ? 'seq' : 'time_created,id'}`
+  const rows = source.prepare(`${fields} WHERE session_id=? AND time_created>=? ${order}`)
+  const pendingRows = source.prepare(`${fields} WHERE session_id=? AND id IN (SELECT value FROM json_each(?))
+    AND time_created>=? AND time_created<? ${order}`)
+  const recent = Math.max(since, state.recentSince ?? 0)
   const previous = source.prepare(`SELECT count(*) n FROM ${table} WHERE session_id=? AND time_created<?`)
   const moved = modern
     ? source.prepare("SELECT 1 FROM session_message WHERE session_id=? AND type='location-switched' LIMIT 1")
@@ -174,19 +193,26 @@ function* read(
     if (moved?.get(s.id)) continue
     const conversation = s.id
     const privacy = !allowed(options, s.directory, conversation)
-    let index = modern ? 0 : Number(previous.get(conversation, since)?.n)
+    let index = modern ? 0 : Number(previous.get(conversation, recent)?.n)
+    const prior = state.previous?.get(conversation)
+    function* candidates() {
+      if (prior?.size)
+        yield* pendingRows.iterate(conversation, JSON.stringify([...prior.keys()]), since, recent)
+      yield* rows.iterate(conversation, recent)
+    }
     try {
-      for (const m of rows.iterate(conversation, since)) {
-        const seq = modern ? Number(m.seq) : index++
-        if (typeof m.id !== 'string' || !m.id || !Number.isSafeInteger(seq) || seq < 0) throw Error()
+      for (const m of candidates()) {
+        if (typeof m.id !== 'string' || !m.id) throw Error()
         const key = m.id
+        const seq = modern ? Number(m.seq) : Number(m.time_created) < recent ? prior?.get(key) : index++
+        if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) throw Error()
         if (existing.size && existing.has(hash(conversation, key))) continue
         if (privacy) {
           yield { denied: hash(hash('opencode', options.profile, conversation), key) }
           continue
         }
         if (Number(m.time_created) > now) {
-          partial(state, totals, Number(m.time_created))
+          partial(state, totals, conversation, key, seq)
           continue
         }
         if (!m.data || typeof m.data !== 'string') throw Error()
@@ -213,7 +239,7 @@ function* read(
         if (role === 'assistant') {
           if (data.error != null || data.finish === 'content-filter') continue
           if (time.completed == null) {
-            partial(state, totals, time.created)
+            partial(state, totals, conversation, key, seq)
             continue
           }
           if (!Number.isSafeInteger(time.completed) || Number(time.completed) < time.created) throw Error()
@@ -277,20 +303,25 @@ function* read(
 }
 
 export function scanOpenCode(db: DatabaseSync, options: OpenCodeOptions, accept: Accept, now = Date.now()) {
-  return scan(db, options, accept, now, {})
+  return scan(db, options, accept, now, { pending: new Map() })
 }
 
-function scan(db: DatabaseSync, options: OpenCodeOptions, accept: Accept, now: number, state: ScanState) {
-  const permit = authorize(db, options, now)
+function scan(
+  db: DatabaseSync,
+  options: OpenCodeOptions,
+  accept: Accept,
+  now: number,
+  state: ScanState,
+  permit = authorize(db, options, now),
+) {
   stamp(options.path)
   const source = new DatabaseSync(options.path, { readOnly: true, timeout: 0 })
   const totals: ProfileReport = { ...report(), files: 1, partial: 0, failed: 0, blocked: 0 }
   try {
     source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN')
     verify(source, options.harnessVersion)
-    const existing = baseline(db, source, options, permit)
-    const since = Math.max(permit.since, state.recentSince ?? 0)
-    const records = read(source, options, since, now, totals, existing, state)
+    const existing = baseline(db, source, options, permit, now)
+    const records = read(source, options, permit.since, now, totals, existing, state)
     let done = false
     while (!done) {
       const batch: { denied?: string; row?: SourceRecord }[] = []
@@ -329,7 +360,8 @@ export function watchOpenCode(
   intervalMs = 1500,
 ) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 100) throw new RangeError('Invalid poll interval')
-  authorize(db, options, Date.now())
+  let initial: ReturnType<typeof authorize> | undefined = authorize(db, options, Date.now())
+  let previous: Pending | undefined
   let last: string | undefined
   let failure: string | undefined
   let stopped = false
@@ -338,16 +370,23 @@ export function watchOpenCode(
   function run() {
     if (stopped) return
     try {
+      const permit = initial
+      initial = undefined
       const current = stamp(options.path)
       const now = Date.now()
       const reconcile = !last || now >= refresh
       if (current === last && !reconcile) return
       // Only revisit the tail and in-flight turns for frequent WAL events.
       // Reconcile edits and delayed inserts independently of ongoing traffic.
-      const state: ScanState = { recentSince: reconcile ? undefined : recentSince }
-      const totals = scan(db, options, accept, now, state)
+      const state: ScanState = {
+        recentSince: reconcile ? undefined : recentSince,
+        previous: reconcile ? undefined : previous,
+        pending: new Map(),
+      }
+      const totals = scan(db, options, accept, now, state, permit)
+      previous = state.pending
       if (reconcile) refresh = now + 60_000
-      recentSince = Math.min(now - 2000, state.oldestPartial ?? now)
+      recentSince = now - 2000
       last = current
       failure = undefined
       onReport(totals)
