@@ -72,6 +72,23 @@ it('only wakes for complete change frames for the active stream, including split
   expect(wake).toHaveBeenCalledTimes(2)
 })
 
+it('accepts a targeted sync wake only as a complete empty hint', async () => {
+  const wake = vi.fn()
+  const controller = new AbortController()
+  await readChanges(
+    response(
+      'event: sync\ndata: {"extra":1}\n\n',
+      'event: sync\r\n',
+      'data: {}\r\n\r\n',
+      'event: sync\ndata: {}',
+    ),
+    stream,
+    wake,
+    controller.signal,
+  )
+  expect(wake).toHaveBeenCalledOnce()
+})
+
 it('coalesces wakes, retains fallback polling and obeys Retry-After even during local writes', async () => {
   vi.useFakeTimers()
   const release = Promise.withResolvers<void>()

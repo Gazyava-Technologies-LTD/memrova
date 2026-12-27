@@ -57,7 +57,7 @@ Collection is opt-in. The server can read synchronized data. This system does no
 - `sync --project ID` runs one reconciliation. `queue --project ID` shows counts. A pending write is not a server receipt. Revocation blocks new server access and cannot erase a disconnected device.
 - No external AI billing, telemetry, Telegram polling or third-party backup transfer is enabled by default. [Security](SECURITY.md) · [Online backups, opt-in S3 transfer, recovery and export](docs/operations.md).
 
-[Consolidate existing duplicates](docs/consolidation.md) · [Web panel and themes](docs/panel.md) · [Telegram alerts](docs/telegram-notifications.md) · [Linux upgrade and rollback](docs/lifecycle.md)
+[Consolidate existing duplicates](docs/consolidation.md) · [Web panel and themes](docs/panel.md) · [Request device sync](docs/device-sync.md) · [Telegram alerts](docs/telegram-notifications.md) · [Linux upgrade and rollback](docs/lifecycle.md)
 
 ## Architecture and evidence
 

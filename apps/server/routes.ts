@@ -1,3 +1,4 @@
+import { syncRequests } from './sync-requests.js'
 import { messageRoutes } from './messages.js'
 import { analytics } from './analytics.js'
 import { openapi } from '../../packages/core/openapi.js'
@@ -53,6 +54,8 @@ export function routes(
   owner: (req: FastifyRequest) => void,
   notify: (stream: string) => void,
   limit: (ip: string) => void,
+  wake: (device: string) => void,
+  clock: () => number,
   mirror?: () => void,
 ) {
   const open = new Map<string, DatabaseSync>()
@@ -86,7 +89,15 @@ export function routes(
     const { stream } = target.parse(req.body)
     return write(stream, (db) => push(db, identity(req), req.body))
   })
-  app.get('/v1/sync/pull', async (req) => pull(database(target.parse(req.query).stream), req.query))
+  const commands = syncRequests(app, global, database, identity, owner, wake, clock)
+  app.get('/v1/sync/pull', async (req, reply) => {
+    const page = pull(database(target.parse(req.query).stream), req.query)
+    if (req.headers['x-memrova-sync-requests'] === '1') {
+      const request = commands.offer(identity(req), page)
+      if (request) reply.header('x-memrova-sync-request', request)
+    }
+    return page
+  })
   app.post('/v1/search', async (req) => {
     const { stream, ...scope } = searchRequest.parse(req.body)
     const db = database(stream)
@@ -207,4 +218,5 @@ export function routes(
       }
     })
   }
+  return commands
 }

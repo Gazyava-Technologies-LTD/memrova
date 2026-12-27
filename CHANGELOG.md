@@ -19,5 +19,6 @@
 - Synchronized owner appearance across signed-in panels with offline retries, contrast checks and explicit conflict resolution.
 - Added one-time import of OpenCode 2.6.7 session exports and checked Antigravity ACP access in an empty profile.
 - Added previewed consolidation of existing exact duplicates with source retention, stale-edit checks and atomic updates.
+- Added expiring device sync requests with cursor checks in the panel, CLI, SDK and Telegram. Unused preconnections no longer delay server shutdown.
 
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

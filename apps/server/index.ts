@@ -1,3 +1,4 @@
+import { drainPreconnections } from './drain.js'
 import { appearanceRoutes } from './appearance.js'
 import { backups } from './backups.js'
 import { onlineDirectory } from '../../packages/backup/online.js'
@@ -84,6 +85,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
         }
       : {}),
   }) as FastifyInstance
+  drainPreconnections(app)
   const paths = web ? panel(app) : new Set<string>()
   const browsers = new Map<string, { csrf: string; expires: number }>()
   let telegramBot: ReturnType<typeof bot> | undefined
@@ -172,7 +174,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
   })
   appearanceRoutes(app, db, owner)
   const requestBackup = backups(app, home, owner, backupDirectory, journal)
-  routes(
+  const commands = routes(
     app,
     home,
     db,
@@ -183,6 +185,11 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
         if (!res.write('event: change\ndata: ' + JSON.stringify({ stream }) + '\n\n')) res.end()
     },
     limit,
+    (id) => {
+      for (const [response, device] of streams)
+        if (id === device && !response.write('event: sync\ndata: {}\n\n')) response.end()
+    },
+    clock,
     mirror,
   )
   app.get('/health', async () => ({ ok: true }))
@@ -190,7 +197,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
     protocol,
     fts5: true,
     vectorVersion,
-    features: ['pairing', 'revoke', 'sync', 'context', 'search', 'events'],
+    features: ['pairing', 'revoke', 'sync', 'context', 'search', 'events', 'sync-requests'],
   }))
   async function authenticate(body: unknown) {
     const { password } = loginRequest.parse(body)
@@ -304,7 +311,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
   })
   if (telegram) {
     app.addHook('onListen', async () => {
-      telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup)
+      telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup, commands.telegram)
     })
     app.addHook('onClose', async () => telegramBot?.stop())
   }

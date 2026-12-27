@@ -86,7 +86,7 @@ async function main() {
         'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
         'admin backup start|status [--url URL]',
         'setup [--url URL] [--name NAME]',
-        'projects [add ID] | devices [revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
+        'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
@@ -401,12 +401,16 @@ async function main() {
   if (cmd === 'devices' || cmd === 'projects' || (cmd === 'server' && action === 'pair')) {
     const owner = await new Client(url).login(await password())
     if (cmd === 'server') return owner.issuePairing()
+    if (cmd === 'devices' && id && args.length === 2) {
+      if (action === 'sync') return owner.requestSync(id)
+      if (action === 'sync-status') return { request: await owner.getSyncRequest(id) }
+    }
     if (cmd === 'devices' && action === 'revoke' && id) return owner.revokeDevice(id)
     if (cmd === 'projects' && action === 'add' && id) return owner.createProject(id)
     if (!action) return cmd === 'devices' ? owner.listDevices() : owner.listProjects()
   }
   throw new RangeError(
-    'Usage: memrova status | migrate [IDs] | server setup|start|pair | setup | devices [revoke ID] | projects [add ID]',
+    'Usage: memrova status | migrate [IDs] | server setup|start|pair | setup | devices [sync|sync-status|revoke ID] | projects [add ID]',
   )
 }
 try {

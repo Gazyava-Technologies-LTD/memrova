@@ -156,6 +156,18 @@ try {
   assert.deepEqual(readdirSync(backupDirectory), files)
   assert.equal((await other.listProjects()).length, 2)
   rmSync(blobs, { recursive: true })
+  assert.equal((await other.requestSync(grant.id)).state, 'pending')
+  await other.saveAppearance({
+    revision: 0,
+    settings: {
+      theme: 'light',
+      accent: 'blue',
+      font: 'mono',
+      density: 'compact',
+      language: 'ru',
+      scale: 110,
+    },
+  })
   const finish = await onlineBackup(home, backupDirectory, journal, false)
   const previous = await Promise.all(
     streams.map(async (stream) => (await new Client(running.url, grant.token).pull({ stream })).events),
@@ -171,6 +183,8 @@ try {
     const fresh = new Client(running.url)
     await assert.rejects(new Client(running.url, grant.token).pull({ stream: 'global' }), { statusCode: 401 })
     const account = await fresh.login(secret)
+    assert.deepEqual(await account.getAppearance(), { revision: 0, settings: null })
+    assert.equal(await account.getSyncRequest(grant.id), null)
     return new Client(
       running.url,
       (await fresh.claim('new device', (await account.issuePairing()).code)).token,

@@ -8,7 +8,7 @@ import { device, deviceConfig } from './device.js'
 import { serve } from './ipc.js'
 import { watchProfile } from '../../packages/adapters/index.js'
 import { syncLoop, watchChanges } from './events.js'
-import { sync } from '../../packages/sync/index.js'
+import { syncWithRequests } from './requested-sync.js'
 import { indexPending } from '../../packages/search/index.js'
 import { currentBranch } from './actions.js'
 
@@ -77,7 +77,7 @@ export async function daemon(
       await client.request('/v1/bindings', binding)
       binding = undefined
     }
-    if (client) await sync(db, stream, client)
+    if (client) await syncWithRequests(db, stream, client)
     const branch = currentBranch(root, ws.branch)
     if (branch) indexPending(db, stream, { branch, device: ws.device })
   }

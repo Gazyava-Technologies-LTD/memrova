@@ -44,6 +44,7 @@ import {
 } from './api'
 import { AppearanceStatus, defaults, type AppearanceSync } from './appearance'
 import { CustomTheme } from './custom-theme'
+import { DeviceSync } from './device-sync'
 import { KnowledgeGraph } from './knowledge-graph'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
 import { RevisionComparison } from './timeline'
@@ -1326,6 +1327,7 @@ function Devices(p: Props) {
                       ? `${t('Revoked', 'Отозвано')} · ${date(item.revoked_at, t)}`
                       : t('Authorized · live status unknown', 'Доступ разрешён · текущий статус неизвестен')}
                   </small>
+                  {manage && !item.revoked_at && <DeviceSync id={item.id} call={p.call} t={t} online={p.online} />}
                 </div>
                 {manage && !item.revoked_at && (
                   <button className="button" onClick={() => setRevoke(item)}>

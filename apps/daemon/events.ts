@@ -56,6 +56,10 @@ export async function readChanges(
           onConnected = undefined
           continue
         }
+        if (/^event: sync\r?\ndata: \{\}$/.test(frame)) {
+          wake()
+          continue
+        }
         const match = /^event: ?change\r?\ndata: ?([^\r\n]+)$/.exec(frame)
         if (!match) continue
         let payload

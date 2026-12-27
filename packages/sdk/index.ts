@@ -1,3 +1,5 @@
+import { syncAck, syncStatus, requestId } from '../core/sync-request.js'
+export type { DeviceSyncStatus } from '../core/sync-request.js'
 import { appearanceResult, appearanceUpdate } from '../core/appearance.js'
 export type { Appearance, AppearanceResult } from '../core/appearance.js'
 import type { z } from 'zod'
@@ -177,6 +179,27 @@ export class Client {
   }
   getOpenApi() {
     return this.request<OpenApiDocument>('/v1/openapi.json')
+  }
+  getSyncRequest(id: string) {
+    return this.json(syncStatus.nullable(), '/v1/devices/' + encodeURIComponent(id) + '/sync')
+  }
+  requestSync(id: string) {
+    return this.json(syncStatus, '/v1/devices/' + encodeURIComponent(id) + '/sync', undefined, 'POST')
+  }
+  async pullForSync(input: Pull) {
+    const response = await this.send(
+      query('/v1/sync/pull', input),
+      undefined,
+      'GET',
+      { 'x-memrova-sync-requests': '1' },
+      AbortSignal.timeout(15000),
+    )
+    const page = pullResult.parse(await response.json())
+    const request = requestId.nullable().parse(response.headers.get('x-memrova-sync-request'))
+    return { page, request }
+  }
+  ackSync(input: z.input<typeof syncAck>) {
+    return this.json(http.okResult, '/v1/sync/ack', syncAck.parse(input))
   }
   push(body: Push) {
     return this.json(pushResult, '/v1/sync/push', body)

@@ -33,6 +33,7 @@ async function withBot(
     attempted: unknown[]
   }) => Promise<void>,
   sendMessage = async () => success(),
+  updates?: unknown[],
 ) {
   const home = mkdtempSync(join(tmpdir(), 'memrova-telegram-alerts-'))
   const password = randomUUID()
@@ -65,6 +66,7 @@ async function withBot(
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
       switch (input) {
         case 'https://api.telegram.org/bot' + config.token + '/getUpdates':
+          if (updates) return Response.json({ ok: true, result: updates.splice(0) })
           return new Promise((_, reject) => {
             init.signal?.addEventListener('abort', () => reject(new Error('synthetic polling cancelled')), {
               once: true,
@@ -267,3 +269,59 @@ it('keeps authentication and pairing available during an in-flight Bot API failu
     send,
   )
 }, 15_000)
+
+it('only queues an owner private sync request and reports actual device counts without names', async () => {
+  const updates: unknown[] = []
+  await withBot(
+    undefined,
+    async ({ app, password, now, attempted }) => {
+      const token = (await login(app, { password })).json().token
+      const pairing = await issuePairing(app, token)
+      const device = (await claim(app, pairing.json().code, 'Confidential workstation')).json()
+      const path = '/v1/devices/' + device.id + '/sync'
+      const status = async () =>
+        (
+          await app.inject({
+            method: 'GET',
+            url: path,
+            headers: { ...headers, authorization: 'Bearer ' + token },
+          })
+        ).json()
+      const m = {
+        date: Math.floor(now / 1000),
+        chat: { type: 'private', id: config.owner },
+        from: { id: config.owner },
+        text: '/sync',
+      }
+      updates.push(
+        { update_id: 1, message: { ...m, from: { id: 123 } } },
+        { update_id: 2, message: { ...m, chat: { ...m.chat, type: 'group' } } },
+        { update_id: 3, message: { ...m, date: m.date - 120 } },
+      )
+      await vi.advanceTimersByTimeAsync(500)
+      expect(await status()).toBe(null)
+      expect(attempted).toEqual([])
+      updates.push({ update_id: 4, message: m })
+      await vi.advanceTimersByTimeAsync(500)
+      const queued = await status()
+      expect(queued.state).toBe('pending')
+      const summary = delivered(
+        [
+          'Latest sync requests for authorized devices.',
+          'Waiting: 1',
+          'Acknowledged: 0',
+          'With rejected operations or conflicts: 0',
+          'Expired: 0',
+          'Use /sync_status to check again.',
+        ].join('\n'),
+      )
+      expect(attempted).toEqual([summary])
+      updates.push({ update_id: 5, message: { ...m, text: '/sync_status' } })
+      await vi.advanceTimersByTimeAsync(500)
+      expect(attempted).toEqual([summary, summary])
+      expect(await status()).toEqual(queued)
+    },
+    undefined,
+    updates,
+  )
+}, 15000)

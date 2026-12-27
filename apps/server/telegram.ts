@@ -57,6 +57,7 @@ export function replyTo(
   input: unknown,
   now: number,
   backup?: () => string,
+  sync?: (request: boolean) => string,
 ) {
   const parsed = update.safeParse(input)
   if (!parsed.success) return
@@ -69,6 +70,9 @@ export function replyTo(
       return config.url + '/#login=' + ticket(db, now, config)
     case '/mini':
       return config.mode === 'link' ? 'Use /login for a sign-in link.' : 'Open the Memrova Mini App.'
+    case '/sync':
+    case '/sync_status':
+      return sync?.(m.text === '/sync') ?? 'Sync unavailable. Check the server.'
     case '/backup':
       return backup?.() ?? 'Backup unavailable. Check the server.'
     case '/settings':
@@ -89,7 +93,13 @@ export function replyTo(
       return 'Command unavailable. No conversation text is shared.'
   }
 }
-export function bot(db: DatabaseSync, config: BotConfig, send = fetch, backup?: () => string) {
+export function bot(
+  db: DatabaseSync,
+  config: BotConfig,
+  send = fetch,
+  backup?: () => string,
+  sync?: (request: boolean) => string,
+) {
   const controller = new AbortController()
   let timer: NodeJS.Timeout | undefined,
     offset = 0
@@ -124,7 +134,7 @@ export function bot(db: DatabaseSync, config: BotConfig, send = fetch, backup?: 
       for (const entry of updates) {
         if (controller.signal.aborted) return
         offset = entry.update_id + 1
-        const text = replyTo(db, config, entry, Date.now(), backup)
+        const text = replyTo(db, config, entry, Date.now(), backup, sync)
         if (text) await sendMessage(text, text === 'Open the Memrova Mini App.')
       }
     } catch {

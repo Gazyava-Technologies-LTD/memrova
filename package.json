@@ -32,7 +32,7 @@
     "check": "pnpm typecheck && pnpm build && pnpm test && pnpm build:web && node tests/web-auth.mjs && node tests/web-modes.mjs && node tests/online-backup.mjs && node tests/autostart-cli.mjs",
     "build:web": "pnpm --filter @memrova/web build && node -e \"const fs=require('node:fs');fs.rmSync('dist/apps/web/dist',{recursive:true,force:true});fs.cpSync('apps/web/dist','dist/apps/web/dist',{recursive:true})\"",
     "benchmark": "node tests/scale.mjs",
-    "test:browser": "node tests/web-panel.mjs && node tests/web-appearance.mjs && node tests/site.mjs",
+    "test:browser": "node tests/web-panel.mjs && node tests/web-appearance.mjs && node tests/web-device-sync.mjs && node tests/site.mjs",
     "check:pack": "node tests/pack.mjs"
   },
   "dependencies": {

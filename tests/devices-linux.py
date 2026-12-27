@@ -8,6 +8,7 @@ import secrets
 import subprocess
 import time
 import pexpect
+from urllib.request import Request, urlopen
 
 assert os.environ.get("MEMROVA_DISPOSABLE_HOME") == os.environ["HOME"]
 base = Path.home()
@@ -134,6 +135,40 @@ try:
         time.sleep(0.25)
     else:
         raise RuntimeError("No handoff received")
+    def api(path, token=None, action="GET", body=None):
+        headers = {"x-memrova-protocol": "1"}
+        if token:
+            headers["authorization"] = "Bearer " + token
+        if body is not None:
+            headers["content-type"] = "application/json"
+        request = Request(url + path, headers=headers, method=action,
+                          data=json.dumps(body).encode() if body is not None else None)
+        with urlopen(request, timeout=5) as response:
+            return json.load(response)
+
+    owner = api("/v1/login", action="POST", body={"password": password})["token"]
+    devices = api("/v1/devices", owner)
+    assert len(devices) == 2
+    for index, device in enumerate(devices):
+        endpoint = "/v1/devices/" + device["id"] + "/sync"
+        queued = (interactive(server, ["devices", "sync", device["id"], "--url", url], password)
+                  if index == 0 else api(endpoint, owner, "POST"))
+        assert queued["state"] == "pending"
+        started = time.monotonic()
+        while time.monotonic() - started < 15:
+            reported = api(endpoint, owner)
+            if reported["state"] == "acknowledged":
+                assert reported["id"] == queued["id"]
+                assert reported["stream"] == "project:demo"
+                assert reported["rejected"] == reported["conflicts"] == 0
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Daemon did not acknowledge a sync request")
+        if index == 0:
+            check = interactive(server, ["devices", "sync-status", device["id"], "--url", url], password)
+            assert check["request"] == reported
+    print("Both CLI daemons acknowledged the active project at the server cursor.")
     if benchmark:
         subprocess.run(["node", "tests/device-latency.mjs", url, source], check=True, timeout=100)
     if os.environ.get("MEMROVA_IDLE") == "1":

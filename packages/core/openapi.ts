@@ -1,3 +1,4 @@
+import { syncAck, syncStatus } from './sync-request.js'
 import { appearanceResult, appearanceUpdate } from './appearance.js'
 import { z } from 'zod'
 import { claimSchema, grantSchema, protocol, version } from './protocol.js'
@@ -150,6 +151,37 @@ const routes: Route[] = [
     operationId: 'listDevices',
     auth: 'owner',
     response: http.devicesResult,
+  },
+  {
+    path: '/v1/devices/{id}/sync',
+    method: 'get',
+    operationId: 'getSyncRequest',
+    auth: 'owner',
+    params: http.deviceIdParams,
+    response: syncStatus.nullable(),
+    errors: [404],
+  },
+  {
+    path: '/v1/devices/{id}/sync',
+    method: 'post',
+    operationId: 'requestSync',
+    auth: 'owner',
+    params: http.deviceIdParams,
+    response: syncStatus,
+    errors: [404, 409],
+    description:
+      'Queue an immediate reconciliation of the active bound project. An outstanding request is reused for up to five minutes.',
+  },
+  {
+    path: '/v1/sync/ack',
+    method: 'post',
+    operationId: 'ackSync',
+    auth: 'device',
+    body: syncAck,
+    response: http.okResult,
+    errors: [404, 409],
+    description:
+      'Acknowledge the final committed page and report remaining rejected operations and conflicts.',
   },
   {
     path: '/v1/devices/{id}/revoke',
@@ -398,6 +430,17 @@ function describe(route: Route) {
   const headers = [
     ...(route.path === '/health' ? [] : [protocolHeader]),
     ...(route.ifMatch ? [revisionHeader] : []),
+    ...(route.operationId === 'pull'
+      ? [
+          {
+            name: 'x-memrova-sync-requests',
+            in: 'header',
+            required: false,
+            schema: { type: 'string', const: '1' },
+            description: 'Opt into device sync requests on the final page for an active bound project.',
+          },
+        ]
+      : []),
   ]
   const statuses = new Set(route.errors)
   if (route.body || route.query || route.params) statuses.add(400)
@@ -434,7 +477,16 @@ function describe(route: Route) {
             schema: schema(route.response, 'output'),
           },
         },
-        headers: route.cookie ? { 'Set-Cookie': { schema: { type: 'string' } } } : undefined,
+        headers: route.cookie
+          ? { 'Set-Cookie': { schema: { type: 'string' } } }
+          : route.operationId === 'pull'
+            ? {
+                'x-memrova-sync-request': {
+                  schema: { type: 'string', format: 'uuid' },
+                  description: 'Pending request ID for this device, when offered.',
+                },
+              }
+            : undefined,
       },
       ...Object.fromEntries(
         [...statuses].map((status) => [
