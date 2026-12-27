@@ -14,6 +14,7 @@ node -p "process.version+' '+process.release.lts+' ABI '+process.versions.module
 pnpm --version
 pnpm install --store-dir "$sandbox/store" --frozen-lockfile
 pnpm check
+node tests/crash-recovery.mjs
 node tests/sdk-example.mjs
 npm run check:pack
 npm pack --silent
