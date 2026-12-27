@@ -96,6 +96,7 @@ async function main() {
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION]',
         'sync --project ID | queue --project ID',
         'sync-report server|device --home DIR --project ID',
+        'sync-report compare SERVER A B [SERVER2 A2 B2]',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
         'memory consolidate preview|apply --home DIR --project ID [--after ID] [--confirmation HASH]',
         'inspect-context [ID] [--root DIR] [--local]',
@@ -240,6 +241,13 @@ async function main() {
       id: action,
       local: v.local,
     })
+  }
+  if (cmd === 'sync-report' && action === 'compare') {
+    if (v.home || v.project || v.local)
+      throw new RangeError('Provide only the saved sync reports for comparison')
+    const result = (await import('../../packages/sync/compare.js')).compareFiles(args.slice(1))
+    if (!result.clean) process.exitCode = 5
+    return result
   }
   if (cmd === 'sync-report') {
     if (!v.home || !v.project || v.local || args.length !== 1 || (action !== 'device' && action !== 'server'))

@@ -402,6 +402,34 @@ async function reconcile(writer, reader, owner, source) {
         '--json',
       ]),
     )
+  let previous = []
+  async function compareSaved(values, expectedCode, prior = []) {
+    const paths = values.map((value) => {
+      const path = join(HOME, randomUUID() + '.json')
+      writeFileSync(path, JSON.stringify(value), { mode: 0o600 })
+      return path
+    })
+    let stdout
+    try {
+      stdout = await run(process.execPath, [
+        '/work/dist/apps/cli/index.js',
+        'sync-report',
+        'compare',
+        ...prior,
+        ...paths,
+        '--json',
+      ])
+      assert.equal(expectedCode, 0)
+    } catch (error) {
+      assert.equal(error.code, expectedCode)
+      stdout = error.stdout
+    }
+    const result = JSON.parse(stdout)
+    assert.equal(result.clean, expectedCode === 0)
+    assert.equal(result.repeat_unchanged, prior.length ? true : null)
+    assert(!stdout.includes(values[0].state.sha256))
+    return { result, paths }
+  }
   async function compareReports(unresolved) {
     const [remote, clientA, clientB] = await Promise.all([
       report('server', storage),
@@ -413,6 +441,9 @@ async function reconcile(writer, reader, owner, source) {
       assert.deepEqual(local.state, remote.state)
       assert.deepEqual(local.queue, { pending: 0, rejected: 0 })
     }
+    const { paths, result } = await compareSaved([remote, clientA, clientB], unresolved ? 5 : 0, previous)
+    assert(result.rounds.every((round) => round.states_match && round.unresolved === unresolved))
+    if (!unresolved) previous = paths
     return remote.state
   }
   const uploadA = () => sync(first, stream, writer)
@@ -437,6 +468,12 @@ async function reconcile(writer, reader, owner, source) {
   const whileOffline = await report('device', home)
   assert.equal(whileOffline.queue.pending, 2)
   assert.notEqual(whileOffline.state.sha256, (await report('server', storage)).state.sha256)
+  const offlineCheck = await compareSaved(
+    [await report('server', storage), await report('device', join(HOME, 'deviceA')), whileOffline],
+    5,
+  )
+  assert.equal(offlineCheck.result.rounds[0].devices[1].pending, 2)
+  assert.equal(offlineCheck.result.rounds[0].states_match, false)
   await reconnect(portB)
   assert.equal((await uploadB()).conflicts, 1)
   assert.equal((await uploadA()).conflicts, 1)

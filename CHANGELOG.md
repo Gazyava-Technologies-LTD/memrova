@@ -27,5 +27,6 @@
 - Added automatic recovery for completed Codex exec turns, including cited command records and a live local watcher test.
 - Added optional scheduled consolidation and grouped conflict and storage notifications.
 - Accelerated source validation and hybrid search on a 100,000-vector synthetic index.
+- Added offline comparison of three sync reports, with optional repeat verification and separate queue diagnostics.
 
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

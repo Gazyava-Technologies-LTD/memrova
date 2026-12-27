@@ -23,3 +23,28 @@ The v1 digest includes project stream, server epoch, all retained revisions in s
 The output includes counts and one SHA-256 digest. It omits text, individual identifiers, credentials and cursor secrets. Treat reports as private diagnostics. The server has no device queue, so its `queue` field is null. A pending local operation has no server revision yet and is counted separately. Unknown projects and devices without a completed pull cannot produce a comparable report. Local Only storage has no paired counterpart.
 
 The report compares synchronized history. It cannot certify completeness of original chat ingestion, derived search indexes, the contents of Git checkouts or the behavior of a model. The [native transport test](registration.md#native-client-transport-check) runs this command during a loopback TCP interruption, after reconciliation, after conflict resolution and after another sync. A full multi-host run still needs independent machines and authorized live clients.
+
+## Compare three saved reports
+
+Capture the JSON on each host with a private file mode, then put the files together in a protected directory on one computer. Use a fresh name for each capture. For example, on device A run `umask 077` before redirecting the device command above to `a.json`. Use the corresponding device home on B and the server home for the server command. The reader works offline and needs no Memrova home.
+
+```sh
+memrova sync-report compare server.json a.json b.json --json
+```
+
+The device entries follow the input order. Each result shows whether its state equals the server's state, the number of open conflicts, and pending and rejected operations. A matching state can coexist with an unsent local change. The comparison prints no digests, paths or source text.
+
+For T03, after resolving conflicts and draining the queues, keep the first set, synchronize again without new writes and capture a second set in the same order.
+
+```sh
+memrova sync-report compare server.json a.json b.json \
+  server-repeat.json a-repeat.json b-repeat.json --json
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All reported states agree, neither queue has pending or rejected operations and there are no unresolved conflicts. With two sets, the second is also unchanged. |
+| 5 | At least one condition failed. Inspect `rounds` and `repeat_unchanged`. A single set has no repeat measurement. |
+| 2 | Invalid arguments or input. Provide distinct regular files containing v1 JSON reports, each at most 4 KiB. |
+
+The comparison rejects reusing the same file or a hard link. It cannot authenticate reports, determine when they were produced or prove they came from different computers. Two copies of the same data can be identical. Always verify the origin of the captures and the independent changes described above. A clean comparison alone cannot establish T03 or certify model behavior.
