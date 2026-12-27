@@ -1,0 +1,68 @@
+.storage-chart {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+}
+.storage-chart-plot {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.25rem 0.5rem;
+  font-variant-numeric: tabular-nums;
+}
+.storage-chart-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+.storage-chart-bars {
+  display: grid;
+  align-items: end;
+  gap: clamp(1px, 0.3vw, 4px);
+  height: 7rem;
+  border-bottom: 1px solid var(--muted);
+}
+.storage-chart-bar {
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+}
+.storage-chart-gap {
+  height: 5px;
+  border-top: 1px dashed var(--muted);
+}
+.storage-chart-dates {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
+}
+.storage-chart summary {
+  cursor: pointer;
+  width: fit-content;
+}
+.storage-chart table {
+  width: 100%;
+  margin-top: 0.5rem;
+  border-collapse: collapse;
+}
+.storage-chart caption,
+.storage-chart th,
+.storage-chart td {
+  padding: 0.25rem 0;
+  text-align: start;
+}
+.storage-chart :is(th, td):last-child {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.storage-chart tbody th {
+  font-weight: normal;
+}
+@media (forced-colors: active) {
+  .storage-chart-bar {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

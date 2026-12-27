@@ -48,6 +48,7 @@ import { CustomTheme } from './custom-theme'
 import { DeviceSync } from './device-sync'
 import { KnowledgeGraph } from './knowledge-graph'
 import { Empty, ErrorState, Layer, type SettingsValue, type Translate } from './main'
+import { StorageChart } from './storage-chart'
 import { RevisionComparison } from './timeline'
 
 export type View =
@@ -2190,10 +2191,12 @@ function AnalyticsView(p: Props) {
                 value.context.estimated_tokens,
               )}
             </Card>
-            <Card title={t('Usage and storage', 'Расход и хранилище')}>
+            <Card title={t('Usage', 'Расход')}>
               {row(t('Provider token usage', 'Расход токенов поставщика'), value.usage.provider_tokens)}
               {row(t('Cost', 'Стоимость'), value.usage.cost)}
-              {row(t('Disk usage over time', 'История использования диска'), value.usage.storage_history)}
+            </Card>
+            <Card title={t('Database size over time', 'Размер базы данных по дням')}>
+              <StorageChart t={t} points={value.usage.storage_history} />
             </Card>
           </>
         )}

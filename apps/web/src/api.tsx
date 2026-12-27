@@ -115,7 +115,11 @@ export type Analytics = {
   models: Analytics['sources']
   activity: (Source & { day: string; messages: number })[]
   context: { prepared: number; sent: number; acknowledged: number; estimated_tokens: number | null }
-  usage: { provider_tokens: null; cost: null; storage_history: null }
+  usage: {
+    provider_tokens: null
+    cost: null
+    storage_history: { day: string; bytes: number | null }[] | null
+  }
 }
 export type Packet = {
   context_id: string

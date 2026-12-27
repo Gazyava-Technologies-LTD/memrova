@@ -167,6 +167,9 @@ export const deletionResult = streamRequest.extend({
   rebuilt: z.array(idSchema).default([]),
 })
 
+export const storageHistoryDays = 30
+const storageHistoryPoint = z.strictObject({ day: z.iso.date(), bytes: count.nullable() })
+export type StorageHistoryPoint = z.infer<typeof storageHistoryPoint>
 export const analyticsResult = z.strictObject({
   totals: z.strictObject({
     messages: count,
@@ -191,7 +194,11 @@ export const analyticsResult = z.strictObject({
     acknowledged: count,
     estimated_tokens: count.nullable(),
   }),
-  usage: z.strictObject({ provider_tokens: z.null(), cost: z.null(), storage_history: z.null() }),
+  usage: z.strictObject({
+    provider_tokens: z.null(),
+    cost: z.null(),
+    storage_history: z.array(storageHistoryPoint).length(storageHistoryDays).nullable(),
+  }),
 })
 export const errorResult = z.strictObject({
   code: z.string(),

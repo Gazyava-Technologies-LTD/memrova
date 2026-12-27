@@ -2,6 +2,7 @@ import { syncRequests } from './sync-requests.js'
 import { messageRoutes } from './messages.js'
 import { graphRoutes } from './graph.js'
 import { analytics } from './analytics.js'
+import { storageHistory } from './storage-history.js'
 import { openapi } from '../../packages/core/openapi.js'
 import {
   confirmDeletionRequest,
@@ -60,6 +61,8 @@ export function routes(
   mirror?: () => void,
 ) {
   const open = new Map<string, DatabaseSync>()
+  const diskHistory = storageHistory()
+  app.addHook('preClose', () => diskHistory.close())
   app.addHook('onClose', async () => {
     for (const db of open.values()) db.close()
   })
@@ -77,14 +80,17 @@ export function routes(
   function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
     const { bavail, bsize } = statfsSync(home)
     if (bavail * bsize < 16 * 1024 * 1024) throw new SyncError(503, 'storage_reserve')
-    const result = fn(database(stream))
+    const db = database(stream)
+    const result = fn(db)
+    void diskHistory.observe(db, clock())
     notify(stream)
     return result
   }
   app.get('/v1/analytics', async (req) => {
     owner(req)
     const { stream } = streamRequest.parse(req.query)
-    return analytics(database(stream), stream)
+    const db = database(stream)
+    return analytics(db, stream, await diskHistory.observe(db, clock()))
   })
   app.get('/v1/openapi.json', async () => openapi())
   app.post('/v1/sync/push', async (req) => {

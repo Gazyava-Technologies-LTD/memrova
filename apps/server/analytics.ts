@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
+import type { StorageHistoryPoint } from '../../packages/core/http.js'
 
-export function analytics(db: DatabaseSync, stream: string) {
+export function analytics(db: DatabaseSync, stream: string, storage: StorageHistoryPoint[] | null = null) {
   const totals = db
     .prepare(
       `SELECT count(*) messages, count(DISTINCT conversation_id) conversations,
@@ -37,6 +38,6 @@ export function analytics(db: DatabaseSync, stream: string) {
     models: breakdown.all('$.model', '$.model', stream),
     activity,
     context,
-    usage: { provider_tokens: null, cost: null, storage_history: null },
+    usage: { provider_tokens: null, cost: null, storage_history: storage },
   }
 }
