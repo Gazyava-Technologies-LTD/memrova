@@ -6,7 +6,7 @@ import { realpathSync } from 'node:fs'
 import { cache, scope, options, sink } from './cache.js'
 import { device, deviceConfig } from './device.js'
 import { serve } from './ipc.js'
-import { watchProfile, type ProfileReport } from '../../packages/adapters/index.js'
+import { watchProfile, type WatchReport } from '../../packages/adapters/index.js'
 import { watchGeminiProfile } from '../../packages/adapters/gemini-live.js'
 import { watchOpenCode, openCodeVersion } from '../../packages/adapters/opencode-live.js'
 import { syncLoop, watchChanges } from './events.js'
@@ -104,7 +104,11 @@ export async function daemon(home: string, args: DaemonArgs) {
         automatic && (source === 'claude-code' || source === 'codex')
           ? recoveryQueue(db, ws, input.profile, store, source)
           : undefined
-      const onReport = (report: ProfileReport | { unavailable: true }) => {
+      const onReport = (report: WatchReport) => {
+        if ('scanning' in report) {
+          status.state = ws.private || ws.paused ? 'suppressed' : 'scanning'
+          return
+        }
         status.last_scan = new Date().toISOString()
         status.state =
           ws.private || ws.paused
@@ -116,11 +120,9 @@ export async function daemon(home: string, args: DaemonArgs) {
                 : report.partial
                   ? 'partial'
                   : 'ready'
-        if (!('unavailable' in report)) {
-          status.added += report.added
-          status.updated += report.updated
-          if (report.added || report.updated) wake()
-        }
+        status.added += report.added ?? 0
+        status.updated += report.updated ?? 0
+        if (report.added || report.updated) wake()
         if (queue && !('unavailable' in report)) {
           const recovery = queue.flush()
           if (recovery.queued) wake()

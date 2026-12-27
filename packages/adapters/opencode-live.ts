@@ -16,7 +16,7 @@ import {
   type ImportOptions,
   type SourceRecord,
 } from './shared.js'
-import type { ProfileReport } from './profile.js'
+import type { ProfileReport, WatchReport } from './profile.js'
 
 const migrations = {
   '1.19.6': '20260622202450_simplify_session_input',
@@ -184,7 +184,10 @@ function* read(
     CASE WHEN length(cast(data AS blob))<=${maxBytes} THEN data END AS data
     FROM ${modern ? 'session_part' : 'part'} WHERE message_id=? ORDER BY ${modern ? 'ordinal' : 'id'} LIMIT 2049`)
   const root = realpathSync(options.root)
+  // Give skipped rows and sessions a budget as well as accepted messages.
+  let inspected = 0
   for (const s of sessions.iterate()) {
+    if (++inspected % 128 === 0) yield undefined
     if (typeof s.directory !== 'string' || !inRoot(root, s.directory)) continue
     if (s.version !== options.harnessVersion || typeof s.id !== 'string' || !s.id || !s.project_id) {
       totals.blocked++
@@ -202,6 +205,7 @@ function* read(
     }
     try {
       for (const m of candidates()) {
+        if (++inspected % 128 === 0) yield undefined
         if (typeof m.id !== 'string' || !m.id) throw Error()
         const key = m.id
         const seq = modern ? Number(m.seq) : Number(m.time_created) < recent ? prior?.get(key) : index++
@@ -303,34 +307,49 @@ function* read(
 }
 
 export function scanOpenCode(db: DatabaseSync, options: OpenCodeOptions, accept: Accept, now = Date.now()) {
-  return scan(db, options, accept, now, { pending: new Map() })
+  const totals = newReport()
+  const scan = batches(db, options, accept, now, { pending: new Map() }, totals)
+  while (!scan.next().done) {
+    // The explicit single scan API drains the same iterator synchronously.
+  }
+  return totals
 }
 
-function scan(
+function newReport(): ProfileReport {
+  return { ...report(), files: 1, partial: 0, failed: 0, blocked: 0 }
+}
+
+// Keep one consistent read snapshot. Only the source transaction may span
+// yields. Cache writes and their ledger entries commit together before each yield.
+function* batches(
   db: DatabaseSync,
   options: OpenCodeOptions,
   accept: Accept,
   now: number,
   state: ScanState,
+  totals: ProfileReport,
   permit = authorize(db, options, now),
 ) {
   stamp(options.path)
   const source = new DatabaseSync(options.path, { readOnly: true, timeout: 0 })
-  const totals: ProfileReport = { ...report(), files: 1, partial: 0, failed: 0, blocked: 0 }
+  let records: ReturnType<typeof read> | undefined
   try {
     source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN')
     verify(source, options.harnessVersion)
     const existing = baseline(db, source, options, permit, now)
-    const records = read(source, options, permit.since, now, totals, existing, state)
+    records = read(source, options, permit.since, now, totals, existing, state)
     let done = false
     while (!done) {
       const batch: { denied?: string; row?: SourceRecord }[] = []
-      for (let i = 0; i < 128; i++) {
+      let bytes = 0
+      while (batch.length < 64 && bytes < maxBytes) {
         const item = records.next()
         if (item.done) {
           done = true
           break
         }
+        if (!item.value) break
+        if (item.value.row) bytes += Buffer.byteLength(item.value.row.text)
         batch.push(item.value)
       }
       if (batch.length)
@@ -345,10 +364,17 @@ function scan(
             } else if (entry.row) ingest(db, options, entry.row, totals, accept)
           }
         })
+      if (!done) {
+        yield
+        if (realpathSync(options.root) !== options.root) throw Error('Project root changed during scan')
+      }
     }
-    return totals
   } finally {
-    source.close()
+    try {
+      records?.return()
+    } finally {
+      source.close()
+    }
   }
 }
 
@@ -356,7 +382,7 @@ export function watchOpenCode(
   db: DatabaseSync,
   options: OpenCodeOptions,
   accept: Accept,
-  onReport: (r: ProfileReport | { unavailable: true }) => void,
+  onReport: (r: WatchReport) => void,
   intervalMs = 1500,
 ) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 100) throw new RangeError('Invalid poll interval')
@@ -367,8 +393,30 @@ export function watchOpenCode(
   let stopped = false
   let refresh = 0
   let recentSince: number | undefined
+  let active: ReturnType<typeof batches> | undefined
+  let next: NodeJS.Immediate | undefined
+  let requested = false
+  function fail(error: unknown, added = 0, updated = 0) {
+    active?.return()
+    active = undefined
+    requested = false
+    last = undefined
+    const reason = error instanceof UnsupportedLayout ? 'unknown_format' : 'unavailable'
+    if (failure !== reason || added || updated)
+      onReport(
+        reason === 'unknown_format'
+          ? { ...newReport(), blocked: 1, stopped: 'unknown_format' }
+          : { unavailable: true, ...(added || updated ? { added, updated } : {}) },
+      )
+    failure = reason
+  }
+
   function run() {
     if (stopped) return
+    if (active) {
+      requested = true
+      return
+    }
     try {
       const permit = initial
       initial = undefined
@@ -376,30 +424,48 @@ export function watchOpenCode(
       const now = Date.now()
       const reconcile = !last || now >= refresh
       if (current === last && !reconcile) return
-      // Only revisit the tail and in-flight turns for frequent WAL events.
-      // Reconcile edits and delayed inserts independently of ongoing traffic.
       const state: ScanState = {
         recentSince: reconcile ? undefined : recentSince,
         previous: reconcile ? undefined : previous,
         pending: new Map(),
       }
-      const totals = scan(db, options, accept, now, state, permit)
-      previous = state.pending
-      if (reconcile) refresh = now + 60_000
-      recentSince = now - 2000
-      last = current
-      failure = undefined
-      onReport(totals)
+      const totals = newReport()
+      const scan = batches(db, options, accept, now, state, totals, permit)
+      active = scan
+      let scanning = false
+      function advance() {
+        if (stopped) return
+        const { added, updated } = totals
+        try {
+          if (!scan.next().done) {
+            if (!scanning) {
+              failure = undefined
+              scanning = true
+              onReport({ scanning: true })
+            }
+            next = setImmediate(advance)
+            return
+          }
+        } catch (error) {
+          // A failing batch rolls back. Earlier batches have already committed.
+          fail(error, added, updated)
+          return
+        }
+        active = undefined
+        previous = state.pending
+        if (reconcile) refresh = Date.now() + 60_000
+        recentSince = now - 2000
+        last = current
+        failure = undefined
+        onReport(totals)
+        if (requested) {
+          requested = false
+          next = setImmediate(run)
+        }
+      }
+      advance()
     } catch (error) {
-      last = undefined
-      const reason = error instanceof UnsupportedLayout ? 'unknown_format' : 'unavailable'
-      if (failure !== reason)
-        onReport(
-          reason === 'unknown_format'
-            ? { ...report(), files: 1, partial: 0, failed: 0, blocked: 1, stopped: 'unknown_format' }
-            : { unavailable: true },
-        )
-      failure = reason
+      fail(error)
     }
   }
   run()
@@ -422,6 +488,9 @@ export function watchOpenCode(
     stopped = true
     clearInterval(timer)
     clearTimeout(pending)
+    clearImmediate(next)
     watcher?.close()
+    active?.return()
+    active = undefined
   }
 }

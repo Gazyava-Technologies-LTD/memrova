@@ -78,6 +78,10 @@ export function scanProfile(cache: DatabaseSync, options: LogOptions, accept: Ac
 }
 
 export type ProfileReport = ReturnType<typeof scanProfile>
+export type WatchReport =
+  | ProfileReport
+  | { scanning: true }
+  | { unavailable: true; added?: number; updated?: number }
 
 // File events accelerate polling. A missing watcher is not a missing cursor.
 // The caller owns the cache and must stop this loop before closing it.

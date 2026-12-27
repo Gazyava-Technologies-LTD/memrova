@@ -22,7 +22,7 @@ export interface CollectorStatus {
   index: number
   source: string
   automatic: boolean
-  state: 'ready' | 'partial' | 'blocked' | 'unavailable' | 'suppressed'
+  state: 'ready' | 'scanning' | 'partial' | 'blocked' | 'unavailable' | 'suppressed'
   added: number
   updated: number
   last_scan?: string

@@ -126,3 +126,23 @@ The control completed setup in 5.82 seconds but did not return its first query w
 All 111 calls completed and the timed p95 met the 500 ms target (exit 0). The setup used 5.93 seconds. The 1 vCPU / 512 MiB and 2 vCPU / 2 GiB VPS profiles remain untested. CPU affinity alone cannot establish those memory and storage limits.
 
 A separate `taskset --cpu-list 0` run on the same host also completed with exit 0. First query 113.623 ms, 10 warmups 1,437.589 ms, p50 152.100 ms, p95 219.920 ms, maximum 282.369 ms over 100 samples.
+
+## OpenCode reconciliation and daemon responsiveness
+
+Build with the pinned tools. Choose permitted logical CPUs on Linux x64. To reproduce the control, copy the same test into a built checkout of `42bd02f`.
+
+```sh
+pnpm build
+taskset --cpu-list 0,1 node tests/opencode-scale.mjs
+taskset --cpu-list 0 node tests/opencode-scale.mjs
+```
+
+The test seeds one synthetic OpenCode 2.6.7 SQLite session and 100,000 matching entries in the import ledger. One more prompt is missing from the ledger. A separate Local Only daemon reopens the profile and reconciles the entire authorized interval. From socket creation, the test requests collector status over Unix IPC with a 30 ms pause after each response or timeout. Once the daemon reports the missing prompt, the test appends another through WAL. It checks both texts in the cache, an empty outbox, at least one status response during the pass, zero 5 s timeouts and a status p95 below 500 ms. The two discovery times include the polling delay.
+
+| Build and CPU affinity | Initial pass | Next WAL message | Successful status calls | During scan | Timeouts | p95 of successful calls | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `42bd02f`, 0 and 1 | 6976.29 ms | 110.73 ms | 4 | 0 | 1 | 1939.55 ms | 1939.55 ms |
+| Batched reader, 0 and 1 | 3929.94 ms | 112.28 ms | 116 | 112 | 0 | 9.21 ms | 73.81 ms |
+| Batched reader, 0 | 4288.38 ms | 106.85 ms | 119 | 115 | 0 | 13.89 ms | 105.57 ms |
+
+Node 24.22.3, SQLite 3.54.1. The control failed the timeout assertion. Both batched runs passed. Each batch commits before returning control to the event loop. The per-connection SQL statement cache reuses plans and evaluates visibility on every read. These numbers cover local reconciliation with short prompts and a prefilled ledger. Initial bulk indexing, concurrent collectors, sustained write traffic and constrained VPS resources require separate measurements.

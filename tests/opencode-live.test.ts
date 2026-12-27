@@ -290,6 +290,91 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       ).toBe(modern ? 22 : 21)
     })
 
+    it('reconciles an unfinished reply outside the ID budget even without another WAL event', async () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start + 10_000)
+      const f = fixture(true)
+      f.scan(start)
+      for (let n = 1; n <= 257; n++) f.add(n, 'Unfinished' + n, { assistant: true, partial: true })
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      const drain = async () => {
+        for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+      await drain()
+      expect(reports.at(-1)).toMatchObject({ added: 0, partial: 257 })
+      f.raw
+        .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_257'`)
+        .run(start + 10_100)
+      vi.advanceTimersByTime(500)
+      await drain()
+      expect(reports.at(-1)).toMatchObject({ added: 0, partial: 256 })
+      expect(f.rows()).toEqual([])
+      vi.setSystemTime(start + 71_000)
+      vi.advanceTimersByTime(500)
+      await drain()
+      expect(reports.at(-1)).toMatchObject({ added: 1, partial: 256 })
+      expect(f.rows()).toEqual(['Unfinished257'])
+    })
+
+    it('serves other work between batches, releases a cancelled snapshot and recovers without duplicates', async () => {
+      const f = fixture(true)
+      f.scan(start)
+      for (let n = 1; n <= 200; n++) f.add(n, 'SweepRow' + n)
+      const reports: unknown[] = []
+      const startWatcher = () => {
+        const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 100)
+        clean.push(stop)
+        return stop
+      }
+      const stop = startWatcher()
+      const committed = f.rows().length
+      expect(committed).toBeGreaterThan(0)
+      expect(committed).toBeLessThan(200)
+      expect(f.db().isTransaction).toBe(false)
+      expect(reports).toEqual([{ scanning: true }])
+      f.add(201, 'AddedDuringFirstScan')
+      stop()
+      stop()
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      expect(f.rows()).toHaveLength(committed)
+      expect(f.raw.prepare('PRAGMA wal_checkpoint(TRUNCATE)').get()?.busy).toBe(0)
+      f.restart()
+      startWatcher()
+      const inserted = Date.now()
+      f.add(202, 'AddedDuringRetry', { time: inserted })
+      await expect.poll(() => f.rows().length, { timeout: 4000 }).toBe(202)
+      expect(reports).toContainEqual(expect.objectContaining({ added: 201 - committed, known: committed }))
+      expect(f.search('AddedDuringRetry')).toHaveLength(1)
+      expect(f.db().prepare('SELECT count(*) n FROM sync_revisions').get()?.n).toBe(202)
+      expect(f.queued()).toHaveLength(0)
+    })
+
+    it('rolls back the failing batch and retries it on the next scan', async () => {
+      const f = fixture(true)
+      f.scan(start)
+      for (let n = 1; n <= 160; n++) f.add(n, 'RetryRow' + n)
+      let count = 0
+      const store = sink(f.db(), stream, true)
+      const reports: unknown[] = []
+      const stop = watchOpenCode(
+        f.db(),
+        f.options,
+        (row) => {
+          if (++count === 77) throw Error('Temporary sink failure')
+          return store(row)
+        },
+        (r) => reports.push(r),
+        100,
+      )
+      clean.push(stop)
+      await expect.poll(() => f.rows().length, { timeout: 4000 }).toBe(160)
+      expect(reports).toContainEqual({ unavailable: true, added: 64, updated: 0 })
+      expect(reports.at(-1)).toMatchObject({ added: 96, known: 64 })
+      expect(f.db().prepare('SELECT count(*) n FROM sync_revisions').get()?.n).toBe(160)
+    })
+
     it('never backfills private or paused messages, even after an unavailable source and a later export', () => {
       const f = fixture()
       f.scan(start)

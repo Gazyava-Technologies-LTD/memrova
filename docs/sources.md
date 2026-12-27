@@ -29,11 +29,12 @@ memrova collectors --root "$(pwd -P)" --local --json
 memrova search "approved fixture"
 ```
 
-Each status identifies the source and its one-based position in the file. The report omits profile names, paths, prompts and parser exceptions. Counts are accepted insertions and updates since the current daemon started. `last_scan` gives the last collector report time. A ready collector may have found no matching records. This command works for single-profile daemons as well. A request from a different root is refused. Omit `--local` for paired mode.
+Each status identifies the source and its one-based position in the file. The report omits profile names, paths, prompts and parser exceptions. Counts are accepted insertions and updates since the current daemon started. An OpenCode scan updates them on completion or failure. `last_scan` gives the last collector report time. A ready collector may have found no matching records. This command works for single-profile daemons as well. A request from a different root is refused. Omit `--local` for paired mode.
 
 | State | Meaning |
 | --- | --- |
 | `ready` | Latest scan completed without a reported issue. |
+| `scanning` | OpenCode is processing a large snapshot. The last completed counts remain available. |
 | `partial` | A file or reply is incomplete. Subsequent scans retry it. |
 | `blocked` | The reader found a record or schema it could not process. Check the pinned version and source format. |
 | `unavailable` | A source or operation failed. The watcher will retry. |

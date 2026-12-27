@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { ledgerSql } from './ledger.js'
 import { openCodePrivate } from './opencode-policy.js'
 import { allowed, redact, type Policy } from './privacy.js'
 import { historySchema, slug, type HistoryMessage } from './schema.js'
@@ -124,12 +125,13 @@ export function ingest(
   if (!source.success || !row.conversation || !row.key) return finish('errors')
   const conversation_id = hash(source.data, options.profile, row.conversation)
   const id = hash(conversation_id, row.key)
+  const sql = ledgerSql(db)
   if (!allowed(options, row.cwd, row.conversation)) {
     result.outsideProject++
     // A project mismatch can be resolved later. A private interval must
     // survive rotation, a second copy, and a later historical import.
     if (options.paused || options.privateMode) {
-      db.prepare('INSERT OR IGNORE INTO import_denied VALUES (?)').run(id)
+      sql.run`INSERT OR IGNORE INTO import_denied VALUES (${id})`
     }
     return finish('excluded')
   }
@@ -137,7 +139,7 @@ export function ingest(
     row.skip ||
     !row.text.trim() ||
     /<memrova-(?:context|internal)\b/i.test(row.text) ||
-    db.prepare('SELECT 1 FROM import_denied WHERE id=?').get(id)
+    sql.get`SELECT 1 FROM import_denied WHERE id=${id}`
   )
     return finish('excluded')
   const parsed = historySchema.safeParse({
@@ -162,17 +164,12 @@ export function ingest(
   const value = parsed.data
   if (
     (value.source === 'claude-code' || value.source === 'codex') &&
-    db
-      .prepare(
-        'SELECT 1 FROM import_profile_holds WHERE scope=? AND started<=? AND (ended IS NULL OR ended>=?) LIMIT 1',
-      )
-      .get(
-        hash(value.source, options.profile, options.project),
-        Date.parse(value.occurred_at),
-        Date.parse(value.occurred_at),
-      )
+    sql.get`SELECT 1 FROM import_profile_holds
+       WHERE scope=${hash(value.source, options.profile, options.project)}
+       AND started<=${Date.parse(value.occurred_at)}
+       AND (ended IS NULL OR ended>=${Date.parse(value.occurred_at)}) LIMIT 1`
   ) {
-    db.prepare('INSERT OR IGNORE INTO import_denied VALUES (?)').run(id)
+    sql.run`INSERT OR IGNORE INTO import_denied VALUES (${id})`
     return finish('excluded')
   }
   if (value.source === 'opencode' && openCodePrivate(db, options, value.occurred_at, row.completed))
@@ -181,15 +178,12 @@ export function ingest(
   if (!result.from || result.from > value.occurred_at) result.from = value.occurred_at
   if (!result.to || result.to < value.occurred_at) result.to = value.occurred_at
   const digest = hash(value.role, value.redacted_text)
-  const known = db
-    .prepare('SELECT digest, origin FROM import_seen WHERE project=? AND id=?')
-    .all(options.project, id)
+  const known = sql.all`SELECT digest, origin FROM import_seen WHERE project=${options.project} AND id=${id}`
   const same = known.some((prev) => prev.digest === digest)
   if (!same && accept(value) === false) return finish('excluded')
-  db.prepare(
-    `INSERT INTO import_seen VALUES (?, ?, ?, ?)
-    ON CONFLICT(project,id,origin) DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest`,
-  ).run(options.project, id, digest, row.origin)
+  if (!same || !known.some((prev) => prev.origin === row.origin && prev.digest === digest))
+    sql.run`INSERT INTO import_seen VALUES (${options.project}, ${id}, ${digest}, ${row.origin})
+      ON CONFLICT(project,id,origin) DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest`
   finish(same ? 'known' : known.length ? 'updated' : 'added')
   return id
 }
