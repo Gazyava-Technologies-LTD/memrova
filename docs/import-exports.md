@@ -43,6 +43,8 @@ memrova import --source opencode --path ./session.json --profile personal \
 
 Memrova imports user text and completed assistant text in source order. It derives stable identities from native IDs and keeps the timestamps and assistant model. The format links messages to one conversation and provides no message parent links. Reasoning, tools, attachments, system records and compaction summaries are excluded. Memrova excludes moved, forked, child and workspace-bound sessions because the file's current directory alone cannot establish their provenance. A staged undo hides its boundary message and all following messages. A truncated file or an unsupported active record stops the import before writing any messages. Reimport a completely written file using the same profile and project to deduplicate it. The CLI format has no version field. Compatibility was checked with 2.6.7.
 
+For subsequent Gemini turns, enable the [Gemini CLI collector](gemini-live.md) separately.
+
 ## Gemini CLI 0.74.1
 
 Select a saved `session-*.jsonl` or legacy `session-*.json` file from the project's chat directory under `~/.gemini/tmp/`. Use the original local project root as `--root` so Memrova can match its hash to the session. A session with additional workspace directories recorded outside the approved scope is excluded in full. The supported inputs are Gemini CLI's local recordings. [Gemini CLI 0.74.1 session management](https://github.com/google-gemini/gemini-cli/blob/v0.74.1/docs/cli/session-management.md)

@@ -79,7 +79,7 @@ const harnesses: readonly Harness[] = [
     id: 'gemini-cli', name: 'Gemini CLI', commands: ['gemini'],
     documentation: 'https://geminicli.com/docs/cli/session-management/', testedVersion: '0.74.1',
     evidence: {
-      history: { status: 'limited', detail: 'One-time import of a selected local session file.', reference: history },
+      history: { status: 'limited', detail: 'Live collection from the selected 0.74.1 runtime directory and one-time session imports.', reference: 'docs/gemini-live.md' },
       mcp: { status: 'verified', detail: 'Native 0.74.1 connected in a trusted synthetic workspace and left the server disabled in an untrusted workspace.', reference: 'docs/gemini-registration.md' },
     },
   },

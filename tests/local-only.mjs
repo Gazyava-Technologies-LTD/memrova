@@ -41,6 +41,8 @@ const markers = {
 }
 const traceFiles = []
 const appOutput = []
+const claude = { source: 'claude-code', path: profileRoot, profile: 'approved-fixture' }
+let daemonCount = 0
 
 function traceArgs(path, command) {
   return ['-f', '-qq', '--kill-on-exit', '-e', 'trace=%network', '-o', path, ...command]
@@ -84,10 +86,23 @@ async function until(label, probe) {
   throw new Error(`Timed out waiting for ${label}`)
 }
 
-async function withDaemon(mode, use) {
-  const trace = tracePath(`daemon-${mode}`)
-  const pidPath = join(work, `pid-${mode}`)
+function sourceArgs({ source, path, profile, version }, pathFlag) {
+  return [
+    '--source',
+    source,
+    pathFlag,
+    path,
+    '--profile',
+    profile,
+    ...(version ? ['--harness-version', version] : []),
+  ]
+}
+
+async function withDaemon(mode, use, source = claude) {
+  const trace = tracePath(`daemon-${source.source}-${mode}`)
+  const pidPath = join(work, `pid-${++daemonCount}`)
   const flags = mode === 'active' ? [] : [`--${mode}`]
+  const checkpoint = source.source === 'claude-code'
   const args = [
     'daemon',
     '--local',
@@ -95,13 +110,8 @@ async function withDaemon(mode, use) {
     project,
     '--branch',
     'main',
-    '--source',
-    'claude-code',
-    '--path',
-    profileRoot,
-    '--profile',
-    'approved-fixture',
-    '--auto-checkpoint',
+    ...sourceArgs(source, '--path'),
+    ...(checkpoint ? ['--auto-checkpoint'] : []),
     ...flags,
   ]
   const command = [
@@ -123,7 +133,7 @@ async function withDaemon(mode, use) {
     stderr += text
   })
   try {
-    const state = await until(`${mode} daemon startup`, () => {
+    const state = await until(`${source.source} ${mode} daemon startup`, () => {
       assert.equal(child.exitCode, null, stderr)
       const newline = stdout.indexOf('\n')
       if (newline >= 0) return JSON.parse(stdout.slice(0, newline))
@@ -132,7 +142,7 @@ async function withDaemon(mode, use) {
     assert.equal(state.local, true)
     assert.equal(state.foreground, true)
     assert.equal(state.collecting, true)
-    assert.equal(state.automatic, mode === 'active')
+    assert.equal(state.automatic, checkpoint && mode === 'active')
     assert.ok(existsSync(socket))
     await use()
   } finally {
@@ -204,6 +214,200 @@ function assertNoMarkers(text, where) {
   for (const [label, marker] of Object.entries(markers)) {
     assert.ok(!text.includes(marker), `${label} marker leaked into ${where}`)
   }
+}
+
+function openCodeFixture(foreign) {
+  const path = join(work, 'opencode.db')
+  const db = new DatabaseSync(path)
+  db.exec(`PRAGMA journal_mode=WAL;
+    PRAGMA wal_autocheckpoint=0;
+    CREATE TABLE migration(id TEXT PRIMARY KEY);
+    INSERT INTO migration VALUES('20261220221803_clear_env_secret');
+    CREATE TABLE session_v2(id TEXT PRIMARY KEY,project_id TEXT,directory TEXT,version TEXT,
+      parent_id TEXT,workspace_id TEXT,fork_session_id TEXT,fork_boundary TEXT,revert TEXT,time_created INT);
+    CREATE TABLE session_message(id TEXT PRIMARY KEY,session_id TEXT,time_created INT,data TEXT,type TEXT,seq INT);
+    CREATE TABLE session_part(ordinal INT,message_id TEXT,session_id TEXT,data TEXT,type TEXT);`)
+  const session = db.prepare(`INSERT INTO session_v2(id,project_id,directory,version,time_created)
+    VALUES(?,?,?,'2.6.7',?)`)
+  for (const [id, directory] of [
+    ['ses_approved', root],
+    ['ses_foreign', foreign],
+  ])
+    session.run(id, id, directory, Date.now())
+  const message = db.prepare('INSERT INTO session_message VALUES(?,?,?,?,?,?)')
+  const part = db.prepare('INSERT INTO session_part VALUES(?,?,?,?,?)')
+  let seq = 0
+  function write(label, prompt, answer, thought) {
+    const id = 'msg_' + label
+    const sessionId = label === 'foreign' ? 'ses_foreign' : 'ses_approved'
+    const created = Date.now()
+    db.exec('BEGIN')
+    message.run(id, sessionId, created, JSON.stringify({ text: prompt, time: { created } }), 'user', seq++)
+    if (answer !== undefined) {
+      const assistant = { time: { created, completed: created }, model: { id: 'fixture' }, content: [] }
+      const assistantId = id + '_reply'
+      message.run(assistantId, sessionId, created, JSON.stringify(assistant), 'assistant', seq++)
+      for (const [index, [type, text]] of [
+        ['reasoning', thought],
+        ['text', answer],
+      ].entries())
+        part.run(index, assistantId, sessionId, JSON.stringify({ type, text }), type)
+    }
+    db.exec('COMMIT')
+  }
+  return {
+    source: 'opencode',
+    profile: 'opencode-fixture',
+    path,
+    version: '2.6.7',
+    write,
+    close: () => db.close(),
+  }
+}
+
+function geminiFixture(foreign) {
+  const path = join(work, 'gemini-profile')
+  const directory = join(path, 'tmp', 'fixture')
+  const chats = join(directory, 'chats')
+  mkdirSync(chats, { recursive: true })
+  writeFileSync(join(path, 'projects.json'), JSON.stringify({ projects: { [root]: 'fixture' } }))
+  writeFileSync(join(directory, '.project_root'), root)
+  function write(label, prompt, answer, thought) {
+    const outside = label === 'foreign'
+    const transcript = join(chats, outside ? 'session-foreign.jsonl' : 'session-approved.jsonl')
+    const timestamp = new Date().toISOString()
+    const rows = []
+    if (!existsSync(transcript))
+      rows.push({
+        sessionId: outside ? 'foreign-fixture' : 'approved-fixture',
+        projectHash: createHash('sha256')
+          .update(outside ? foreign : root)
+          .digest('hex'),
+        startTime: timestamp,
+        kind: 'main',
+      })
+    rows.push({ id: label, type: 'user', content: prompt, timestamp })
+    if (answer !== undefined)
+      rows.push({
+        id: label + '-reply',
+        type: 'gemini',
+        content: [{ text: answer }, { text: thought, thought: true }],
+        timestamp,
+      })
+    appendFileSync(transcript, rows.map((row) => JSON.stringify(row) + '\n').join(''))
+  }
+  return { source: 'gemini-cli', profile: 'gemini-fixture', path, version: '0.74.1', write }
+}
+
+function stagedUnit(source) {
+  const unit = join(work, source.source + '.service')
+  const command = (action) =>
+    run([
+      'autostart',
+      action,
+      '--project',
+      project,
+      '--branch',
+      'main',
+      '--path',
+      unit,
+      '--local',
+      ...sourceArgs(source, '--profile-path'),
+    ])
+  const plan = command('plan')
+  assert.equal(plan.status, 'add')
+  assert.ok(!existsSync(unit))
+  assert.ok(plan.content.includes(`"--source" "${source.source}"`))
+  assert.ok(plan.content.includes(`"--harness-version" "${source.version}"`))
+  assert.ok(plan.content.includes(`"--path" "${source.path}"`))
+  assert.ok(plan.content.includes('"--local"'))
+  assert.equal(command('apply').changed, true)
+  assert.equal(readFileSync(unit, 'utf8'), plan.content)
+  assert.equal(command('verify').verified, true)
+  assert.equal(command('uninstall').changed, true)
+  assert.ok(!existsSync(unit))
+}
+
+async function checkLiveSource(source) {
+  const label = source.source.replace('-', '')
+  const prompt = `${label}promptfixture`
+  const reply = `${label}replyfixture`
+  const resumed = `${label}resumedfixture`
+  const secret = (markers[label + 'Secret'] = `${label}syntheticsecretcanary`)
+  const thought = (markers[label + 'Thought'] = `${label}syntheticthoughtcanary`)
+  const outside = (markers[label + 'Foreign'] = `${label}syntheticforeigncanary`)
+  const privateText = (markers[label + 'Private'] = `${label}syntheticprivatecanary`)
+  stagedUnit(source)
+
+  function find(query) {
+    const result = search(query)
+    assert.equal(result.local, true)
+    assert.equal(result.last_pull, null)
+    assert.equal(result.pending, 0)
+    return result.result
+  }
+
+  function waitVisible(query) {
+    return until(`${source.source} collected ${query}`, () =>
+      readDb(localDb, (db) => db.prepare('SELECT 1 FROM messages_fts WHERE messages_fts MATCH ?').get(query)),
+    )
+  }
+
+  let userId
+  await withDaemon(
+    'active',
+    async () => {
+      assert.deepEqual(find(prompt), [])
+      source.write('foreign', outside)
+      source.write('visible', `${prompt}\napi_key=${secret}`, reply, thought)
+      await waitVisible(reply)
+      const users = find(prompt)
+      assert.equal(users.length, 1)
+      const [user] = users
+      assert.equal(user.source, source.source)
+      assert.equal(user.origin_type, 'log')
+      assert.match(user.redacted_text, /\[REDACTED\]/)
+      userId = user.id
+      const answers = find(reply)
+      assert.equal(answers.length, 1)
+      assert.equal(answers[0].redacted_text, reply)
+      assert.deepEqual(find(outside), [])
+      assert.deepEqual(find(thought), [])
+    },
+    source,
+  )
+
+  await withDaemon(
+    'private',
+    async () => {
+      source.write('private', privateText)
+      assert.deepEqual(find(privateText), [])
+    },
+    source,
+  )
+
+  await withDaemon(
+    'active',
+    async () => {
+      await sleep(5)
+      source.write('resumed', resumed)
+      await waitVisible(resumed)
+      assert.deepEqual(
+        find(prompt).map(({ id }) => id),
+        [userId],
+      )
+      assert.equal(find(resumed).length, 1)
+      assert.deepEqual(find(privateText), [])
+    },
+    source,
+  )
+  readDb(localDb, (db) => {
+    const count = db.prepare("SELECT count(*) n FROM messages WHERE json_extract(payload, '$.source') = ?")
+    assert.equal(count.get(source.source).n, 3)
+  })
+  console.log(
+    `${source.source} ${source.version} collected three indexed local messages and staged its Local Only unit.`,
+  )
 }
 
 const controlPath = join(work, 'control.trace')
@@ -353,14 +557,25 @@ assert.equal(repeat.known, 2)
 assert.equal(repeat.excluded, 4)
 assert.equal(repeat.attachmentsSkipped, 2)
 assert.equal(repeat.errors, 0)
+readDb(localDb, (db) => assert.equal(db.prepare('SELECT count(*) n FROM import_denied').get().n, 2))
+const foreign = join(work, 'foreign-project')
+mkdirSync(foreign)
+const openCode = openCodeFixture(foreign)
+try {
+  await checkLiveSource(openCode)
+  assert.ok(readFileSync(openCode.path + '-wal').byteLength > 32)
+} finally {
+  openCode.close()
+}
+await checkLiveSource(geminiFixture(foreign))
+
 assert.equal(run(['queue', '--project', project, '--local']).pending, 0)
 assert.deepEqual(linkedFiles(), linkedBefore)
 readDb(linkedDb, (db) => assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n, 1))
 
 readDb(localDb, (db) => {
-  assert.equal(db.prepare('SELECT count(*) n FROM messages').get().n, 2)
+  assert.equal(db.prepare('SELECT count(*) n FROM messages').get().n, 8)
   assert.equal(db.prepare('SELECT count(*) n FROM outbox').get().n, 0)
-  assert.equal(db.prepare('SELECT count(*) n FROM import_denied').get().n, 2)
   assert.equal(
     db.prepare('SELECT count(*) n FROM messages_fts WHERE messages_fts MATCH ?').get(allowedText).n,
     1,
@@ -386,10 +601,10 @@ const unixPaths = [...traces.matchAll(/sun_path="([^"]+)"/g)].map(([, path]) => 
 assert.deepEqual([...new Set(unixPaths)], [socket])
 const families = [...new Set(traces.match(/\bAF_[A-Z0-9_]+\b/g) ?? [])].sort().join(', ')
 console.log(
-  `Traced ${traceFiles.length} Memrova commands, including 3 foreground daemons. ` +
+  `Traced ${traceFiles.length} Memrova commands, including ${daemonCount} foreground daemons. ` +
     `Observed socket families ${families}. Zero nonlocal socket calls.`,
 )
 console.log(
-  'Verified 2 indexed messages, 1 local memory, source-linked context and 0 local outbox rows. ' +
+  'Verified 8 indexed messages, 1 local memory, source-linked context and 0 local outbox rows. ' +
     'Paused/private records stayed excluded on replay and the linked cache was unchanged.',
 )

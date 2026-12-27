@@ -111,6 +111,28 @@ describe.skipIf(process.platform !== 'linux')('explicit systemd user unit regist
     expect(await readFile(profilePath, 'utf8')).toBe('')
   })
 
+  it('validates the Gemini runtime directory and pinned version before installing', async () => {
+    const profilePath = join(base, 'Gemini fixture')
+    const user = {
+      ...options,
+      source: 'gemini-cli' as const,
+      profile: 'fixture',
+      profilePath,
+      harnessVersion: '0.74.1',
+    }
+    await mkdir(profilePath)
+    await symlink(profilePath, profilePath + '-link')
+    await expect(autostart('plan', { ...user, harnessVersion: 'latest' })).rejects.toThrow(/version/)
+    await expect(autostart('apply', { ...user, profilePath: profilePath + '-link' })).rejects.toThrow(
+      /canonical/,
+    )
+    await expect(autostart('plan', { ...user, autoCheckpoint: true })).rejects.toThrow(/checkpoints/)
+    expect((await autostart('plan', user)).content).toContain('"--harness-version" "0.74.1"')
+    expect((await autostart('apply', user)).registered).toBe(true)
+    expect((await autostart('verify', user)).verified).toBe(true)
+    expect((await autostart('uninstall', user)).changed).toBe(true)
+  })
+
   it('preserves foreign units, changed options and edits to a Memrova unit', async () => {
     const foreign = '# Another tool owns this\n[Service]\nExecStart=/usr/bin/false\n'
     await writeFile(options.unitPath, foreign, { mode: 0o600 })

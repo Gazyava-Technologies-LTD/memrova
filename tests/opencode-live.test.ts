@@ -220,6 +220,19 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       expect(f.rows()).toEqual(['PublicQuestion'])
     })
 
+    it('does not follow a replacement project symlink on an active profile', () => {
+      const f = fixture()
+      f.scan(start)
+      renameSync(f.root, f.root + '-old')
+      const foreign = join(f.base, 'other')
+      mkdirSync(foreign)
+      symlinkSync(foreign, f.root, 'dir')
+      f.addSession('ses_new', foreign)
+      f.add(1, 'ChangedRoot', { sessionID: 'ses_new' })
+      expect(() => f.scan(start + 50)).toThrow()
+      expect(f.rows()).toEqual([])
+    })
+
     it('never backfills private or paused messages, even after an unavailable source and a later export', () => {
       const f = fixture()
       f.scan(start)

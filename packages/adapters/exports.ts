@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { array, decoder, ExportInputError, jsonLines, required, text } from './export-input.js'
 import { gemini } from './gemini.js'
+import { geminiExportVisibility } from './gemini-privacy.js'
 import { openCodeV2 } from './opencode-v2.js'
 import { allowed } from './privacy.js'
 import { object } from './records.js'
@@ -317,6 +318,7 @@ export function importExport(db: DatabaseSync, options: ExportOptions, accept: A
     }
     if (batch.length) {
       atomic(db, () => {
+        const visibility = options.source === 'gemini-cli' ? geminiExportVisibility(db, options) : undefined
         for (const row of batch) {
           ingest(
             db,
@@ -327,6 +329,7 @@ export function importExport(db: DatabaseSync, options: ExportOptions, accept: A
               cwd: row.cwd ?? options.root,
               kind: row.role === 'tool' ? 'tool_result' : 'text',
               origin: 'export',
+              skip: row.skip || (row.cwd ? visibility?.hidden(row) : undefined),
             },
             result,
             accept,

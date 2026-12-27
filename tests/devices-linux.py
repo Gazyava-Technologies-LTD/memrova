@@ -1,10 +1,14 @@
 """Run exclusively inside tests/devices-linux.sh with a disposable Secret Service."""
-import json
+from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
 import secrets
+from select import select
+import sqlite3
 import subprocess
 import time
 import pexpect
@@ -46,10 +50,176 @@ def run(home, *args):
 def launch(home, *args):
     proc = subprocess.Popen(cmd(home, *args), stdout=subprocess.PIPE, text=True)
     procs.append(proc)
-    return json.loads(proc.stdout.readline())
+    if not select([proc.stdout], [], [], 30)[0]:
+        raise RuntimeError(f"Timed out starting {args[0]}")
+    line = proc.stdout.readline()
+    if not line:
+        raise RuntimeError(f"No startup reply from {args[0]} (status {proc.poll()})")
+    return json.loads(line)
+
+
+def stop(proc):
+    proc.terminate()
+    assert proc.wait(timeout=20) == 0
+    procs.remove(proc)
+
+
+def loopback_tls():
+    cert, key = [str(base / name) for name in ("loopback.crt", "loopback.key")]
+    subprocess.run([
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+        "-keyout", key, "-out", cert,
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    os.environ["NODE_EXTRA_CA_CERTS"] = cert
+    os.environ["SSL_CERT_FILE"] = cert
+    return ["--host", "127.0.0.1", "--cert", cert, "--key", key]
+
+
+def opencode_writer(db, foreign):
+    db.executescript("""
+        PRAGMA journal_mode=WAL;
+        PRAGMA wal_autocheckpoint=0;
+        CREATE TABLE migration(id TEXT PRIMARY KEY);
+        INSERT INTO migration VALUES('20261220221803_clear_env_secret');
+        CREATE TABLE session_v2(id TEXT PRIMARY KEY, project_id TEXT, directory TEXT, version TEXT,
+            parent_id TEXT, workspace_id TEXT, fork_session_id TEXT, fork_boundary TEXT, revert TEXT, time_created INTEGER);
+        CREATE TABLE session_message(id TEXT PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+            time_created INTEGER, data TEXT);
+        CREATE TABLE session_part(message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT, data TEXT);
+    """)
+    for session, directory in (("approved", project), ("foreign", foreign)):
+        db.execute("""INSERT INTO session_v2 (id, project_id, directory, version, time_created)
+            VALUES (?, ?, ?, '2.6.7', 1)""", (f"ses_{session}", session, str(directory)))
+    db.commit()
+
+    def write(stage, prompt, answer, thought):
+        session = "ses_foreign" if stage == "Foreign" else "ses_approved"
+        stamp = time.time_ns() // 1_000_000 - (60_000 if stage == "Previous" else 0)
+        seq = db.execute("SELECT count(*) FROM session_message WHERE session_id=?", (session,)).fetchone()[0]
+        user = json.dumps({"text": prompt, "time": {"created": stamp}})
+        assistant = json.dumps({"model": {"id": "fixture"}, "content": [],
+                                "time": {"created": stamp, "completed": stamp}})
+        with db:
+            db.executemany("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+                (f"msg_{stage}_user", session, "user", seq, stamp, user),
+                (f"msg_{stage}_reply", session, "assistant", seq + 1, stamp, assistant),
+            ])
+            db.executemany("INSERT INTO session_part VALUES (?, ?, ?, ?, ?)", [
+                (f"msg_{stage}_reply", session, index, kind, json.dumps({"type": kind, "text": text}))
+                for index, (kind, text) in enumerate((("reasoning", thought), ("text", answer)))
+            ])
+
+    return write
+
+
+def gemini_writer(profile, foreign):
+    chats = profile / "tmp" / "demo" / "chats"
+    chats.mkdir(parents=True)
+    (profile / "projects.json").write_text(json.dumps({"projects": {str(project): "demo"}}))
+    (chats.parent / ".project_root").write_text(str(project))
+
+    def write(stage, prompt, answer, thought):
+        outside = stage == "Foreign"
+        transcript = chats / ("session-foreign.jsonl" if outside else "session-approved.jsonl")
+        stamp = datetime.fromtimestamp(time.time() - (60 if stage == "Previous" else 0), timezone.utc)
+        timestamp = stamp.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        entries = []
+        if not transcript.exists():
+            directory = foreign if outside else project
+            entries.append(dict(sessionId="foreign-fixture" if outside else "approved-fixture",
+                                projectHash=sha256(str(directory).encode()).hexdigest(),
+                                startTime=timestamp, kind="main"))
+        entries.extend([
+            dict(id=f"{stage}-user", type="user", content=prompt, timestamp=timestamp),
+            dict(id=f"{stage}-reply", type="gemini", timestamp=timestamp,
+                 content=[{"text": answer}, {"text": thought, "thought": True}]),
+        ])
+        with transcript.open("a") as output:
+            output.writelines(json.dumps(entry) + "\n" for entry in entries)
+
+    return write
+
+
+def live_revisions(path, source):
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute("""SELECT entity_id, revision, payload FROM sync_revisions
+            WHERE stream='project:demo' AND kind='message' AND json_extract(payload,'$.source')=?
+            ORDER BY entity_id, revision""", (source,)).fetchall()
+
+
+def verify_live_delivery(source, native, writer, other):
+    prefix = "OpenCode" if source == "opencode" else "Gemini"
+    secret = f"sk-{prefix}FixtureCanary789"
+    expected = {}
+    forbidden = [secret]
+
+    def append(stage, deliver=False):
+        prompt = prefix + stage + "Prompt"
+        answer = prefix + stage + "Reply"
+        thought = prefix + stage + "HiddenThought"
+        forbidden.append(thought)
+        if deliver:
+            expected[prompt] = prompt + " [REDACTED]"
+            expected[answer] = answer
+        else:
+            forbidden.extend((prompt, answer))
+        writer(stage, f"{prompt} {secret}" if deliver else prompt, answer, thought)
+
+    def start(*flags):
+        status = launch(a, "daemon", "--project", "demo", "--root", str(project), "--branch", "main",
+                        "--source", source, "--profile", "live-fixture", "--path", str(native[0]),
+                        *native[1:], *flags)
+        assert status["collecting"]
+        return procs[-1]
+
+    def search(query):
+        return run(b, "search", query, "--root", str(other))["result"]
+
+    def receive(query):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            rows = search(query)
+            if rows:
+                row, = rows
+                assert row["source"] == source and row["origin_type"] == "log"
+                assert row["redacted_text"] == expected[query]
+                return row["id"]
+            time.sleep(0.25)
+        raise AssertionError(f"Device B did not receive {query}")
+
+    append("Previous")
+    daemon = start()
+    append("Foreign")
+    append("Visible", deliver=True)
+    first = {query: receive(query) for query in expected}
+    stop(daemon)
+
+    daemon = start("--private")
+    append("Private")
+    stop(daemon)
+    daemon = start()
+    append("Resumed", deliver=True)
+    rows = {query: receive(query) for query in expected}
+    assert {query: rows[query] for query in first} == first
+    for query in forbidden:
+        assert search(query) == [], query
+
+    history = live_revisions(Path(server) / "projects" / "demo.db", source)
+    assert [(entity, revision) for entity, revision, _ in history] == [(entity, 1) for entity in sorted(rows.values())]
+    for _, _, payload in history:
+        assert all(query not in payload for query in forbidden)
+    assert live_revisions(Path(b) / "cache.db", source) == history
+    assert run(a, "queue", "--project", "demo") == {"pending": 0, "rejected": 0, "conflicts": 0}
+    assert run(b, "queue", "--project", "demo") == {"pending": 0, "rejected": 0, "conflicts": 0}
+    stop(daemon)
+    print(f"{source} live collection delivered four redacted messages once over TLS after restart.")
 
 
 try:
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1"
+    benchmark = os.environ.get("MEMROVA_BENCHMARK") == "1"
+    tls = [] if benchmark else loopback_tls()
     assert interactive(server, ["server", "setup"], password)["created"]
     assert interactive(server, ["admin", "web", "mode", "password"], password)["mode"] == "password"
     offline = interactive(server, ["admin", "login-link", "--offline"], password)
@@ -58,7 +228,7 @@ try:
     mirror = base / "deletions.mrv"
     assert run(server, "backup", "keygen", "--key-file", recovery)["created"]
     url = launch(server, "server", "start", "--port", "0", "--key-file", recovery,
-                 "--journal", str(mirror))["listening"]
+                 "--journal", str(mirror), *tls)["listening"]
     assert mirror.is_file() and mirror.stat().st_mode & 0o077 == 0
     interactive(server, ["projects", "add", "demo", "--url", url], password)
     for name, home in [("A", a), ("B", b)]:
@@ -82,7 +252,7 @@ try:
     assert report["added"] == 1
     assert run(a, "sync", "--project", "demo")["applied"] == 1
     assert run(b, "sync", "--project", "demo")["pending"] == 0
-    benchmark = os.environ.get("MEMROVA_BENCHMARK") == "1"
+    assert url.startswith("http://127.0.0.1:" if benchmark else "https://127.0.0.1:")
     profile = base / "history"
     (profile / "projects" / "test").mkdir(parents=True)
     other = project if benchmark else base / "second-checkout"
@@ -186,6 +356,18 @@ try:
         time.sleep(5)
         print(json.dumps(idle_sample(dict(zip(paths, [proc.pid for proc in procs], strict=True)))),
               flush=True)
+    if not benchmark:
+        stop(procs[1])
+        foreign = base / "foreign-project"
+        foreign.mkdir()
+        native_db = base / "opencode.db"
+        with closing(sqlite3.connect(native_db)) as db:
+            verify_live_delivery("opencode", [native_db, "--harness-version", "2.6.7"],
+                                 opencode_writer(db, foreign), other)
+            assert native_db.with_suffix(".db-wal").stat().st_size > 0
+        gemini = base / "gemini-profile"
+        verify_live_delivery("gemini-cli", [gemini, "--harness-version", "0.74.1"],
+                             gemini_writer(gemini, foreign), other)
 finally:
     for proc in reversed(procs):
         proc.terminate()

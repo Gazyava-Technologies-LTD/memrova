@@ -42,6 +42,8 @@ function authorize(db: DatabaseSync, options: OpenCodeOptions, now: number) {
     throw new RangeError(
       'Select OpenCode 1.19.6 or 2.6.7 and the absolute database path. Import history separately.',
     )
+  if (realpathSync(options.root) !== options.root)
+    throw new RangeError('Choose a canonical project directory')
   prepareCache(db, options)
   const scope = openCodeScope(options)
   const source = hash('opencode', scope, options.path, options.harnessVersion)

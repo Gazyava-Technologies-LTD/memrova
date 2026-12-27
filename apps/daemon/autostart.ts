@@ -18,7 +18,7 @@ export interface AutostartOptions {
   node?: string
   local?: boolean
   branch?: string
-  source?: 'codex' | 'claude-code' | 'opencode'
+  source?: 'codex' | 'claude-code' | 'opencode' | 'gemini-cli'
   harnessVersion?: string
   profilePath?: string
   profile?: string
@@ -54,13 +54,18 @@ function render(options: AutostartOptions, unitPath: string) {
   if (branch !== undefined && (!branch || controls.test(branch))) throw new RangeError('Invalid branch')
   if (source !== undefined || profile !== undefined || options.profilePath !== undefined) {
     if (
-      (source !== 'codex' && source !== 'claude-code' && source !== 'opencode') ||
+      (source !== 'codex' && source !== 'claude-code' && source !== 'opencode' && source !== 'gemini-cli') ||
       !slug.safeParse(profile).success ||
       !options.profilePath
     )
       throw new RangeError('Select a supported source, profile name and profile directory to watch')
   }
-  if (source === 'opencode' ? !openCodeVersion(options.harnessVersion) : options.harnessVersion !== undefined)
+  if (source === 'gemini-cli') {
+    if (options.harnessVersion !== '0.74.1')
+      throw new RangeError('Gemini CLI requires --harness-version 0.74.1')
+  } else if (
+    source === 'opencode' ? !openCodeVersion(options.harnessVersion) : options.harnessVersion !== undefined
+  )
     throw new RangeError('OpenCode requires --harness-version 1.19.6 or 2.6.7')
   if (options.autoCheckpoint && source !== 'codex' && source !== 'claude-code')
     throw new RangeError('Automatic checkpoints require a Claude Code or Codex profile')
@@ -117,7 +122,9 @@ async function checkLaunchPaths({ root, home, cli, node, profilePath, source }: 
   if (profilePath && source === 'opencode') {
     if (!(await lstat(profilePath)).isFile() || (await realpath(profilePath)) !== profilePath)
       throw new RangeError('Choose the original OpenCode database')
-  } else if (profilePath && !(await stat(profilePath)).isDirectory())
+  } else if (profilePath && source === 'gemini-cli' && (await realpath(profilePath)) !== profilePath)
+    throw new RangeError('Choose a canonical Gemini CLI profile directory')
+  else if (profilePath && !(await stat(profilePath)).isDirectory())
     throw new RangeError('Expected a profile directory')
   if (!(await stat(node)).isFile() || !(await stat(cli)).isFile())
     throw new RangeError('Expected Node and CLI files')

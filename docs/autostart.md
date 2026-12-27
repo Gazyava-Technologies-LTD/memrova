@@ -17,6 +17,8 @@ memrova_unit verify
 memrova_unit uninstall
 ```
 
+For [Gemini CLI](gemini-live.md) select `--source gemini-cli --profile NAME --profile-path DIR --harness-version 0.74.1`. Use the canonical runtime directory containing the project registry.
+
 For [OpenCode](opencode-live.md) use `--source opencode --profile NAME --profile-path DB --harness-version 2.6.7` or select release `1.19.6`. The user unit requires an existing canonical database file.
 
 Add `--source codex` or `--source claude-code` with `--profile NAME --profile-path DIR` to watch a selected profile. The profile path is separate from the unit path. The unit passes `--private`, `--paused` and `--auto-checkpoint` to the daemon when specified. Automatic checkpoints require Claude Code or the [supported Codex exec release and turn format](codex-recovery.md). [History collection](harness-checks.md) · [Automatic transcript recovery](registration.md)

@@ -7,6 +7,7 @@ import { cache, scope, options, sink, type ImportArgs } from './cache.js'
 import { device, deviceConfig } from './device.js'
 import { serve } from './ipc.js'
 import { watchProfile, type ProfileReport } from '../../packages/adapters/index.js'
+import { watchGeminiProfile } from '../../packages/adapters/gemini-live.js'
 import { watchOpenCode, openCodeVersion } from '../../packages/adapters/opencode-live.js'
 import { syncLoop, watchChanges } from './events.js'
 import { syncWithRequests } from './requested-sync.js'
@@ -31,8 +32,10 @@ export async function daemon(
     throw new RangeError(
       'Choose --harness-version 1.19.6 or 2.6.7. Use import separately for earlier history.',
     )
-  if (args.source !== 'opencode' && version !== undefined)
-    throw new RangeError('Daemon --harness-version requires OpenCode')
+  if (args.source === 'gemini-cli' && (version !== '0.74.1' || args.consent))
+    throw new RangeError('Choose --harness-version 0.74.1. Use import separately for earlier history.')
+  if (args.source !== 'opencode' && args.source !== 'gemini-cli' && version !== undefined)
+    throw new RangeError('Daemon --harness-version requires OpenCode or Gemini CLI')
   const client = local ? null : await device(home)
   let binding: Record<string, unknown> | undefined
   if (client) {
@@ -114,12 +117,15 @@ export async function daemon(
           report.failed ||
           report.blocked ||
           report.errors ||
+          (source === 'gemini-cli' && report.partial) ||
           (source === 'opencode' ? report.added || report.updated : report.read)
         )
           console.error(JSON.stringify(report))
       }
       if (source === 'opencode' && openCodeVersion(version)) {
         stop = watchOpenCode(db, { ...input, harnessVersion: version }, store, onReport)
+      } else if (source === 'gemini-cli') {
+        stop = watchGeminiProfile(db, input, store, onReport)
       } else if (source === 'claude-code' || source === 'codex') {
         stop = watchProfile(
           db,

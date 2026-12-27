@@ -9,21 +9,42 @@ import type { Report } from './shared.js'
 
 type Row = ReturnType<typeof object>
 const projectHash = (root: string) => createHash('sha256').update(root).digest('hex')
+const nativeSessionContext = /^<session_context>\r?\nThis is the Gemini CLI\./
+const workspaceHeading = '- **Workspace Directories:**'
+const workspaceDirectories =
+  /^- \*\*Workspace Directories:\*\*\r?\n([\s\S]*?)\r?\n- \*\*Directory Structure:\*\*/m
 
-function addMessages(messages: Map<string, Row>, input: unknown) {
+function addWorkspaceDirectories(directories: Set<string>, content: unknown) {
+  for (const part of Array.isArray(content) ? content : [content]) {
+    const value = typeof part === 'string' ? part : (part as { text?: unknown } | null)?.text
+    if (typeof value !== 'string') continue
+    const trimmed = value.trimStart()
+    if (!nativeSessionContext.test(trimmed) && !trimmed.startsWith(workspaceHeading)) continue
+    // At startup 0.74.1 records --include-directories in the context message,
+    // without setting the session's directories metadata. An absent tree makes
+    // that workspace ambiguous, so include an invalid directory to deny it.
+    const listed = workspaceDirectories.exec(trimmed)?.[1]
+    for (const line of (listed ?? '').split(/\r?\n/))
+      directories.add(line.startsWith('  - ') ? line.slice(4) : '')
+  }
+}
+
+function addMessages(messages: Map<string, Row>, input: unknown, directories: Set<string>) {
   for (const raw of array(input)) {
     const message = object(raw)
     if (!['user', 'gemini', 'info', 'warning', 'error'].includes(required(message.type)))
       throw new Error('Unknown Gemini message role')
+    if (message.type === 'user') addWorkspaceDirectories(directories, message.content)
     messages.set(required(message.id), message)
   }
 }
 
-function applyPatch(messages: Map<string, Row>, raw: unknown) {
+function applyPatch(messages: Map<string, Row>, raw: unknown, directories: Set<string>) {
   const patch = object(raw)
   const update = (row: Row) => {
     const message = messages.get(required(row.id))
     if (message && row.content !== undefined) {
+      if (message.type === 'user') addWorkspaceDirectories(directories, row.content)
       message.content = row.content
       delete message.displayContent
     }
@@ -91,7 +112,7 @@ function readSession(data: Buffer, path: string) {
     }
     if (metadata.messages !== undefined) {
       messages.clear()
-      addMessages(messages, metadata.messages)
+      addMessages(messages, metadata.messages, directories)
     }
   }
   if (extension === '.json' && header.messages === undefined) throw new Error('Missing Gemini messages')
@@ -113,12 +134,12 @@ function readSession(data: Buffer, path: string) {
       }
     } else if (Object.hasOwn(row, '$patch')) {
       if (Object.keys(row).length !== 1) throw new Error('Unexpected Gemini patch record')
-      applyPatch(messages, row.$patch)
+      applyPatch(messages, row.$patch, directories)
     } else if (Object.hasOwn(row, '$set')) {
       if (Object.keys(row).length !== 1) throw new Error('Unexpected Gemini metadata record')
       setMetadata(object(row.$set))
     } else {
-      addMessages(messages, [row])
+      addMessages(messages, [row], directories)
     }
   }
   return { conversation, hash, directories, messages, subagent }
@@ -147,6 +168,7 @@ function visibleText(content: unknown, user: boolean, result: Report) {
       result.attachmentsSkipped++
       break
     }
+    if (user && trimmed.startsWith(workspaceHeading)) continue
     if (!internalText.test(value) && (!user || !/^[/?]/.test(trimmed))) visible.push(value)
   }
   return visible.join('\n')

@@ -1,0 +1,309 @@
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { importExport } from '../packages/adapters/exports.js'
+import { scanGeminiProfile, watchGeminiProfile } from '../packages/adapters/gemini-live.js'
+import type { Accept, ImportOptions } from '../packages/adapters/shared.js'
+import { searchMessages } from '../packages/database/messages.js'
+import { enqueueMessage, initializeCache } from '../packages/sync/index.js'
+
+const start = Date.parse('2026-04-04T10:00:00Z')
+const stream = 'project:demo'
+const hash = (root: string) => createHash('sha256').update(root).digest('hex')
+const line = (record: unknown) => JSON.stringify(record) + '\n'
+const jsonl = (...records: unknown[]) => records.map(line).join('')
+
+let temp: string, db: DatabaseSync, options: ImportOptions, chats: string, transcript: string
+const header = (sessionId = '12345678-fixture', root = options.root) => ({
+  sessionId,
+  projectHash: hash(root),
+  startTime: new Date(start).toISOString(),
+  kind: 'main',
+})
+const message = (id: string, content: unknown, type = 'user') => ({
+  id,
+  type,
+  content,
+  timestamp: new Date(Date.now()).toISOString(),
+})
+const accept: Accept = (row) => {
+  expect(db.isTransaction).toBe(true)
+  return enqueueMessage(db, stream, row)
+}
+const scan = (override: Partial<ImportOptions> = {}) =>
+  scanGeminiProfile(db, { ...options, ...override }, accept)
+const history = (path: string) =>
+  importExport(db, { ...options, path, source: 'gemini-cli', importExisting: true }, accept)
+const queued = () =>
+  db
+    .prepare('SELECT operation FROM outbox ORDER BY rowid')
+    .all()
+    .map(({ operation }) => JSON.parse(String(operation)))
+const find = (query: string) => searchMessages(db, query, 20, stream)
+const next = () => vi.setSystemTime(Date.now() + 10)
+
+function reopen() {
+  db.close()
+  db = new DatabaseSync(join(temp, 'cache.db'))
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+  vi.setSystemTime(start)
+  temp = mkdtempSync(join(tmpdir(), 'memrova-gemini-live-'))
+  options = { path: join(temp, '.gemini'), root: join(temp, 'project'), project: 'demo', profile: 'fixture' }
+  chats = join(options.path, 'tmp', 'project', 'chats')
+  transcript = join(chats, 'session-2026-04-04T10-00-12345678.jsonl')
+  mkdirSync(chats, { recursive: true })
+  mkdirSync(options.root)
+  writeFileSync(
+    join(options.path, 'projects.json'),
+    JSON.stringify({ projects: { [options.root]: 'project' } }),
+  )
+  writeFileSync(join(chats, '..', '.project_root'), options.root)
+  db = new DatabaseSync(join(temp, 'cache.db'))
+  initializeCache(db)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  db.close()
+  rmSync(temp, { recursive: true, force: true })
+})
+
+it('keeps already present future-dated records out of the live stream across restarts', () => {
+  const existing = {
+    ...message('existing', 'clockskewrecord'),
+    timestamp: new Date(start + 1000).toISOString(),
+  }
+  writeFileSync(transcript, jsonl(header(), existing))
+  expect(scan().added).toBe(0)
+  reopen()
+  vi.setSystemTime(start + 2000)
+  appendFileSync(transcript, line(message('new', 'afteractivation')))
+  expect(scan().added).toBe(1)
+  expect(find('clockskewrecord')).toHaveLength(0)
+  expect(find('afteractivation')).toHaveLength(1)
+  expect(history(transcript).added).toBe(1)
+})
+
+it('skips first-activation and copied history, then uses the same durable identity as export', () => {
+  const old = message('old', 'previousfixture')
+  writeFileSync(transcript, jsonl(header(), old))
+  expect(scan({ importExisting: true })).toMatchObject({ files: 1, added: 0, excluded: 1 })
+  const copied = join(chats, 'session-copied.jsonl')
+  writeFileSync(copied, jsonl(header('other-session'), old))
+  next()
+  const user = message('one', 'publicprompt')
+  const assistant = message('two', [{ text: 'publicanswer' }], 'gemini')
+  appendFileSync(transcript, jsonl(user, assistant))
+  expect(scan()).toMatchObject({ files: 2, added: 2, excluded: 2 })
+  reopen()
+  expect(scan()).toMatchObject({ files: 2, added: 0, known: 2 })
+  expect(find('previousfixture')).toEqual([])
+  expect(find('publicanswer')).toHaveLength(1)
+  expect(queued().map((entry) => entry.payload.origin_type)).toEqual(['log', 'log'])
+  const legacy = join(temp, 'explicit.json')
+  writeFileSync(legacy, JSON.stringify({ ...header(), messages: [user, assistant] }))
+  expect(history(legacy)).toMatchObject({ added: 0, known: 2 })
+  expect(queued()).toHaveLength(2)
+})
+
+it.each(['privateMode', 'paused'] as const)(
+  'keeps %s private after an unreadable interval, restart, and explicit import',
+  (mode) => {
+    expect(scan().added).toBe(0)
+    next()
+    const publicBefore = message('before', 'publicbefore')
+    writeFileSync(transcript, jsonl(header(), publicBefore))
+    expect(scan().added).toBe(1)
+
+    next()
+    const detached = join(temp, 'temporarily-missing-profile')
+    renameSync(options.path, detached)
+    expect(scan({ [mode]: true })).toMatchObject({ added: 0, files: 0 })
+    const copy = join(temp, 'explicit-during-private.json')
+    const hidden = message('hidden', 'privateappendmarker')
+    const oldPrivatePatch = { $patch: { id: 'before', content: 'privatecorrectionmarker' } }
+    writeFileSync(copy, JSON.stringify({ ...header(), messages: [publicBefore, hidden] }))
+    expect(history(copy)).toMatchObject({ added: 0, known: 0, excluded: 2 })
+    const fragment = line(hidden)
+    const split = fragment.length - 4
+    const partial = join(detached, 'tmp', 'project', 'chats', 'session-new.jsonl')
+    writeFileSync(partial, jsonl(header(), publicBefore, oldPrivatePatch) + fragment.slice(0, split))
+
+    reopen()
+    next()
+    expect(scan()).toMatchObject({ added: 0, failed: 1 })
+    renameSync(detached, options.path)
+    expect(scan()).toMatchObject({ added: 0, partial: 1, stopped: 'partial_line' })
+    next()
+    const publicAfter = message('after', 'publicafter')
+    const resumed = join(chats, 'session-new.jsonl')
+    appendFileSync(resumed, fragment.slice(split) + line(publicAfter))
+    expect(scan()).toMatchObject({ added: 1, updated: 0 })
+    expect(history(resumed)).toMatchObject({ added: 0, updated: 0, known: 1, excluded: 2 })
+    expect(history(copy)).toMatchObject({ added: 0, known: 1, excluded: 1 })
+    expect(find('publicbefore')).toHaveLength(1)
+    expect(find('publicafter')).toHaveLength(1)
+    expect(find('privateappendmarker')).toEqual([])
+    expect(find('privatecorrectionmarker')).toEqual([])
+    expect(queued()).toHaveLength(2)
+    expect(JSON.stringify(queued())).not.toMatch(/privateappendmarker|privatecorrectionmarker/)
+  },
+)
+
+it('retries incomplete files, rejects unknown operations, and commits only visible replayed rows', () => {
+  expect(scan().added).toBe(0)
+  next()
+  const user = message('one', 'recoveredprompt')
+  const removed = message('removed', 'rewoundmarker', 'gemini')
+  const malformed = join(chats, 'session-malformed.jsonl')
+  const answer = message(
+    'two',
+    [{ text: 'recoveredanswer' }, { thought: true, text: 'thoughtmarker' }],
+    'gemini',
+  )
+  writeFileSync(transcript, jsonl(header(), user, removed) + '{"$rewindTo":"removed"')
+  writeFileSync(malformed, jsonl(header('malformed'), user, { $unknown: 'unknownmarker' }))
+  expect(scan()).toMatchObject({ partial: 1, blocked: 1, added: 0 })
+  expect(queued()).toEqual([])
+  appendFileSync(transcript, '}\n' + line(answer))
+  expect(scan()).toMatchObject({ partial: 0, blocked: 1, added: 2 })
+  expect(find('recoveredanswer')).toHaveLength(1)
+  expect(find('rewoundmarker')).toEqual([])
+  expect(find('thoughtmarker')).toEqual([])
+  expect(find('unknownmarker')).toEqual([])
+  expect(JSON.stringify(queued())).not.toMatch(/rewoundmarker|thoughtmarker|unknownmarker/)
+})
+
+it('keeps the approved root and private state when the project path is replaced with a link', () => {
+  expect(scan({ privateMode: true }).added).toBe(0)
+  next()
+  const privateFile = join(temp, 'private.json')
+  writeFileSync(
+    privateFile,
+    JSON.stringify({
+      ...header(),
+      messages: [message('one', 'movedrootprivate')],
+    }),
+  )
+  const original = join(temp, 'original')
+  const other = join(temp, 'foreign')
+  renameSync(options.root, original)
+  mkdirSync(other)
+  symlinkSync(other, options.root)
+  const registry = join(options.path, 'projects.json')
+  writeFileSync(registry, JSON.stringify({ projects: { [other]: 'project' } }))
+  writeFileSync(join(chats, '..', '.project_root'), other)
+  expect(scan()).toMatchObject({ added: 0, failed: 1 })
+  next()
+  writeFileSync(transcript, jsonl(header('outside', other), message('two', 'movedrootforeign')))
+  expect(scan()).toMatchObject({ added: 0, failed: 1 })
+  expect(history(privateFile)).toMatchObject({ added: 0, excluded: 1 })
+  expect(find('movedrootprivate')).toEqual([])
+  expect(find('movedrootforeign')).toEqual([])
+  expect(queued()).toHaveLength(0)
+})
+
+it('limits collection to the approved project and rejects links, oversize files and denied directories', () => {
+  expect(scan().added).toBe(0)
+  next()
+  const other = join(temp, 'unapproved')
+  const denied = join(options.root, 'excluded')
+  mkdirSync(other)
+  mkdirSync(denied)
+  mkdirSync(join(chats, 'nested'))
+  writeFileSync(join(options.root, '.memoryignore'), 'excluded/\n')
+  const sentinel = message('sample', 'projectscopecanary')
+  writeFileSync(join(chats, 'nested', 'session-subagent.jsonl'), jsonl(header('nested'), sentinel))
+  writeFileSync(join(chats, 'session-foreign.jsonl'), jsonl(header('other', other), sentinel))
+  writeFileSync(
+    join(chats, 'session-denied.jsonl'),
+    jsonl(header('denied'), { $set: { directories: [denied] } }, sentinel),
+  )
+  const context = (directories?: string[]) =>
+    '<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\n' +
+    (directories
+      ? '- **Workspace Directories:**\n' +
+        directories.map((dir) => '  - ' + dir).join('\n') +
+        '\n- **Directory Structure:**\n'
+      : '') +
+    '</session_context>'
+  writeFileSync(
+    join(chats, 'session-workspace.jsonl'),
+    jsonl(header('workspace'), message('context', [{ text: context([options.root, other]) }]), sentinel),
+  )
+  writeFileSync(
+    join(chats, 'session-ambiguous.jsonl'),
+    jsonl(header('ambiguous'), message('context', [{ text: context() }]), sentinel),
+  )
+  writeFileSync(join(chats, 'session-oversize.jsonl'), jsonl(header('oversize'), sentinel))
+  truncateSync(join(chats, 'session-oversize.jsonl'), 64 * 1024 * 1024 + 1)
+  writeFileSync(join(other, 'session.jsonl'), jsonl(header('symlink'), sentinel))
+  symlinkSync(join(other, 'session.jsonl'), join(chats, 'session-link.jsonl'))
+  writeFileSync(transcript, jsonl(header(), message('okay', 'scopedpublicanswer')))
+  const owner = join(chats, '..', '.project_root')
+  writeFileSync(owner, other)
+  expect(scan()).toMatchObject({ added: 0, failed: 1 })
+  writeFileSync(owner, options.root)
+  expect(scan({ excludedProjects: ['demo'] }).added).toBe(0)
+  expect(scan({ excludedProfiles: ['fixture'] }).added).toBe(0)
+  expect(scan({ excludedConversations: [header().sessionId] })).toMatchObject({ added: 0, outsideProject: 7 })
+  expect(scan()).toMatchObject({ files: 7, added: 1, failed: 2, outsideProject: 6 })
+  expect(find('projectscopecanary')).toEqual([])
+  expect(queued()).toHaveLength(1)
+  expect(JSON.stringify(queued())).not.toContain('projectscopecanary')
+})
+
+it('rolls back the queue on interruption and polls after the registry appears', () => {
+  rmSync(join(options.path, 'projects.json'))
+  const reports = vi.fn()
+  let accepting = false
+  const stop = watchGeminiProfile(
+    db,
+    options,
+    (row) => {
+      const queued = accept(row)
+      if (!accepting) throw new Error('simulated sink interruption')
+      return queued
+    },
+    reports,
+    100,
+  )
+  try {
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ files: 0 }))
+    next()
+    writeFileSync(transcript, jsonl(header(), message('new', 'repeatablepublic')))
+    writeFileSync(
+      join(options.path, 'projects.json'),
+      JSON.stringify({ projects: { [options.root]: 'project' } }),
+    )
+    vi.advanceTimersByTime(100)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ added: 0, failed: 1 }))
+    expect(queued()).toEqual([])
+    expect(find('repeatablepublic')).toEqual([])
+    accepting = true
+    vi.advanceTimersByTime(100)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ added: 1, failed: 0 }))
+    expect(queued()).toHaveLength(1)
+    vi.advanceTimersByTime(100)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ read: 0 }))
+  } finally {
+    stop()
+  }
+  vi.advanceTimersByTime(100)
+  expect(reports).toHaveBeenCalledTimes(4)
+})
