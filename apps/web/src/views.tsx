@@ -32,6 +32,7 @@ import {
   type ExportFormat,
   type ExportPreview,
   type ExportSelection,
+  type GraphCitation,
   type Handoff,
   type Memory,
   type Message,
@@ -828,13 +829,14 @@ function Thread({
 }
 
 function Graph(p: Props) {
-  const [opened, setOpened] = useState<{ scope: string; item: Required<Source> }>()
+  const [opened, setOpened] = useState<{ scope: string; item: GraphCitation }>()
   const scope = key(p)
   const citation = opened?.scope === scope ? opened.item : undefined
   const selected = p.selection?.kind === 'graph-node' ? p.selection.id : undefined
   return (
     <>
       <KnowledgeGraph
+        key={JSON.stringify([p.scope, p.branch])}
         t={p.t}
         label={(value) => label(value, p.t)}
         call={p.call}
@@ -843,19 +845,48 @@ function Graph(p: Props) {
         refresh={p.refresh}
         reload={p.reload}
         selected={selected}
-        select={(item) => p.setSelection(item ? { kind: 'graph-node', id: item.entity_id } : null)}
+        select={(id) => p.setSelection(id ? { kind: 'graph-node', id } : null)}
         open={(item) => setOpened({ scope, item })}
       />
       {citation && (
         <Layer title={p.t('Source message', 'Исходное сообщение')} close={() => setOpened(undefined)}>
-          <Thread
-            p={p}
-            embedded
-            chosen={{ kind: 'source', id: citation.conversation_id, message: citation.message_id }}
-          />
+          <GraphEvidence p={p} citation={citation} />
         </Layer>
       )}
     </>
+  )
+}
+
+function GraphEvidence({ p, citation }: { p: Props; citation: GraphCitation }) {
+  const { t } = p
+  const [retry, setRetry] = useState(0)
+  const article = useRef<HTMLElement>(null)
+  const result = useLoad(key(p, JSON.stringify([citation, retry])), (signal) =>
+    p.call<Message>(
+      '/v1/graph/evidence', 'POST', { stream: p.scope, branch: p.branch, ...citation }, undefined, signal,
+    ),
+  )
+  useEffect(() => article.current?.focus({ preventScroll: true }), [result.data])
+  if (result.error instanceof ApiError && result.error.code === 'graph_source_unavailable')
+    return <Empty title={t('Source unavailable', 'Источник недоступен')} />
+  if (result.error !== undefined)
+    return <ErrorState t={t} error={result.error} retry={() => setRetry(retry + 1)} />
+  if (!result.data) return <Loading t={t} />
+  const message = result.data
+  const info = metadata(message)
+  return (
+    <article
+      className="message highlighted"
+      tabIndex={-1}
+      ref={article}
+      aria-label={`${t('Message', 'Сообщение')} ${short(message.id)}`}
+    >
+      <div className="message-head">
+        <strong>{label(info.role ?? t('Unknown role', 'Роль неизвестна'), t)}</strong>
+        <small>{[info.source, info.model, date(info.occurred_at, t)].filter(Boolean).join(' · ')}</small>
+      </div>
+      {readText(message.redacted_text)}
+    </article>
   )
 }
 

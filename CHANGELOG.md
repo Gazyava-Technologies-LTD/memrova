@@ -20,5 +20,6 @@
 - Added one-time import of OpenCode 2.6.7 session exports and checked Antigravity ACP access in an empty profile.
 - Added previewed consolidation of existing exact duplicates with source retention, stale-edit checks and atomic updates.
 - Added expiring device sync requests with cursor checks in the panel, CLI, SDK and Telegram. Unused preconnections no longer delay server shutdown.
+- Added paginated graph search and traversal with current source checks in the panel and SDK.
 
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

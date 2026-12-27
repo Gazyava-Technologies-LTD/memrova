@@ -152,6 +152,19 @@ it('round trips the client contract over HTTP and preserves permission and state
       code: 'revision_required',
     })
     expect(await writer.update(stream, update)).toMatchObject({ outcome: 'applied', revision: 2 })
+    const graph = { stream, branch: 'main' }
+    await expect(reader.listGraphNodes(graph)).rejects.toMatchObject({ statusCode: 403 })
+    const [node] = (await owner.listGraphNodes(graph)).nodes
+    expect(node).toMatchObject({ entity_id: 'note', revision: 2 })
+    const linked = await owner.listGraphNeighbors({ ...graph, entity_id: node.entity_id })
+    const proof = { ...graph, entity_id: node.entity_id, revision: node.revision, ...linked.node.sources[0] }
+    expect(await owner.readGraphEvidence(proof)).toMatchObject({
+      id: messages[0].id,
+      redacted_text: messages[0].redacted_text,
+    })
+    await expect(owner.readGraphEvidence({ ...proof, revision: 1 })).rejects.toMatchObject({
+      statusCode: 404,
+    })
     const variants = await writer.update(stream, {
       ...update,
       op_id: 'note-other',

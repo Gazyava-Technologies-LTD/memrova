@@ -46,14 +46,19 @@ export const sourcesAvailable = `NOT EXISTS (
     AND (latest.entity_id IS NULL OR e.conflicted OR latest.server_seq > r.server_seq
       OR (r.author<>'owner' AND latest.payload->>'branch' IS NOT NULL AND latest.payload->>'branch'<>?))
 )`
-const visible = `r.stream=?
-  AND (r.payload->>'branch' IS NULL OR r.payload->>'branch'=?)
-  AND (r.payload->>'worktree' IS NULL OR r.payload->>'worktree'=?)
-  AND (r.payload->>'device' IS NULL OR r.payload->>'device'=?)
-  AND (r.payload->>'expires_at' IS NULL OR julianday(r.payload->>'expires_at') > julianday('now'))
-  AND r.payload->>'status' NOT IN ('conflicted','outdated')
-  AND r.payload->>'lifecycle' IS NOT 'done'
-  AND ${sourcesAvailable}`
+export function memoryVisibility(
+  row: string,
+  { stream = '?', branch = '?', worktree = '?', device = '?', now = "'now'" } = {},
+) {
+  return `${row}.stream=${stream}
+    AND (${row}.payload->>'branch' IS NULL OR ${row}.payload->>'branch'=${branch})
+    AND (${row}.payload->>'worktree' IS NULL OR ${row}.payload->>'worktree'=${worktree})
+    AND (${row}.payload->>'device' IS NULL OR ${row}.payload->>'device'=${device})
+    AND (${row}.payload->>'expires_at' IS NULL OR julianday(${row}.payload->>'expires_at') > julianday(${now}))
+    AND ${row}.payload->>'status' NOT IN ('conflicted','outdated')
+    AND ${row}.payload->>'lifecycle' IS NOT 'done'`
+}
+const visible = `${memoryVisibility('r')} AND ${sourcesAvailable}`
 const fromIndex = `FROM memory_index i JOIN sync_revisions r USING(stream,entity_id,revision)`
 const args = (stream: string, scope: Scope) => [
   stream,

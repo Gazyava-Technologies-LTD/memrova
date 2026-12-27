@@ -79,6 +79,23 @@ export type Handoff = {
   }
 }
 export type Search = { messages: Message[]; memories: { mode: string; fallback?: string; hits: Memory[] } }
+export type GraphNode = Pick<Memory, 'entity_id' | 'revision'> & Pick<Payload, 'kind' | 'status' | 'body'>
+export type GraphLink = { from: string; target: string; relation: string; source: Required<Source> }
+export type GraphPage = {
+  nodes: GraphNode[]
+  links: GraphLink[]
+  more_links: boolean
+  cursor: string | null
+}
+export type GraphNeighborhood = {
+  node: GraphNode & { sources: Required<Source>[] }
+  neighbors: GraphNode[]
+  links: GraphLink[]
+  cursor: string | null
+}
+export type GraphCitation = Required<Source> & Pick<GraphNode, 'entity_id' | 'revision'> & {
+  edge?: Pick<GraphLink, 'target' | 'relation'>
+}
 export type Page<T> = { items: T[]; cursor: string | null }
 export type Capabilities = {
   protocol: string

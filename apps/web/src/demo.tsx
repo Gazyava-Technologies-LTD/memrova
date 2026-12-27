@@ -3,6 +3,9 @@ import {
   metadata,
   type Analytics,
   type ExportSelection,
+  type GraphCitation,
+  type GraphLink,
+  type GraphNode,
   type Memory,
   type Message,
   type Requester,
@@ -156,6 +159,81 @@ function demoAnalytics(items: Message[]): Analytics {
   }
 }
 
+function demoGraph(path: string, body: unknown, records: Memory[], messages: Message[]) {
+  const input = body as Partial<GraphCitation> & { query?: string; kind?: string; relation?: string }
+  const nodes: GraphNode[] = records.map(({ entity_id, revision, payload: { body, kind, status } }) => ({
+    entity_id,
+    revision,
+    body,
+    kind,
+    status,
+  }))
+  const links: GraphLink[] = records.flatMap(({ entity_id, payload }) =>
+    (payload.edges ?? []).flatMap(({ relation, target, evidence }) => {
+      const source = messages.find(({ id }) => id === evidence)
+      return source && nodes.some((node) => node.entity_id === target)
+        ? [
+            {
+              from: entity_id,
+              target,
+              relation,
+              source: { message_id: source.id, conversation_id: source.conversation_id },
+            },
+          ]
+        : []
+    }),
+  )
+  const filtered = input.relation ? links.filter((link) => link.relation === input.relation) : links
+  if (path === '/v1/graph') {
+    const needle = input.query?.toLowerCase() ?? ''
+    const matches = nodes.filter(
+      ({ entity_id, body, kind }) =>
+        (!input.kind || kind === input.kind) &&
+        (body.toLowerCase().includes(needle) || entity_id.includes(needle)) &&
+        (!input.relation || filtered.some((link) => link.from === entity_id || link.target === entity_id)),
+    )
+    const ids = new Set(matches.map(({ entity_id }) => entity_id))
+    return {
+      nodes: matches,
+      links: filtered.filter((link) => ids.has(link.from) && ids.has(link.target)),
+      more_links: false,
+      cursor: null,
+    }
+  }
+  const node = nodes.find(({ entity_id }) => entity_id === input.entity_id)
+  const record = records.find(({ entity_id }) => entity_id === input.entity_id)
+  if (!node || !record) throw new ApiError(404, 'graph_node_unavailable')
+  if (path === '/v1/graph/neighborhood') {
+    const incident = filtered.filter((link) => link.from === node.entity_id || link.target === node.entity_id)
+    const ids = new Set(incident.map((link) => (link.from === node.entity_id ? link.target : link.from)))
+    const sources = record.payload.evidence
+      .map(({ message_id }) => messages.find(({ id }) => id === message_id))
+      .filter((message) => message !== undefined)
+      .map(({ id, conversation_id }) => ({ message_id: id, conversation_id }))
+    return {
+      node: { ...node, sources },
+      neighbors: nodes.filter(({ entity_id }) => ids.has(entity_id)),
+      links: incident,
+      cursor: null,
+    }
+  }
+  const proof = messages.find(
+    ({ id, conversation_id }) => id === input.message_id && conversation_id === input.conversation_id,
+  )
+  const cited = input.edge
+    ? links.some(
+        (link) =>
+          link.from === node.entity_id &&
+          link.target === input.edge?.target &&
+          link.relation === input.edge.relation &&
+          link.source.message_id === input.message_id,
+      )
+    : record.payload.evidence.some(({ message_id }) => message_id === input.message_id)
+  if (!proof || !cited || node.revision !== input.revision)
+    throw new ApiError(404, 'graph_source_unavailable')
+  return proof
+}
+
 export const demo: Requester = async <T,>(input: string, method = 'GET', body?: unknown): Promise<T> => {
   const url = new URL(input, location.origin)
   const path = url.pathname
@@ -188,7 +266,15 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
   let result: unknown
   if (
     method !== 'GET' &&
-    !['/v1/search', '/v1/context', '/v1/context/export', '/v1/messages/resolve'].includes(path)
+    ![
+      '/v1/search',
+      '/v1/context',
+      '/v1/context/export',
+      '/v1/messages/resolve',
+      '/v1/graph',
+      '/v1/graph/neighborhood',
+      '/v1/graph/evidence',
+    ].includes(path)
   )
     throw new ApiError(403, 'demo_readonly')
   if (path === '/v1/projects') result = ['atlas', 'signal']
@@ -207,6 +293,8 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
   else if (path === '/v1/capabilities')
     result = { protocol: '1', fts5: true, vectorVersion: null, features: ['search', 'context'] }
   else if (path === '/v1/analytics') result = demoAnalytics(scopedMessages)
+  else if (path === '/v1/graph' || path.startsWith('/v1/graph/'))
+    result = demoGraph(path, body, scopedRecords, scopedMessages)
   else if (path === '/v1/messages/resolve') {
     const { message_ids } = body as { message_ids: string[] }
     result = {

@@ -275,6 +275,39 @@ const routes: Route[] = [
     errors: [404],
   },
   {
+    path: '/v1/graph',
+    method: 'post',
+    operationId: 'listGraphNodes',
+    auth: 'owner',
+    body: http.graphRequest,
+    response: http.graphResult,
+    errors: [404],
+    description:
+      'Page through up to 20 current, sourced records in a workspace and branch. Search by body or ID. A relationship filter selects nodes with an available incident link. Links in the overview connect nodes on the same page.',
+  },
+  {
+    path: '/v1/graph/neighborhood',
+    method: 'post',
+    operationId: 'listGraphNeighbors',
+    auth: 'owner',
+    body: http.graphNeighborhoodRequest,
+    response: http.graphNeighborhoodResult,
+    errors: [404],
+    description:
+      'Page through up to 12 incoming or outgoing relationships with available evidence. The selected node can be outside the current overview page.',
+  },
+  {
+    path: '/v1/graph/evidence',
+    method: 'post',
+    operationId: 'readGraphEvidence',
+    auth: 'owner',
+    body: http.graphEvidenceRequest,
+    response: http.graphEvidenceResult,
+    errors: [404],
+    description:
+      'Read one cited original message after revalidating the citing revision, its scope and, for a relationship, the target.',
+  },
+  {
     path: '/v1/context',
     method: 'post',
     operationId: 'getContext',

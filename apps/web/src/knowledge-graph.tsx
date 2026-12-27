@@ -1,9 +1,18 @@
 import { useEffect, useId, useState } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, MessageSquare, Minus, Plus } from 'lucide-react'
-import { useLoad, type Memory, type Requester, type Search, type Source } from './api'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, MessageSquare, Minus, Plus } from 'lucide-react'
+import {
+  ApiError,
+  kinds,
+  useLoad,
+  type GraphCitation,
+  type GraphLink,
+  type GraphNeighborhood,
+  type GraphNode,
+  type GraphPage,
+  type Requester,
+} from './api'
 import { Empty, ErrorState, type Translate } from './main'
 
-type Link = NonNullable<Memory['payload']['edges']>[number] & { from: string }
 type Props = {
   t: Translate
   label: (value: string) => string
@@ -13,27 +22,24 @@ type Props = {
   refresh: number
   reload: () => void
   selected?: string
-  select: (node?: Memory) => void
-  open: (item: Required<Source>) => void
+  select: (id?: string) => void
+  open: (citation: GraphCitation) => void
 }
 
-const requestStep = 20
-const maxRecords = 100
-const evidencePageSize = 12
 const short = (value: string) => (value.length > 23 ? `${value.slice(0, 12)}…${value.slice(-6)}` : value)
-const atNode = (link: Link, id: string) => link.from === id || link.target === id
-const linkKey = (link: Link) => JSON.stringify([link.from, link.target, link.relation, link.evidence])
+const atNode = (link: GraphLink, id: string) => link.from === id || link.target === id
+const linkKey = (link: GraphLink) =>
+  JSON.stringify([link.from, link.target, link.relation, link.source.message_id])
 
-function relationLabel(relation: string, t: Translate) {
-  const labels: Record<string, string> = {
+function relationLabels(t: Translate) {
+  return {
     uses: t('Uses', 'Использует'),
     depends_on: t('Depends on', 'Зависит от'),
     decided_in: t('Decided in', 'Решение принято в'),
     fixes: t('Fixes', 'Исправляет'),
     supersedes: t('Supersedes', 'Заменяет'),
     verified_by: t('Verified by', 'Проверено через'),
-  }
-  return labels[relation] ?? relation
+  } as Record<string, string>
 }
 
 function Loading({ t }: { t: Translate }) {
@@ -44,10 +50,57 @@ function Loading({ t }: { t: Translate }) {
   )
 }
 
+function useCursorPage(key: string) {
+  const [history, setHistory] = useState<{ key: string; cursors: string[] }>()
+  const cursors = history?.key === key ? history.cursors : []
+  return {
+    number: cursors.length + 1,
+    cursor: cursors.at(-1),
+    next: (cursor: string) => setHistory({ key, cursors: [...cursors, cursor] }),
+    previous: () => setHistory({ key, cursors: cursors.slice(0, -1) }),
+  }
+}
+
+function GraphPager({
+  page,
+  cursor,
+  t,
+  relationships = false,
+}: {
+  page: ReturnType<typeof useCursorPage>
+  cursor?: string | null
+  t: Translate
+  relationships?: boolean
+}) {
+  if (page.number === 1 && !cursor) return null
+  return (
+    <nav
+      className="toolbar"
+      aria-label={
+        relationships ? t('Relationship pages', 'Страницы связей') : t('Graph pages', 'Страницы графа')
+      }
+    >
+      <button className="button" disabled={page.number === 1} onClick={page.previous}>
+        <ArrowLeft size={14} />
+        {relationships
+          ? t('Previous relationships', 'Предыдущие связи')
+          : t('Previous nodes', 'Предыдущие узлы')}
+      </button>
+      <span className="meta" role="status">
+        {t(`Page ${page.number}`, `Страница ${page.number}`)}
+      </span>
+      <button className="button" disabled={!cursor} onClick={() => cursor && page.next(cursor)}>
+        {relationships ? t('Next relationships', 'Следующие связи') : t('Next nodes', 'Следующие узлы')}
+        <ArrowRight size={14} />
+      </button>
+    </nav>
+  )
+}
+
 export function KnowledgeGraph(p: Props) {
   const { t } = p
   const detailsId = useId()
-  const [limit, setLimit] = useState(requestStep)
+  const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState('')
   const [relation, setRelation] = useState('')
@@ -55,66 +108,70 @@ export function KnowledgeGraph(p: Props) {
   const [diagram, setDiagram] = useState(true)
   const [grouped, setGrouped] = useState(true)
   const [zoom, setZoom] = useState(100)
-  const scope = [p.stream, p.branch, p.refresh]
-  const data = useLoad(JSON.stringify([...scope, limit]), (signal) =>
-    p.call<Search>('/v1/search', 'POST', { stream: p.stream, branch: p.branch, limit }, undefined, signal),
-  )
-  const records = data.data?.memories.hits ?? []
-  const loaded = new Map(records.map((record) => [record.entity_id, record]))
-  const selectedIsMissing = Boolean(data.data && p.selected && !loaded.has(p.selected))
-  const { select } = p
+  const [graphRetry, setGraphRetry] = useState(0)
+  const [neighborRetry, setNeighborRetry] = useState(0)
+  const focused = neighborhood && Boolean(p.selected)
+  const scope = { stream: p.stream, branch: p.branch }
+  const graphKey = JSON.stringify([scope, p.refresh, query, kind, relation])
+  const neighborhoodKey = JSON.stringify([scope, p.refresh, p.selected, relation])
+  const catalogPage = useCursorPage(graphKey)
+  const relationshipPage = useCursorPage(neighborhoodKey)
+  const labels = relationLabels(t)
   useEffect(() => {
-    if (selectedIsMissing) select()
-  }, [selectedIsMissing, select])
-  const links = [
-    ...new Map(
-      records.flatMap((record) =>
-        (record.payload.edges ?? []).map((edge) => {
-          const link = { ...edge, from: record.entity_id }
-          return [linkKey(link), link] as const
-        }),
-      ),
-    ).values(),
-  ]
-  const outsidePage = links.filter((link) => !loaded.has(link.target)).length
-  const kinds = [...new Set(records.map((node) => node.payload.kind))]
-  const relations = [...new Set(links.map((link) => link.relation))]
-  const activeKind = kinds.includes(kind) ? kind : ''
-  const activeRelation = relations.includes(relation) ? relation : ''
-  const needle = query.trim().toLowerCase()
-  const matches = new Map(
-    records
-      .filter(
-        ({ entity_id, payload }) =>
-          (!activeKind || payload.kind === activeKind) &&
-          (!needle ||
-            payload.body.toLowerCase().includes(needle) ||
-            entity_id.toLowerCase().includes(needle)),
-      )
-      .map((node) => [node.entity_id, node]),
+    const timer = setTimeout(() => setQuery(draft.trim()), 250)
+    return () => clearTimeout(timer)
+  }, [draft])
+  const graph = useLoad(JSON.stringify([graphKey, catalogPage.cursor, focused, graphRetry]), (signal) =>
+    focused
+      ? undefined
+      : p.call<GraphPage>(
+          '/v1/graph',
+          'POST',
+          {
+            ...scope,
+            query,
+            kind: kind || undefined,
+            relation: relation || undefined,
+            cursor: catalogPage.cursor,
+          },
+          undefined,
+          signal,
+        ),
   )
-  const matchingLinks = links.filter(
-    (link) =>
-      matches.has(link.from) &&
-      matches.has(link.target) &&
-      (!activeRelation || activeRelation === link.relation),
+  const nearby = useLoad(
+    JSON.stringify([neighborhoodKey, relationshipPage.cursor, neighborRetry]),
+    (signal) =>
+      p.selected
+        ? p.call<GraphNeighborhood>(
+            '/v1/graph/neighborhood',
+            'POST',
+            {
+              ...scope,
+              entity_id: p.selected,
+              relation: relation || undefined,
+              cursor: relationshipPage.cursor,
+            },
+            undefined,
+            signal,
+          )
+        : undefined,
   )
-  const connected = new Set(matchingLinks.flatMap((link) => [link.from, link.target]))
-  const candidates = new Map([...matches].filter(([id]) => !activeRelation || connected.has(id)))
-  const selected = p.selected ? candidates.get(p.selected) : undefined
-  const focused = neighborhood && selected !== undefined
-  const nearby = focused
-    ? new Set([
-        selected.entity_id,
-        ...matchingLinks
-          .filter((link) => atNode(link, selected.entity_id))
-          .flatMap((link) => [link.from, link.target]),
-      ])
-    : undefined
-  const nodes = [...candidates.values()].filter((item) => !nearby || nearby.has(item.entity_id))
-  const visibleLinks = nearby
-    ? matchingLinks.filter((link) => nearby.has(link.from) && nearby.has(link.target))
-    : matchingLinks
+  const display = focused ? nearby : graph
+  const nodes =
+    focused && nearby.data
+      ? [nearby.data.node, ...nearby.data.neighbors.filter((node) => node.entity_id !== p.selected)]
+      : (graph.data?.nodes ?? [])
+  const links = (focused ? nearby.data?.links : graph.data?.links) ?? []
+  function retry(error: unknown, mode: 'overview' | 'neighborhood') {
+    if (error instanceof ApiError && error.code === 'invalid_cursor') p.reload()
+    else if (mode === 'overview') setGraphRetry((count) => count + 1)
+    else setNeighborRetry((count) => count + 1)
+  }
+  function follow(id: string) {
+    p.select(id)
+    setNeighborhood(true)
+    document.getElementById(detailsId)?.focus()
+  }
 
   return (
     <div className="stack">
@@ -125,47 +182,54 @@ export function KnowledgeGraph(p: Props) {
             {t('Refresh graph', 'Обновить граф')}
           </button>
         </div>
-        <p className="meta">
-          {t(
-            'The graph uses returned memory records in this workspace and branch. The search API returns up to 100 records.',
-            'Граф использует полученные записи памяти в выбранной области и ветке. API поиска возвращает до 100 записей.',
-          )}
-        </p>
+        {!focused && (
+          <p className="meta">
+            {t(
+              'Select a node to explore its relationships across this workspace and branch.',
+              'Выберите узел, чтобы посмотреть его связи во всей выбранной области и ветке.',
+            )}
+          </p>
+        )}
         <div className="toolbar filters">
-          <label>
-            {t('Find a node', 'Найти узел')}
-            <input
-              aria-label={t('Find a node', 'Найти узел')}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-          <label>
-            {t('Node category', 'Категория узла')}
-            <select
-              aria-label={t('Node category', 'Категория узла')}
-              value={activeKind}
-              onChange={(event) => setKind(event.target.value)}
-            >
-              <option value="">{t('All categories', 'Все категории')}</option>
-              {kinds.map((value) => (
-                <option key={value} value={value}>
-                  {p.label(value)}
-                </option>
-              ))}
-            </select>
-          </label>
+          {!focused && (
+            <>
+              <label>
+                {t('Find a node', 'Найти узел')}
+                <input
+                  aria-label={t('Find a node', 'Найти узел')}
+                  value={draft}
+                  maxLength={512}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </label>
+              <label>
+                {t('Node category', 'Категория узла')}
+                <select
+                  aria-label={t('Node category', 'Категория узла')}
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value)}
+                >
+                  <option value="">{t('All categories', 'Все категории')}</option>
+                  {kinds.map((value) => (
+                    <option key={value} value={value}>
+                      {p.label(value)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
           <label>
             {t('Relationship type', 'Тип связи')}
             <select
               aria-label={t('Relationship type', 'Тип связи')}
-              value={activeRelation}
+              value={relation}
               onChange={(event) => setRelation(event.target.value)}
             >
               <option value="">{t('All relationships', 'Все связи')}</option>
-              {relations.map((value) => (
+              {Object.entries(labels).map(([value, name]) => (
                 <option key={value} value={value}>
-                  {relationLabel(value, t)}
+                  {name}
                 </option>
               ))}
             </select>
@@ -181,12 +245,12 @@ export function KnowledgeGraph(p: Props) {
           <button
             className="button"
             aria-pressed={focused}
-            disabled={!selected}
+            disabled={!p.selected}
             onClick={() => setNeighborhood(!focused)}
           >
             {t('One-hop neighborhood', 'Окрестность в один переход')}
           </button>
-          {selected && (
+          {p.selected && (
             <button className="button" onClick={() => document.getElementById(detailsId)?.focus()}>
               {t('Inspect node', 'К сведениям об узле')}
             </button>
@@ -202,38 +266,41 @@ export function KnowledgeGraph(p: Props) {
             </label>
           )}
         </div>
-        {data.error !== undefined ? (
-          <ErrorState t={t} error={data.error} retry={p.reload} />
-        ) : !data.data ? (
+        {display.error instanceof ApiError && display.error.code === 'graph_node_unavailable' ? (
+          <Empty
+            title={t(
+              'This node is unavailable in this workspace and branch.',
+              'Узел недоступен в этой области и ветке.',
+            )}
+          />
+        ) : display.error !== undefined ? (
+          <ErrorState
+            t={t}
+            error={display.error}
+            retry={() => retry(display.error, focused ? 'neighborhood' : 'overview')}
+          />
+        ) : !display.data ? (
           <Loading t={t} />
         ) : (
           <>
             <div className="graph-summary meta" role="status">
               {t(
-                `Showing ${nodes.length} of ${records.length} loaded records · ${visibleLinks.length} relationships`,
-                `Показано записей ${nodes.length} из ${records.length} · связей ${visibleLinks.length}`,
+                `Nodes on this page ${nodes.length} · Relationships ${links.length}`,
+                `Узлов на странице ${nodes.length} · связей ${links.length}`,
               )}
-              {outsidePage > 0 && (
+              {!focused && graph.data?.more_links && (
                 <p>
                   {t(
-                    `Relationships with targets outside the loaded records: ${outsidePage}.`,
-                    `Связей с целями вне загруженных записей: ${outsidePage}.`,
+                    'Select a node to page through its relationships.',
+                    'Выберите узел, чтобы посмотреть все его связи по страницам.',
                   )}
                 </p>
               )}
             </div>
-            {records.length === limit && limit < maxRecords && (
-              <button
-                className="button graph-load"
-                onClick={() => setLimit(Math.min(limit + requestStep, maxRecords))}
-              >
-                {t('Load more recent records', 'Загрузить ещё недавние записи')}
-              </button>
-            )}
             {!nodes.length ? (
               <Empty
                 title={
-                  records.length
+                  query || kind || relation
                     ? t('No nodes match the filters', 'Узлов по этим фильтрам нет')
                     : t('No records in this workspace and branch', 'В этой области и ветке нет записей')
                 }
@@ -267,27 +334,42 @@ export function KnowledgeGraph(p: Props) {
                 <GraphDiagram
                   p={p}
                   nodes={nodes}
-                  links={visibleLinks}
-                  selected={selected?.entity_id}
+                  links={links}
+                  selected={p.selected}
                   zoom={zoom}
                   grouped={grouped}
                 />
               </>
             ) : (
-              <GraphTable p={p} nodes={nodes} links={visibleLinks} selected={selected?.entity_id} />
+              <GraphTable p={p} nodes={nodes} links={links} selected={p.selected} />
             )}
           </>
         )}
+        {!focused && <GraphPager page={catalogPage} cursor={graph.data?.cursor} t={t} />}
       </section>
-      {selected && (
-        <GraphDetails
-          key={selected.entity_id}
+      {p.selected && (!focused || nearby.error === undefined) && (
+        <section
           id={detailsId}
-          p={p}
-          node={selected}
-          nodes={loaded}
-          links={visibleLinks.filter((link) => atNode(link, selected.entity_id))}
-        />
+          className="card graph-node-details"
+          aria-label={t('Selected node', 'Выбранный узел')}
+          tabIndex={-1}
+        >
+          {nearby.error instanceof ApiError && nearby.error.code === 'graph_node_unavailable' ? (
+            <Empty
+              title={t(
+                'This node is unavailable in this workspace and branch.',
+                'Узел недоступен в этой области и ветке.',
+              )}
+            />
+          ) : nearby.error !== undefined ? (
+            <ErrorState t={t} error={nearby.error} retry={() => retry(nearby.error, 'neighborhood')} />
+          ) : !nearby.data ? (
+            <Loading t={t} />
+          ) : (
+            <GraphDetails p={p} data={nearby.data} follow={follow} />
+          )}
+          <GraphPager page={relationshipPage} cursor={nearby.data?.cursor} t={t} relationships />
+        </section>
       )}
     </div>
   )
@@ -300,17 +382,17 @@ const rowGap = 26
 const padding = 18
 type Point = { x: number; y: number }
 
-function graphLayout(nodes: Memory[], grouped: boolean) {
+function graphLayout(nodes: GraphNode[], grouped: boolean) {
   const positions = new Map<string, Point>()
   const headings: (Point & { kind: string })[] = []
-  const groups = new Map<string, Memory[]>()
+  const groups = new Map<string, GraphNode[]>()
   let height = padding
   let columns = Math.min(3, nodes.length)
   if (grouped) {
     for (const node of nodes) {
-      const group = groups.get(node.payload.kind) ?? []
+      const group = groups.get(node.kind) ?? []
       group.push(node)
-      groups.set(node.payload.kind, group)
+      groups.set(node.kind, group)
     }
     const entries = [...groups]
     columns = Math.min(3, entries.length)
@@ -370,8 +452,8 @@ function GraphDiagram({
   grouped,
 }: {
   p: Props
-  nodes: Memory[]
-  links: Link[]
+  nodes: GraphNode[]
+  links: GraphLink[]
   selected?: string
   zoom: number
   grouped: boolean
@@ -425,11 +507,11 @@ function GraphDiagram({
                 key={node.entity_id}
                 className="graph-node"
                 aria-pressed={node.entity_id === selected}
-                aria-label={`${p.t('Select node', 'Выбрать узел')} ${node.payload.body}`}
+                aria-label={`${p.t('Select node', 'Выбрать узел')} ${node.body}`}
                 style={{ left: point.x, top: point.y, width: nodeWidth, height: nodeHeight }}
-                onClick={() => p.select(node)}
+                onClick={() => p.select(node.entity_id)}
               >
-                <span>{node.payload.body}</span>
+                <span>{node.body}</span>
                 <code className="meta">{short(node.entity_id)}</code>
               </button>
             )
@@ -447,8 +529,8 @@ function GraphTable({
   selected,
 }: {
   p: Props
-  nodes: Memory[]
-  links: Link[]
+  nodes: GraphNode[]
+  links: GraphLink[]
   selected?: string
 }) {
   return (
@@ -468,12 +550,12 @@ function GraphTable({
                 <button
                   className="text-button"
                   aria-pressed={node.entity_id === selected}
-                  onClick={() => p.select(node)}
+                  onClick={() => p.select(node.entity_id)}
                 >
-                  {node.payload.body}
+                  {node.body}
                 </button>
                 <small>
-                  {p.label(node.payload.kind)} · {p.label(node.payload.status)}
+                  {p.label(node.kind)} · {p.label(node.status)}
                 </small>
               </td>
               <td>{links.filter((link) => link.target === node.entity_id).length}</td>
@@ -488,147 +570,101 @@ function GraphTable({
 
 function GraphDetails({
   p,
-  id,
-  node,
-  links,
-  nodes,
+  data,
+  follow,
 }: {
   p: Props
-  id: string
-  node: Memory
-  links: Link[]
-  nodes: Map<string, Memory>
+  data: GraphNeighborhood
+  follow: (id: string) => void
 }) {
   const { t } = p
-  const [page, setPage] = useState(0)
-  const currentPage = Math.min(page, Math.max(0, Math.ceil(links.length / evidencePageSize) - 1))
-  const displayed = links.slice(currentPage * evidencePageSize, (currentPage + 1) * evidencePageSize)
-  const ids = [
-    ...new Set([
-      ...node.payload.evidence.map((entry) => entry.message_id),
-      ...displayed.map((link) => link.evidence),
-    ]),
-  ]
-  const evidence = useLoad(
-    JSON.stringify([p.stream, p.branch, p.refresh, node.entity_id, node.revision, ids]),
-    (signal) =>
-      ids.length
-        ? p.call<{ items: Required<Source>[] }>(
-            '/v1/messages/resolve',
-            'POST',
-            { stream: p.stream, branch: p.branch, message_ids: ids },
-            undefined,
-            signal,
-          )
-        : undefined,
-  )
-  const resolved = new Map(evidence.data?.items.map((source) => [source.message_id, source]))
-  function citation(id: string, relation: boolean) {
-    const source = resolved.get(id)
+  const { node, neighbors, links } = data
+  const nodes = new Map(neighbors.map((item) => [item.entity_id, item]))
+  const labels = relationLabels(t)
+  function citation(source: GraphCitation, relation = false) {
     const title = relation
       ? t('Open relationship evidence', 'Открыть доказательство связи')
       : t('Open record source', 'Открыть источник записи')
-    return source ? (
-      <button className="button" aria-label={`${title} ${id}`} onClick={() => p.open(source)}>
+    return (
+      <button className="button" aria-label={`${title} ${source.message_id}`} onClick={() => p.open(source)}>
         <MessageSquare size={14} />
-        {relation ? t('Open evidence', 'Открыть доказательство') : title} <code>{short(id)}</code>
+        {relation ? t('Open evidence', 'Открыть доказательство') : title}{' '}
+        <code>{short(source.message_id)}</code>
       </button>
-    ) : evidence.data ? (
-      <span className="meta">{t('Source unavailable', 'Источник недоступен')}</span>
-    ) : null
+    )
   }
   return (
-    <section id={id} className="card" aria-label={t('Selected node', 'Выбранный узел')} tabIndex={-1}>
+    <>
       <div className="card-title">
         <h2>{t('Selected node', 'Выбранный узел')}</h2>
         <code>
           {node.entity_id} · r{node.revision}
         </code>
       </div>
-      <p className="memory-body">{node.payload.body}</p>
+      <p className="memory-body">{node.body}</p>
       <div className="meta">
-        {p.label(node.payload.kind)} · {p.label(node.payload.status)}
+        {p.label(node.kind)} · {p.label(node.status)}
       </div>
-      {evidence.error !== undefined ? (
-        <ErrorState t={t} error={evidence.error} retry={p.reload} />
-      ) : ids.length > 0 && !evidence.data ? (
-        <Loading t={t} />
-      ) : (
-        <div className="evidence">
-          {[...new Set(node.payload.evidence.map((item) => item.message_id))].map((id) => (
-            <div key={id}>{citation(id, false)}</div>
-          ))}
-        </div>
-      )}
-      {links.length ? (
-        <>
-          <div className="table-wrap">
-            <table
-              className="graph-table"
-              aria-label={t('Selected node relationships', 'Связи выбранного узла')}
-            >
-              <thead>
-                <tr>
-                  <th scope="col">{t('Neighbor', 'Соседний узел')}</th>
-                  <th scope="col">{t('Relationship', 'Связь')}</th>
-                  <th scope="col">{t('Evidence', 'Доказательство')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {displayed.map((link) => {
-                  const outgoing = link.from === node.entity_id
-                  const neighbor = nodes.get(outgoing ? link.target : link.from)!
-                  return (
-                    <tr key={linkKey(link)}>
-                      <td>
-                        <button className="text-button" onClick={() => p.select(neighbor)}>
-                          {neighbor.payload.body}
-                        </button>
-                      </td>
-                      <td>
-                        <small>
-                          {outgoing ? <ArrowUp size={13} /> : <ArrowDown size={13} />}{' '}
-                          {outgoing ? t('Outgoing', 'Исходящая') : t('Incoming', 'Входящая')}
-                        </small>
-                        {relationLabel(link.relation, t)}
-                      </td>
-                      <td>{citation(link.evidence, true)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+      <div className="evidence">
+        {node.sources.map((source) => (
+          <div key={source.message_id}>
+            {citation({ ...source, entity_id: node.entity_id, revision: node.revision })}
           </div>
-          {links.length > evidencePageSize && (
-            <div className="toolbar">
-              <button
-                className="button"
-                disabled={currentPage === 0}
-                onClick={() => setPage(currentPage - 1)}
-              >
-                {t('Previous relationships', 'Предыдущие связи')}
-              </button>
-              <span className="meta">
-                {currentPage + 1} / {Math.ceil(links.length / evidencePageSize)}
-              </span>
-              <button
-                className="button"
-                disabled={(currentPage + 1) * evidencePageSize >= links.length}
-                onClick={() => setPage(currentPage + 1)}
-              >
-                {t('Next relationships', 'Следующие связи')} <ArrowRight size={14} />
-              </button>
-            </div>
-          )}
-        </>
+        ))}
+      </div>
+      {links.length ? (
+        <div className="table-wrap">
+          <table
+            className="graph-table"
+            aria-label={t('Selected node relationships', 'Связи выбранного узла')}
+          >
+            <thead>
+              <tr>
+                <th scope="col">{t('Neighbor', 'Соседний узел')}</th>
+                <th scope="col">{t('Relationship', 'Связь')}</th>
+                <th scope="col">{t('Evidence', 'Доказательство')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {links.map((link) => {
+                const outgoing = link.from === node.entity_id
+                const neighbor = nodes.get(outgoing ? link.target : link.from)!
+                return (
+                  <tr key={linkKey(link)}>
+                    <td>
+                      <button className="text-button" onClick={() => follow(neighbor.entity_id)}>
+                        {neighbor.body}
+                      </button>
+                    </td>
+                    <td>
+                      <small>
+                        {outgoing ? <ArrowUp size={13} /> : <ArrowDown size={13} />}{' '}
+                        {outgoing ? t('Outgoing', 'Исходящая') : t('Incoming', 'Входящая')}
+                      </small>
+                      {labels[link.relation] ?? link.relation}
+                    </td>
+                    <td>
+                      {citation(
+                        {
+                          ...link.source,
+                          entity_id: link.from,
+                          revision: outgoing ? node.revision : neighbor.revision,
+                          edge: { target: link.target, relation: link.relation },
+                        },
+                        true,
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : (
         <p className="meta graph-summary">
-          {t(
-            'No relationships for this record in the current view.',
-            'В текущем представлении у записи нет связей.',
-          )}
+          {t('No available relationships on this page.', 'На этой странице нет доступных связей.')}
         </p>
       )}
-    </section>
+    </>
   )
 }

@@ -1,5 +1,6 @@
 import { syncRequests } from './sync-requests.js'
 import { messageRoutes } from './messages.js'
+import { graphRoutes } from './graph.js'
 import { analytics } from './analytics.js'
 import { openapi } from '../../packages/core/openapi.js'
 import {
@@ -72,6 +73,7 @@ export function routes(
   }
   workers(app, home, global, database, identity, owner)
   messageRoutes(app, database, global, limit, owner)
+  graphRoutes(app, database, owner)
   function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
     const { bavail, bsize } = statfsSync(home)
     if (bavail * bsize < 16 * 1024 * 1024) throw new SyncError(503, 'storage_reserve')

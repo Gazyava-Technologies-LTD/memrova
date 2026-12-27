@@ -875,8 +875,8 @@ td small {
 .graph-summary {
   margin: 8px 0;
 }
-.graph-load {
-  margin-bottom: 5px;
+.graph-node-details .card-title code {
+  overflow-wrap: anywhere;
 }
 .graph-switches .button[aria-pressed='true'] {
   border-color: var(--accent);

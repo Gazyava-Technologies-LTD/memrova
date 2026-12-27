@@ -18,11 +18,13 @@ Use **Open source** to jump to the exact message. The panel looks up the convers
 
 ## Explore the knowledge graph
 
-Open **Knowledge graph** to view the returned memory records and their directed relationships in the current workspace and branch. Search by record text or ID, and narrow the view by category or relationship type. The diagram supports category grouping, zoom and scrolling. **Table** lists the same filtered records with incoming and outgoing relationship counts.
+Open **Knowledge graph** to browse the current workspace and branch. **Next nodes** and **Previous nodes** move through pages of 20 records, newest revisions first. Search matches record text or ID across the entire selected scope, including Cyrillic text. Filter by category or by an available incoming or outgoing relationship. The diagram supports category grouping, zoom and scrolling. **Table** lists the same records with relationship counts for the displayed links.
 
-Select a record in either view to inspect its sources and relationships. **One-hop neighborhood** keeps the selected record and its directly connected neighbors in view. The relationship table shows the direction, type and cited message for each connection. Open its evidence to jump to the exact message if it is available in the selected scope.
+Select a record to see its full text, original messages and incoming and outgoing relationships. **One-hop neighborhood** shows the selected record and the neighbors on the current relationship page, even when they are outside the overview page or its text and category filters. Use **Next relationships** to see additional connections or choose a neighbor to move the view to that record. The relationship type filter applies in both views.
 
-The view starts with up to 20 recent records. **Load more recent records** requests a larger result, up to the search API limit of 100. The graph draws links between returned records and reports relationships whose targets are outside the loaded set. Counts, filters and neighborhoods describe this search result.
+The server checks the current revisions and original messages within the requested scope. If it can no longer confirm an original for a link, it omits that link. **Open evidence** checks the citing revision again and opens the exact message. Each overview page carries short previews and up to 80 links between its own nodes. A neighborhood page contains up to 12 relationships and their neighbor previews. **Refresh graph** restarts pagination against the latest records.
+
+The owner SDK provides `listGraphNodes`, `listGraphNeighbors` and `readGraphEvidence`. Each call takes an object with the workspace stream and branch. Use the same filters and cursor to continue a page. An evidence request includes the citing entity ID and revision as well as the message and conversation IDs. A stale citation returns HTTP 404.
 
 ## Build a context export
 

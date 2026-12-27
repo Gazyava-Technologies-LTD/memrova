@@ -211,6 +211,19 @@ export class Client {
   search(stream: string, scope: Omit<z.input<typeof http.searchRequest>, 'stream'>) {
     return this.json(http.searchResult, '/v1/search', { stream, ...scope })
   }
+  listGraphNodes(input: z.input<typeof http.graphRequest>) {
+    return this.json(http.graphResult, '/v1/graph', http.graphRequest.parse(input))
+  }
+  listGraphNeighbors(input: z.input<typeof http.graphNeighborhoodRequest>) {
+    return this.json(
+      http.graphNeighborhoodResult,
+      '/v1/graph/neighborhood',
+      http.graphNeighborhoodRequest.parse(input),
+    )
+  }
+  readGraphEvidence(input: z.input<typeof http.graphEvidenceRequest>) {
+    return this.json(http.graphEvidenceResult, '/v1/graph/evidence', http.graphEvidenceRequest.parse(input))
+  }
   getContext(stream: string, scope: Omit<z.input<typeof http.contextRequest>, 'stream'>) {
     return this.json(http.contextResult, '/v1/context', { stream, ...scope })
   }

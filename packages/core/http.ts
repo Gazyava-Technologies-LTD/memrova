@@ -205,6 +205,57 @@ export const webLoginResult = z.strictObject({ csrf: bearer })
 
 export const messageScope = streamRequest.extend({ branch: contextInput.shape.branch })
 export const messageSource = z.strictObject({ message_id: idSchema, conversation_id: idSchema })
+const graphKind = memorySchema.shape.kind
+const graphRelation = memorySchema.shape.edges.unwrap().element.shape.relation
+const graphScope = messageScope.extend({ worktree: contextInput.shape.worktree })
+const graphCursor = z.string().regex(/^[A-Za-z0-9_-]+$/).max(512)
+const graphEntity = z.strictObject({ entity_id: idSchema, revision: z.int().positive() })
+const graphNode = graphEntity.extend({
+  kind: graphKind,
+  status: memorySchema.shape.status,
+  body: z.string().max(241),
+})
+const graphLink = z.strictObject({
+  from: idSchema,
+  target: idSchema,
+  relation: graphRelation,
+  source: messageSource,
+})
+export const graphRequest = graphScope.extend({
+  query: z.string().trim().max(512).optional(),
+  kind: graphKind.optional(),
+  relation: graphRelation.optional(),
+  cursor: graphCursor.optional(),
+})
+export const graphResult = z.strictObject({
+  nodes: z.array(graphNode).max(20),
+  links: z.array(graphLink).max(80),
+  more_links: z.boolean(),
+  cursor: graphCursor.nullable(),
+})
+export const graphNeighborhoodRequest = graphScope.extend({
+  entity_id: idSchema,
+  relation: graphRelation.optional(),
+  cursor: graphCursor.optional(),
+})
+export const graphNeighborhoodResult = z.strictObject({
+  node: graphNode.extend({
+    body: memorySchema.shape.body,
+    sources: z.array(messageSource).max(64),
+  }),
+  neighbors: z.array(graphNode).max(12),
+  links: z.array(graphLink).max(12),
+  cursor: graphCursor.nullable(),
+})
+export const graphEvidenceRequest = graphScope.extend({
+  ...graphEntity.shape,
+  ...messageSource.shape,
+  edge: z.strictObject({ target: idSchema, relation: graphRelation }).optional(),
+})
+export const graphEvidenceResult = z.strictObject({
+  ...messageFields,
+  payload: historySchema.pick({ role: true, source: true, model: true, occurred_at: true }),
+})
 export const resolveMessagesRequest = messageScope.extend({ message_ids: z.array(idSchema).min(1).max(1000) })
 export const resolveMessagesResult = z.strictObject({ items: z.array(messageSource) })
 const contextSelection = messageScope.extend({
