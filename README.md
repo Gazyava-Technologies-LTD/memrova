@@ -52,6 +52,7 @@ The foreground daemon serves one approved root per home. It checks the current G
 Collection is opt-in. The server can read synchronized data. This system does not provide end-to-end encryption. Restrict access to server storage, profiles and backups. Never test with real keys. Automatic masking is best effort. Use project exclusion for sensitive material.
 
 - For an offline-only workspace, use an independent home and `--local` on **both** import and daemon. This uses a separate database and requires no pairing. Agent programs can still make their own network requests.
+- To [watch several profiles together](docs/sources.md), start the daemon with `--sources /path/to/sources.json`. Check individual readers from the approved root with `memrova collectors --json`.
 - For automatic context, [OpenCode](docs/opencode-context.md) and [Gemini CLI](docs/gemini-registration.md#optional-startup-context) require separate opt-in. The selected agent can send this text to its configured model provider.
 - [Gemini CLI live collection](docs/gemini-live.md) watches new JSONL messages with `--source gemini-cli --profile NAME --path /path/to/.gemini --harness-version 0.74.1`.
 - [OpenCode live collection](docs/opencode-live.md) supports selected SQLite profiles on 1.19.6 and 2.6.7. Supply `--source opencode --profile NAME --path DB --harness-version VERSION` to the daemon.

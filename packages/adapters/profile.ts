@@ -87,14 +87,31 @@ export function watchProfile(
   accept: Accept,
   onReport: (result: ProfileReport | { unavailable: true }) => void,
   intervalMs = 1500,
+  isolated = false,
 ) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 100) throw new Error('Invalid poll interval')
-  onReport(scanProfile(cache, options, accept))
+  // An absent profile cannot advance its file cursor. Commit the hold before
+  // touching the filesystem so late files and separate imports honor it too.
+  prepareCache(cache, options)
+  const scope = hash(options.source, options.profile, options.project)
+  if (options.paused || options.privateMode)
+    cache
+      .prepare('INSERT OR IGNORE INTO import_profile_holds(scope,started) VALUES(?,?)')
+      .run(scope, Date.now())
+  else
+    cache
+      .prepare('UPDATE import_profile_holds SET ended=max(started,?) WHERE scope=? AND ended IS NULL')
+      .run(Date.now(), scope)
   let active = true
   const run = () => {
     if (!active) return
     let report
     try {
+      if (
+        isolated &&
+        (realpathSync(options.path) !== options.path || realpathSync(options.root) !== options.root)
+      )
+        throw new Error('Profile or root changed')
       report = scanProfile(cache, options, accept)
     } catch {
       onReport({ unavailable: true })
@@ -102,6 +119,8 @@ export function watchProfile(
     }
     onReport(report)
   }
+  if (isolated) run()
+  else onReport(scanProfile(cache, options, accept))
   const timer = setInterval(run, intervalMs)
   const watchers: FSWatcher[] = []
   let pending: NodeJS.Timeout | undefined

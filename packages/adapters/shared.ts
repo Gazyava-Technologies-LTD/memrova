@@ -41,6 +41,13 @@ export function prepareCache(db: DatabaseSync, options: ImportOptions) {
       PRIMARY KEY (project, id, origin)
     ) STRICT;
     CREATE TABLE IF NOT EXISTS import_denied (id TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE IF NOT EXISTS import_profile_holds (
+      scope TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER
+    ) STRICT;
+    CREATE UNIQUE INDEX IF NOT EXISTS import_profile_active_hold
+      ON import_profile_holds(scope) WHERE ended IS NULL;
+    CREATE INDEX IF NOT EXISTS import_profile_intervals
+      ON import_profile_holds(scope,started);
     CREATE TABLE IF NOT EXISTS import_offsets (
       source_key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, signature TEXT NOT NULL,
       seq INTEGER NOT NULL, skip_partial INTEGER NOT NULL, context_pos INTEGER NOT NULL
@@ -153,6 +160,21 @@ export function ingest(
   })
   if (!parsed.success) return finish('errors')
   const value = parsed.data
+  if (
+    (value.source === 'claude-code' || value.source === 'codex') &&
+    db
+      .prepare(
+        'SELECT 1 FROM import_profile_holds WHERE scope=? AND started<=? AND (ended IS NULL OR ended>=?) LIMIT 1',
+      )
+      .get(
+        hash(value.source, options.profile, options.project),
+        Date.parse(value.occurred_at),
+        Date.parse(value.occurred_at),
+      )
+  ) {
+    db.prepare('INSERT OR IGNORE INTO import_denied VALUES (?)').run(id)
+    return finish('excluded')
+  }
   if (value.source === 'opencode' && openCodePrivate(db, options, value.occurred_at, row.completed))
     return finish('excluded')
   if (options.since !== undefined && Date.parse(value.occurred_at) < options.since) return finish('excluded')

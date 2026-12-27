@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, link, lstat, mkdtemp, open, realpath, rename, rmdir, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { readSources } from './sources.js'
 import { openCodeVersion } from '../../packages/adapters/opencode-live.js'
 import { slug } from '../../packages/adapters/schema.js'
 import { validProject } from '../../packages/database/index.js'
@@ -20,6 +21,8 @@ export interface AutostartOptions {
   branch?: string
   source?: 'codex' | 'claude-code' | 'opencode' | 'gemini-cli'
   harnessVersion?: string
+  sources?: string
+  sourcesDigest?: string
   profilePath?: string
   profile?: string
   paused?: boolean
@@ -48,7 +51,7 @@ function argument(value: string) {
   return '"' + value.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('%', '%%') + '"'
 }
 
-function render(options: AutostartOptions, unitPath: string) {
+function render(options: AutostartOptions, unitPath: string, removing: boolean) {
   const { project, branch, profile, source } = options
   if (typeof project !== 'string' || !validProject.test(project)) throw new RangeError('Provide a project ID')
   if (branch !== undefined && (!branch || controls.test(branch))) throw new RangeError('Invalid branch')
@@ -79,6 +82,23 @@ function render(options: AutostartOptions, unitPath: string) {
   const profilePath =
     options.profilePath === undefined ? undefined : absolute(options.profilePath, 'profile directory')
   const args = [node, cli, 'daemon', '--root', root, '--project', project, '--home', home]
+  if (options.sources !== undefined) {
+    if (
+      source !== undefined ||
+      profile !== undefined ||
+      profilePath !== undefined ||
+      options.autoCheckpoint ||
+      options.harnessVersion !== undefined
+    )
+      throw new RangeError('Choose a single profile or --sources')
+    const manifest = absolute(options.sources, 'sources file')
+    const digest =
+      removing && options.sourcesDigest !== undefined
+        ? options.sourcesDigest
+        : readSources(manifest, options.sourcesDigest).digest
+    if (!/^[a-f0-9]{64}$/.test(digest)) throw new RangeError('Invalid sources SHA-256')
+    args.push('--sources', manifest, '--sources-sha256', digest)
+  } else if (options.sourcesDigest !== undefined) throw new RangeError('Provide --sources with its SHA-256')
   if (branch !== undefined) args.push(`--branch=${branch}`)
   if (source && profile && profilePath)
     args.push('--source', source, `--profile=${profile}`, '--path', profilePath)
@@ -257,7 +277,7 @@ export async function autostart(
   )
     throw new RangeError('Select a real user-owned unit directory outside the system directories')
 
-  const plan = render(options, unitPath)
+  const plan = render(options, unitPath, action === 'uninstall')
   if (action !== 'uninstall') await checkLaunchPaths(plan)
   const expected = Buffer.from(plan.content)
   const status = await inspect(unitPath, expected)

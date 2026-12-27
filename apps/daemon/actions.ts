@@ -18,7 +18,17 @@ import {
 import { allowed, redact } from '../../packages/adapters/privacy.js'
 import { writer } from './cache.js'
 
+export interface CollectorStatus {
+  index: number
+  source: string
+  automatic: boolean
+  state: 'ready' | 'partial' | 'blocked' | 'unavailable' | 'suppressed'
+  added: number
+  updated: number
+  last_scan?: string
+}
 export interface Workspace {
+  collectors?: CollectorStatus[]
   root: string
   stream: string
   local: boolean
@@ -27,7 +37,7 @@ export interface Workspace {
   private?: boolean
   paused?: boolean
 }
-export type LocalAction = Tool | 'context_hook' | 'context_inspect'
+export type LocalAction = Tool | 'context_hook' | 'context_inspect' | 'collector_status'
 const inspection = z.strictObject({ id: z.uuid().optional(), local: z.literal(true).optional() })
 function git(root: string, ...args: string[]) {
   try {
@@ -99,6 +109,11 @@ function snapshot(root: string, paths: string[]) {
 }
 export function action(db: DatabaseSync, ws: Workspace, name: LocalAction, input: unknown) {
   const { root, stream, local, device } = ws
+  if (name === 'collector_status') {
+    const check = z.strictObject({ local: z.literal(true).optional() }).parse(input)
+    if (check.local && !local) throw new RangeError('Expected a Local Only daemon')
+    return { stream, local, result: { collectors: ws.collectors ?? [] } }
+  }
   if (name !== 'context_hook' && name !== 'context_inspect' && !Object.hasOwn(tools, name))
     throw new RangeError('Unsupported tool')
   if (

@@ -48,6 +48,8 @@ async function main() {
       root: str,
       project: str,
       source: str,
+      sources: str,
+      'sources-sha256': str,
       'harness-version': str,
       'startup-hook': { type: 'boolean' },
       'context-model': str,
@@ -93,6 +95,7 @@ async function main() {
         'setup [--url URL] [--name NAME]',
         'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
+        'daemon --project ID --root DIR --sources FILE [--local] [--paused|--private] | collectors --root DIR [--local]',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code|codex --profile NAME --path DIR --auto-checkpoint]',
         'daemon --project ID --root DIR [--local] --source gemini-cli --profile NAME --path DIR --harness-version 0.74.1 [--paused|--private]',
         'daemon --project ID --root DIR [--local] --source opencode --profile NAME --path DB --harness-version 1.19.6|2.6.7 [--paused|--private]',
@@ -216,6 +219,8 @@ async function main() {
       local: v.local,
       branch: v.branch,
       source: v.source,
+      sources: v.sources,
+      sourcesDigest: v['sources-sha256'],
       harnessVersion: v['harness-version'],
       profilePath: v['profile-path'],
       profile: v.profile,
@@ -247,7 +252,9 @@ async function main() {
       const packet = await (await import('../daemon/ipc.js')).invoke(home, event.cwd, 'context_hook', {})
       const context = packet.result
       if (context && typeof context === 'object' && 'text' in context && context.text) {
-        const age = packet.local ? 'local only' : 'last pull ' + (packet.last_pull ?? 'unknown')
+        const age = packet.local
+          ? 'local only'
+          : 'last pull ' + (('last_pull' in packet && packet.last_pull) || 'unknown')
         return {
           hookSpecificOutput: {
             hookEventName: 'SessionStart',
@@ -261,6 +268,10 @@ async function main() {
       if (gemini || opencode) return {}
       throw error
     }
+  }
+  if (cmd === 'collectors') {
+    if (args.length || v.project || v.branch) throw new RangeError('Usage: collectors --root DIR [--local]')
+    return (await import('../daemon/ipc.js')).invoke(home, root, 'collector_status', { local: v.local })
   }
   if (cmd === 'inspect-context') {
     if (args.length > 1 || v.branch || v.project)

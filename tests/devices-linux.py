@@ -148,29 +148,44 @@ def live_revisions(path, source):
             ORDER BY entity_id, revision""", (source,)).fetchall()
 
 
-def verify_live_delivery(source, native, writer, other):
-    prefix = "OpenCode" if source == "opencode" else "Gemini"
-    secret = f"sk-{prefix}FixtureCanary789"
+def verify_live_delivery(db, native_db, gemini, foreign, other):
+    sources = (
+        {"source": "opencode", "profile": "oc-test", "path": str(native_db), "harness_version": "2.6.7"},
+        {"source": "gemini-cli", "profile": "gemini-test", "path": str(gemini), "harness_version": "0.74.1"},
+    )
+    config = base / "live-sources.json"
+    with os.fdopen(os.open(config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as file:
+        json.dump({"version": 1, "sources": sources}, file)
+    assert config.stat().st_mode & 0o777 == 0o600
+    writers = {
+        "opencode": opencode_writer(db, foreign),
+        "gemini-cli": gemini_writer(gemini, foreign),
+    }
     expected = {}
-    forbidden = [secret]
+    forbidden = set()
 
-    def append(stage, deliver=False):
+    def append(source, stage, deliver=False):
+        name, profile = source["source"], source["profile"]
+        prefix = "OpenCode" if name == "opencode" else "Gemini"
+        secret = f"sk-{prefix}FixtureCanary789"
         prompt = prefix + stage + "Prompt"
         answer = prefix + stage + "Reply"
         thought = prefix + stage + "HiddenThought"
-        forbidden.append(thought)
+        forbidden.update((secret, thought))
         if deliver:
-            expected[prompt] = prompt + " [REDACTED]"
-            expected[answer] = answer
+            expected[prompt] = (name, profile, prompt + " [REDACTED]")
+            expected[answer] = (name, profile, answer)
         else:
-            forbidden.extend((prompt, answer))
-        writer(stage, f"{prompt} {secret}" if deliver else prompt, answer, thought)
+            forbidden.update((prompt, answer))
+        writers[name](stage, f"{prompt} {secret}" if deliver else prompt, answer, thought)
+        return prompt, answer
 
     def start(*flags):
         status = launch(a, "daemon", "--project", "demo", "--root", str(project), "--branch", "main",
-                        "--source", source, "--profile", "live-fixture", "--path", str(native[0]),
-                        *native[1:], *flags)
+                        "--sources", str(config), *flags)
         assert status["collecting"]
+        # Transcript clocks have millisecond resolution. Keep writes after the activation boundary.
+        time.sleep(0.01)
         return procs[-1]
 
     def search(query):
@@ -182,38 +197,62 @@ def verify_live_delivery(source, native, writer, other):
             rows = search(query)
             if rows:
                 row, = rows
-                assert row["source"] == source and row["origin_type"] == "log"
-                assert row["redacted_text"] == expected[query]
+                assert row["origin_type"] == "log"
+                assert (row["source"], row["profile"], row["redacted_text"]) == expected[query]
                 return row["id"]
             time.sleep(0.25)
         raise AssertionError(f"Device B did not receive {query}")
 
-    append("Previous")
+    for source in sources:
+        append(source, "Previous")
     daemon = start()
-    append("Foreign")
-    append("Visible", deliver=True)
+    for source in sources:
+        append(source, "Foreign")
+        append(source, "Visible", deliver=True)
     first = {query: receive(query) for query in expected}
+
+    # Keep one daemon running while only the OpenCode database becomes unreadable to its adapter.
+    incompatible = "99999999999999_fixture_schema"
+    with db:
+        db.execute("INSERT INTO migration VALUES(?)", (incompatible,))
+    deferred = append(sources[0], "Recovered", deliver=True)
+    continuing = append(sources[1], "DuringFailure", deliver=True)
+    before_restart = {query: receive(query) for query in continuing}
+    for query in deferred:
+        assert search(query) == [], query
+    with db:
+        db.execute("DELETE FROM migration WHERE id=?", (incompatible,))
+    before_restart.update({query: receive(query) for query in deferred})
+    assert daemon.poll() is None
+    before_restart.update(first)
     stop(daemon)
 
     daemon = start("--private")
-    append("Private")
+    for source in sources:
+        append(source, "Private")
     stop(daemon)
     daemon = start()
-    append("Resumed", deliver=True)
+    for source in sources:
+        append(source, "Resumed", deliver=True)
     rows = {query: receive(query) for query in expected}
-    assert {query: rows[query] for query in first} == first
-    for query in forbidden:
+    assert {query: rows[query] for query in before_restart} == before_restart
+    for query in sorted(forbidden):
         assert search(query) == [], query
 
-    history = live_revisions(Path(server) / "projects" / "demo.db", source)
-    assert [(entity, revision) for entity, revision, _ in history] == [(entity, 1) for entity in sorted(rows.values())]
-    for _, _, payload in history:
-        assert all(query not in payload for query in forbidden)
-    assert live_revisions(Path(b) / "cache.db", source) == history
+    for source in sources:
+        name, profile = source["source"], source["profile"]
+        ids = sorted(row for query, row in rows.items() if expected[query][0] == name)
+        assert len(ids) == 6
+        history = live_revisions(Path(server) / "projects" / "demo.db", name)
+        assert [(entity, revision) for entity, revision, _ in history] == [(entity, 1) for entity in ids]
+        for _, _, payload in history:
+            assert json.loads(payload)["profile"] == profile
+            assert all(query not in payload for query in forbidden)
+        assert live_revisions(Path(b) / "cache.db", name) == history
     assert run(a, "queue", "--project", "demo") == {"pending": 0, "rejected": 0, "conflicts": 0}
     assert run(b, "queue", "--project", "demo") == {"pending": 0, "rejected": 0, "conflicts": 0}
     stop(daemon)
-    print(f"{source} live collection delivered four redacted messages once over TLS after restart.")
+    print("One daemon delivered OpenCode and Gemini CLI messages over TLS after an isolated source failure and restart.")
 
 
 try:
@@ -361,13 +400,10 @@ try:
         foreign = base / "foreign-project"
         foreign.mkdir()
         native_db = base / "opencode.db"
-        with closing(sqlite3.connect(native_db)) as db:
-            verify_live_delivery("opencode", [native_db, "--harness-version", "2.6.7"],
-                                 opencode_writer(db, foreign), other)
-            assert native_db.with_suffix(".db-wal").stat().st_size > 0
         gemini = base / "gemini-profile"
-        verify_live_delivery("gemini-cli", [gemini, "--harness-version", "0.74.1"],
-                             gemini_writer(gemini, foreign), other)
+        with closing(sqlite3.connect(native_db)) as db:
+            verify_live_delivery(db, native_db, gemini, foreign, other)
+            assert native_db.with_suffix(".db-wal").stat().st_size > 0
 finally:
     for proc in reversed(procs):
         proc.terminate()

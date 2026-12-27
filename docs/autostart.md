@@ -17,6 +17,8 @@ memrova_unit verify
 memrova_unit uninstall
 ```
 
+Use [one manifest for several collectors](sources.md) with `--sources /absolute/path/to/sources.json`. The unit pins its digest. Keep the reviewed plan for removal after a manifest change.
+
 For [Gemini CLI](gemini-live.md) select `--source gemini-cli --profile NAME --profile-path DIR --harness-version 0.74.1`. Use the canonical runtime directory containing the project registry.
 
 For [OpenCode](opencode-live.md) use `--source opencode --profile NAME --profile-path DB --harness-version 2.6.7` or select release `1.19.6`. The user unit requires an existing canonical database file.

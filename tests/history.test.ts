@@ -334,3 +334,48 @@ it('imports Codex CLI 0.172.0-alpha.2 user turns and skips runtime instructions,
   appendFileSync(path, jsonl({ type: 'unrecognized_record', payload: {} }))
   expect(scanLog(cache, { ...log, source: 'codex' }, accept).stopped).toBe('unknown_format')
 })
+
+it.each(['claude-code', 'codex'] as const)(
+  'suppresses %s timestamps across paused downtime and an unavailable profile on replay',
+  (source) => {
+    vi.useFakeTimers()
+    const start = Date.parse('2026-01-01T13:00:00Z')
+    vi.setSystemTime(start)
+    const profile = join(tmp, 'missing')
+    const options = { ...log, source, path: profile, importExisting: false }
+    const watch = (paused: boolean) =>
+      watchProfile(cache, { ...options, paused }, accept, () => {}, 500, true)
+    const stop = watch(true)
+    stop()
+    const transcript = join(profile, source === 'codex' ? 'sessions' : 'projects')
+    mkdirSync(transcript, { recursive: true })
+    const file = join(transcript, 'delayed.jsonl')
+    const stamp = (n: number) => new Date(start + n).toISOString()
+    const record = (n: number, text: string) =>
+      source === 'codex'
+        ? {
+            type: 'response_item',
+            timestamp: stamp(n),
+            payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }] },
+          }
+        : { ...claude(String(n), text), timestamp: stamp(n) }
+    writeFileSync(
+      file,
+      (source === 'codex' ? jsonl({ type: 'session_meta', payload: { id: 's', cwd: root } }) : '') +
+        jsonl(record(5, 'missingprivate')),
+    )
+    vi.setSystemTime(start + 10)
+    const resumed = watch(false)
+    try {
+      appendFileSync(file, jsonl(record(12, 'publicafter')))
+      vi.advanceTimersByTime(600)
+    } finally {
+      resumed()
+    }
+    expect(messages.map((m) => m.redacted_text)).toEqual(['publicafter'])
+    expect(
+      scanLog(cache, { ...options, path: file, rescan: true, importExisting: true }, accept),
+    ).toMatchObject({ added: 0, known: 1, excluded: 1 })
+    expect(messages.map((m) => m.redacted_text)).toEqual(['publicafter'])
+  },
+)
