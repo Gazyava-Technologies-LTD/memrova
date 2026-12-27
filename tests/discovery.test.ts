@@ -49,8 +49,11 @@ it('separates executable candidates from earlier synthetic evidence and never ex
   expect(results[3].installation.status).toBe('not_detected')
   expect(results[4]).toMatchObject({
     installation: { status: 'not_detected', version: null },
-    testedVersion: '1.19.6',
-    capabilities: { history: { status: 'limited' }, mcp: { status: 'unverified' } },
+    testedVersion: '2.6.7',
+    capabilities: {
+      history: { status: 'limited', detail: expect.stringContaining('1.19.6 and 2.6.7') },
+      mcp: { status: 'unverified' },
+    },
   })
   expect(results[5]).toMatchObject({
     installation: { status: 'not_detected', version: null },

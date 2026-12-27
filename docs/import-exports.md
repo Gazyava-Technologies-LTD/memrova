@@ -11,7 +11,7 @@ memrova import --source chatgpt-web --path ./conversations.json --profile person
 | ------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | `chatgpt-web` | An extracted JSON array of conversations with `mapping` and `current_node` | User and visible assistant text on the current branch                                 |
 | `claude-web`  | An extracted JSON array of conversations with `uuid` and `chat_messages`   | Human and assistant text blocks, or the message `text` field when `content` is absent |
-| `opencode`   | A single OpenCode 1.19.6 JSON session export                               | Visible user and assistant text in the active session                                 |
+| `opencode`   | A single CLI JSON session export from OpenCode 1.19.6 or 2.6.7            | Visible user and assistant text in the active session                                 |
 | `gemini-cli` | A local Gemini CLI session file (`.jsonl` or legacy `.json`)               | User and model text in the current history after applying rewinds and edits           |
 | `generic`     | A UTF-8 JSON Lines file in the format below                                | Text records mapped to the approved project                                           |
 
@@ -19,7 +19,7 @@ Supply the extracted file directly. Each input must be an uncompressed regular f
 
 ## OpenCode 1.19.6
 
-Use the export from a session with `info.version` set to `1.19.6`. OpenCode 2.x uses a separate format. Both the session directory and the assistant message working directories must resolve under the approved project root. OpenCode's `--sanitize` export replaces those paths and the message text, so use the regular export in a private local directory. [OpenCode 1.19.6 CLI reference](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx)
+Use the export from a session with `info.version` set to `1.19.6`. Both the session directory and the assistant message working directories must resolve under the approved project root. OpenCode's `--sanitize` export replaces those paths and the message text, so use the regular export in a private local directory. [OpenCode 1.19.6 CLI reference](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx)
 
 ```sh
 opencode export SESSION_ID > ./session.json
@@ -28,6 +28,18 @@ memrova import --source opencode --path ./session.json --profile personal \
 ```
 
 Memrova skips ignored or generated text blocks, compaction summaries, reverted messages and parts, attachments, tool data and reasoning. It preserves native message and conversation identity across copies of an export. If the file was cut off during writing, export it again and rerun the import with the same project and profile.
+
+## OpenCode 2.6.7
+
+Run the session export command and select the resulting JSON file. Its original `info.location.directory` must resolve under the approved project root. Use the regular export in a private local directory. `--sanitize` replaces the directory and message text. [OpenCode 2.6.7 CLI reference](https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/cli/commands.mdx#session)
+
+```sh
+opencode session export SESSION_ID > ./session.json
+memrova import --source opencode --path ./session.json --profile personal \
+  --project demo --root /absolute/path/to/demo --consent --local
+```
+
+Memrova imports user text and completed assistant text in source order. It derives stable identities from native IDs and keeps the timestamps and assistant model. The format links messages to one conversation and provides no message parent links. Reasoning, tools, attachments, system records and compaction summaries are excluded. Memrova excludes moved, forked, child and workspace-bound sessions because the file's current directory alone cannot establish their provenance. A staged undo hides its boundary message and all following messages. A truncated file or an unsupported active record stops the import before writing any messages. Reimport a completely written file using the same profile and project to deduplicate it. The CLI format has no version field. Compatibility was checked with 2.6.7.
 
 ## Gemini CLI 0.74.1
 

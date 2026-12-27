@@ -17,5 +17,6 @@
 - Added a keyboard-accessible knowledge graph and separate Markdown views of current project memory.
 - Streamed encrypted snapshots and S3 transfers through private staging files, retaining the existing v1 format.
 - Synchronized owner appearance across signed-in panels with offline retries, contrast checks and explicit conflict resolution.
+- Added one-time import of OpenCode 2.6.7 session exports and checked Antigravity ACP access in an empty profile.
 
 No external release is published. See SESSION.md for current evidence and pending acceptance tests.

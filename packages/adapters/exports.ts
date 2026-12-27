@@ -3,6 +3,7 @@ import { isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { array, decoder, ExportInputError, jsonLines, required, text } from './export-input.js'
 import { gemini } from './gemini.js'
+import { openCodeV2 } from './opencode-v2.js'
 import { allowed } from './privacy.js'
 import { object } from './records.js'
 import {
@@ -278,6 +279,7 @@ function* records(data: Buffer, options: ExportOptions, result: Report) {
   const payload: unknown = JSON.parse(decoder.decode(data))
   if (source === 'chatgpt-web') yield* chatgpt(payload, result)
   else if (source === 'claude-web') yield* claude(payload, result)
+  else if (object(object(payload).info).version === undefined) yield* openCodeV2(payload, result)
   else yield* openCode(payload, options, result)
 }
 

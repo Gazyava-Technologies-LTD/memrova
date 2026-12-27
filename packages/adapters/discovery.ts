@@ -58,7 +58,7 @@ const harnesses: readonly Harness[] = [
     id: 'antigravity', name: 'Antigravity', commands: ['agy', 'antigravity'],
     documentation: 'https://antigravity.google/docs/cli/overview', testedVersion: '1.6.4',
     evidence: {
-      history: noCollector,
+      history: { ...noCollector, detail: 'The 1.6.4 ACP session methods require authentication. The local transcript format is unverified.', reference: history },
       mcp: { status: 'limited', detail: 'Native configuration listing and standalone stdio probe. Native tool calls are unverified.', reference: registration },
     },
   },
@@ -68,9 +68,9 @@ const harnesses: readonly Harness[] = [
   },
   {
     id: 'opencode', name: 'OpenCode', commands: ['opencode'],
-    documentation: 'https://opencode.ai/docs/cli/#export', testedVersion: '1.19.6',
+    documentation: 'https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/cli/commands.mdx#session', testedVersion: '2.6.7',
     evidence: {
-      history: { status: 'limited', detail: 'One-time JSON session export. No live collector.', reference: history },
+      history: { status: 'limited', detail: 'One-time JSON session export from 1.19.6 and 2.6.7. Live collection is unsupported.', reference: history },
     },
   },
   {
