@@ -8,7 +8,9 @@ import { setup } from '../apps/server/auth.js'
 import { createServer } from '../apps/server/index.js'
 import { replyTo, type BotConfig } from '../apps/server/telegram.js'
 import { securityNotifications } from '../apps/server/telegram-notifications.js'
-import { connect, file } from '../packages/database/index.js'
+import { connect, file, migrate } from '../packages/database/index.js'
+import { applyOwner, resolve } from '../packages/sync/index.js'
+import type { DatabaseSync } from 'node:sqlite'
 
 // Routes and access policy are real. Static frontend assets are not needed for this test.
 vi.mock('../apps/server/web.js', () => ({ panel: () => new Set<string>() }))
@@ -126,6 +128,130 @@ function signedMini(config: BotConfig, now: number) {
   return { initData: new URLSearchParams({ ...fields, hash }).toString() }
 }
 
+function fixtureConflict(db: DatabaseSync, stream: string) {
+  const message = (stream === 'global' ? 'a' : 'b').repeat(64)
+  expect(
+    applyOwner(db, stream, {
+      type: 'message.put',
+      entity_id: message,
+      op_id: 'private-original',
+      base_rev: null,
+      payload: {
+        id: message,
+        conversation_id: message,
+        native_id: message,
+        native_key: message,
+        source: 'codex',
+        profile: 'private-fixture',
+        role: 'user',
+        seq: 1,
+        kind: 'text',
+        origin_type: 'log',
+        occurred_at: '2026-01-01T00:00:00.000Z',
+        redacted_text: 'Confidential fixture message.',
+      },
+    }).outcome,
+  ).toBe('applied')
+  const entity_id = 'private-entity-id'
+  const payload = {
+    body: 'Confidential fixture decision.',
+    kind: 'decision',
+    status: 'observed',
+    evidence: [{ message_id: message }],
+  }
+  expect(
+    applyOwner(db, stream, { type: 'memory.create', entity_id, op_id: 'original', base_rev: null, payload })
+      .outcome,
+  ).toBe('applied')
+  const update = { type: 'memory.update', entity_id, base_rev: 1 }
+  expect(
+    applyOwner(db, stream, {
+      ...update,
+      op_id: 'edit-1',
+      payload: { ...payload, body: 'First decision edit.' },
+    }).outcome,
+  ).toBe('applied')
+  const conflict = applyOwner(db, stream, {
+    ...update,
+    op_id: 'edit-2',
+    payload: { ...payload, body: 'Second decision edit.' },
+  })
+  expect(conflict.outcome).toBe('conflict')
+  return () =>
+    expect(
+      resolve(db, stream, conflict.conflict_id!, {
+        op_id: 'resolve',
+        base_rev: 2,
+        payload,
+      }).outcome,
+    ).toBe('applied')
+}
+
+it('groups real open conflicts across scopes with owner sign-ins and reports resolutions once', async () => {
+  await withBot(true, async ({ app, home, password, attempted }) => {
+    migrate(home, ['private-project'])
+    using global = connect(file(home), false).db
+    using project = connect(file(home, 'private-project'), false).db
+    const resolveGlobal = fixtureConflict(global, 'global')
+    const resolveProject = fixtureConflict(project, 'project:private-project')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(attempted).toEqual([])
+    expect((await login(app, { password })).statusCode).toBe(200)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(attempted).toEqual([
+      delivered('Memrova activity.\nSuccessful owner sign-ins: 1\nUnresolved conflicts: 2'),
+    ])
+    await vi.advanceTimersByTimeAsync(110_000)
+    expect(attempted).toHaveLength(1)
+    resolveGlobal()
+    resolveProject()
+    await vi.advanceTimersByTimeAsync(70_000)
+    expect(attempted).toEqual([
+      delivered('Memrova activity.\nSuccessful owner sign-ins: 1\nUnresolved conflicts: 2'),
+      delivered('Memrova activity.\nUnresolved conflicts cleared: 0'),
+    ])
+    await app.close()
+    await vi.advanceTimersByTimeAsync(300_000)
+    expect(attempted).toHaveLength(2)
+  })
+}, 15_000)
+
+it('coalesces health changes, preserves unknown status and announces observed storage recovery', async () => {
+  vi.useFakeTimers()
+  const send = vi.fn(async () => success())
+  const alerts = securityNotifications(send)
+  try {
+    alerts.observe({ conflicts: 0, storageLow: false })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(send).toHaveBeenCalledTimes(0)
+    alerts.observe({ conflicts: 1, storageLow: true })
+    alerts.observe({ conflicts: 2, storageLow: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(send).toHaveBeenLastCalledWith(
+      'Memrova activity.\nUnresolved conflicts: 2\nStorage below the server write reserve.',
+    )
+    alerts.observe({ conflicts: null, storageLow: null })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(send).toHaveBeenLastCalledWith(
+      'Memrova activity.\nUnresolved conflict count unavailable.\nStorage reserve check unavailable.',
+    )
+    alerts.observe({ conflicts: null, storageLow: null })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(send).toHaveBeenCalledTimes(2)
+    alerts.observe({ conflicts: 2, storageLow: true })
+    await vi.advanceTimersByTimeAsync(10_000)
+    alerts.observe({ conflicts: 0, storageLow: false })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(send).toHaveBeenLastCalledWith(
+      'Memrova activity.\nUnresolved conflicts cleared: 0\nStorage write reserve restored.',
+    )
+    expect(send).toHaveBeenCalledTimes(4)
+  } finally {
+    alerts.stop()
+    vi.useRealTimers()
+  }
+})
+
 it('groups successful logins and pairings without exporting credentials, names, or failed attempts', async () => {
   await withBot(true, async ({ app, home, password, now, attempted }) => {
     expect((await login(app, { password: 42 })).statusCode).toBe(400)
@@ -216,7 +342,9 @@ it('keeps security alerts disabled by default and rejects group IDs for notifica
     expect(owner.statusCode).toBe(200)
     const pairing = await issuePairing(app, owner.json().token)
     expect((await claim(app, pairing.json().code, 'No alert device')).statusCode).toBe(200)
-    await vi.advanceTimersByTimeAsync(60_000)
+    using db = connect(file(home), false).db
+    fixtureConflict(db, 'global')
+    await vi.advanceTimersByTimeAsync(120_000)
     expect(attempted).toEqual([])
     await app.close()
     let invalid: Server | undefined

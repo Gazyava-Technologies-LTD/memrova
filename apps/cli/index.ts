@@ -55,6 +55,7 @@ async function main() {
       target: str,
       journal: str,
       'backup-dir': str,
+      'consolidate-project': str,
       's3-config': str,
       sha256: str,
       'key-file': str,
@@ -84,6 +85,7 @@ async function main() {
       commands: [
         'status | doctor | migrate [project IDs]',
         'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE [--backup-dir DIR]] | server pair',
+        'server start --consolidate-project ID [--home DIR]',
         'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
         'admin backup start|status [--url URL]',
         'setup [--url URL] [--name NAME]',
@@ -102,6 +104,8 @@ async function main() {
         'export markdown --home DIR --target FRESH_DIR',
       ],
     }
+  if (v['consolidate-project'] !== undefined && (cmd !== 'server' || action !== 'start' || v.local))
+    throw new RangeError('--consolidate-project is available when starting the server')
   if (cmd === 'integrations' && action === 'list')
     return (await import('../../packages/adapters/discovery.js')).discover()
   if (cmd === 'integrations' || cmd === 'uninstall') {
@@ -324,6 +328,8 @@ async function main() {
     return { ...account, checks, next: 'server start --web', login_link: 'admin login-link' }
   }
   if (cmd === 'server' && action === 'start') {
+    const consolidation =
+      v['consolidate-project'] === undefined ? undefined : { project: v['consolidate-project'] }
     if (!!v.key !== !!v.cert) throw new RangeError('Provide both --cert and --key')
     const tls = v.key && v.cert ? { key: v.key, cert: v.cert } : undefined
     if (!!v.journal !== !!v['key-file']) throw new RangeError('Provide both --journal and --key-file')
@@ -361,7 +367,11 @@ async function main() {
     }
     const running = await (
       await import('../server/index.js')
-    ).start({ home, tls, web: v.web, telegram, journal, backupDirectory }, v.host, Number(v.port ?? 3917))
+    ).start(
+      { home, tls, web: v.web, telegram, journal, backupDirectory, consolidation },
+      v.host,
+      Number(v.port ?? 3917),
+    )
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void running.app.close())
     return { listening: running.url }
   }

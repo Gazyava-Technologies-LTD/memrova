@@ -6,6 +6,7 @@ import type { LoginMode } from './access.js'
 import { ticket } from './tickets.js'
 import { projects } from '../../packages/database/index.js'
 import { securityNotifications } from './telegram-notifications.js'
+import { monitorTelegramHealth } from './telegram-health.js'
 
 export interface BotConfig {
   token: string
@@ -99,6 +100,7 @@ export function bot(
   send = fetch,
   backup?: () => string,
   sync?: (request: boolean) => string,
+  home?: string,
 ) {
   const controller = new AbortController()
   let timer: NodeJS.Timeout | undefined,
@@ -125,6 +127,7 @@ export function bot(
     })
   }
   const alerts = config.notifications === true ? securityNotifications(sendMessage) : undefined
+  const stopHealth = alerts && home ? monitorTelegramHealth(home, db, alerts.observe) : undefined
   async function poll() {
     let wait = 500
     try {
@@ -146,6 +149,7 @@ export function bot(
   return {
     notify: alerts?.notify,
     stop() {
+      stopHealth?.()
       alerts?.stop()
       controller.abort()
       clearTimeout(timer)

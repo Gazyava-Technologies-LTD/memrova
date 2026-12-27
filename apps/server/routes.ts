@@ -3,6 +3,7 @@ import { messageRoutes } from './messages.js'
 import { graphRoutes } from './graph.js'
 import { analytics } from './analytics.js'
 import { storageHistory } from './storage-history.js'
+import { scheduleConsolidation } from './scheduled-consolidation.js'
 import { openapi } from '../../packages/core/openapi.js'
 import {
   confirmDeletionRequest,
@@ -36,6 +37,7 @@ import {
   operationSchema,
   streamSchema,
 } from '../../packages/sync/index.js'
+import { consolidateScheduledPage } from '../../packages/sync/consolidation.js'
 import {
   localConcepts,
   prepareContext,
@@ -59,6 +61,7 @@ export function routes(
   wake: (device: string) => void,
   clock: () => number,
   mirror?: () => void,
+  consolidation?: { project: string; intervalMs?: number },
 ) {
   const open = new Map<string, DatabaseSync>()
   const diskHistory = storageHistory()
@@ -77,14 +80,34 @@ export function routes(
   workers(app, home, global, database, identity, owner)
   messageRoutes(app, database, global, limit, owner)
   graphRoutes(app, database, owner)
-  function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
+  function requireWriteSpace() {
     const { bavail, bsize } = statfsSync(home)
     if (bavail * bsize < 16 * 1024 * 1024) throw new SyncError(503, 'storage_reserve')
+  }
+  function write<T>(stream: string, fn: (db: DatabaseSync) => T) {
+    requireWriteSpace()
     const db = database(stream)
     const result = fn(db)
     void diskHistory.observe(db, clock())
     notify(stream)
     return result
+  }
+  if (consolidation) {
+    const stream = 'project:' + consolidation.project
+    scheduleConsolidation(
+      app,
+      (after) => {
+        requireWriteSpace()
+        const db = database(stream)
+        const result = consolidateScheduledPage(db, stream, after)
+        if (result.archived) {
+          void diskHistory.observe(db, clock())
+          notify(stream)
+        }
+        return result.next_after
+      },
+      consolidation.intervalMs,
+    )
   }
   app.get('/v1/analytics', async (req) => {
     owner(req)

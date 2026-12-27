@@ -21,7 +21,7 @@ import {
   webMiniAppRequest,
   webTicketRequest,
 } from '../../packages/core/http.js'
-import { connect, file, migrate, projects } from '../../packages/database/index.js'
+import { connect, file, migrate, projects, validProject } from '../../packages/database/index.js'
 import { claim, digest, issue, secret, verify } from './auth.js'
 import { SyncError } from '../../packages/sync/protocol.js'
 
@@ -33,6 +33,7 @@ type Options = {
   web?: boolean
   clock?: () => number
   tls?: { key: string; cert: string }
+  consolidation?: { project: string; intervalMs?: number }
 }
 export function createServer(options: Options) {
   const unlock = acquireWriter(options.home)
@@ -45,7 +46,16 @@ export function createServer(options: Options) {
     throw e
   }
 }
-function build({ home, journal, backupDirectory, web, telegram: botConfig, clock = Date.now, tls }: Options) {
+function build({
+  home,
+  journal,
+  backupDirectory,
+  web,
+  telegram: botConfig,
+  clock = Date.now,
+  tls,
+  consolidation,
+}: Options) {
   const telegram = botConfig && { ...botConfig }
   migrate(home)
   const { db, vectorVersion } = connect(file(home))
@@ -55,6 +65,16 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
   }
   let mode
   try {
+    if (consolidation) {
+      const { project, intervalMs } = consolidation
+      if (!validProject.test(project) || !db.prepare('SELECT 1 FROM projects WHERE id=?').get(project))
+        throw new RangeError('Choose an existing project for scheduled consolidation')
+      if (
+        intervalMs !== undefined &&
+        (!Number.isInteger(intervalMs) || intervalMs < 1 || intervalMs > 2_147_483_647)
+      )
+        throw new RangeError('Invalid consolidation interval')
+    }
     if (telegram && (!web || !tls)) throw new RangeError('Telegram requires HTTPS and web')
     if (telegram && (!Number.isSafeInteger(telegram.owner) || telegram.owner < 1))
       throw new RangeError('A positive integer Telegram owner ID is required')
@@ -191,6 +211,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
     },
     clock,
     mirror,
+    consolidation,
   )
   app.get('/health', async () => ({ ok: true }))
   app.get('/v1/capabilities', async () => ({
@@ -311,7 +332,7 @@ function build({ home, journal, backupDirectory, web, telegram: botConfig, clock
   })
   if (telegram) {
     app.addHook('onListen', async () => {
-      telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup, commands.telegram)
+      telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup, commands.telegram, home)
     })
     app.addHook('onClose', async () => telegramBot?.stop())
   }

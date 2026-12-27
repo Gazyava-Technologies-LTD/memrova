@@ -23,7 +23,7 @@ function combine(left: Evidence, right: Evidence) {
   return [...citations.values()]
 }
 
-function plan(db: DatabaseSync, stream: string, after?: string) {
+function plan(db: DatabaseSync, stream: string, after?: string, limit = pageSize) {
   checked(streamSchema, stream)
   if (after !== undefined) checked(idSchema, after)
   const boundary = db.prepare('SELECT epoch,sequence FROM sync_streams WHERE stream=?').get(stream)
@@ -32,7 +32,7 @@ function plan(db: DatabaseSync, stream: string, after?: string) {
       `SELECT r.* ${heads} WHERE i.stream=? AND i.entity_id>? AND ${eligible}
       ORDER BY i.entity_id LIMIT ?`,
     )
-    .all(stream, after ?? '', pageSize + 1)
+    .all(stream, after ?? '', limit + 1)
   const previous = db.prepare(
     `SELECT r.* ${heads} WHERE i.stream=? AND i.entity_id<? AND ${eligible}
     AND r.payload->>'body'=? AND r.payload->>'kind'=? AND r.payload->>'status'=?
@@ -91,7 +91,7 @@ function plan(db: DatabaseSync, stream: string, after?: string) {
   }
 
   const candidates = new Map(
-    rows.slice(0, pageSize).map((raw) => [String(raw.entity_id), validate(parseRow(raw))]),
+    rows.slice(0, limit).map((raw) => [String(raw.entity_id), validate(parseRow(raw))]),
   )
   for (const duplicate of candidates.values()) {
     if (!duplicate || referenced.get(stream, duplicate.row.entity_id)) continue
@@ -134,12 +134,12 @@ function plan(db: DatabaseSync, stream: string, after?: string) {
   const confirmation = createHash('sha256')
     .update(JSON.stringify(['memrova-consolidation-v1', stream, boundary, after, [...groups.values()]]))
     .digest('hex')
-  const next_after = rows.length > pageSize ? String(rows[pageSize - 1].entity_id) : null
+  const next_after = rows.length > limit ? String(rows[limit - 1].entity_id) : null
   return {
     groups,
     report: {
       stream,
-      scanned: Math.min(rows.length, pageSize),
+      scanned: Math.min(rows.length, limit),
       matches: archived.size,
       changes,
       next_after,
@@ -152,33 +152,42 @@ export function previewConsolidation(db: DatabaseSync, stream: string, after?: s
   return atomic(db, () => plan(db, stream, after).report)
 }
 
+function archive(db: DatabaseSync, stream: string, { groups, report }: ReturnType<typeof plan>) {
+  for (const { canonical, evidence, duplicates } of groups.values()) {
+    if (!isDeepStrictEqual(canonical.payload.evidence, evidence))
+      reviseConsolidated(db, stream, canonical, {
+        ...canonical.payload,
+        evidence,
+        reason: 'Combined sources from equivalent memories',
+      })
+    for (const duplicate of duplicates)
+      reviseConsolidated(db, stream, duplicate, {
+        ...duplicate.payload,
+        status: 'outdated',
+        reason: archiveReason,
+        // Retained provenance depends on the active claim. The standard
+        // deletion walk can therefore purge both IDs, including on restore.
+        edges: [
+          {
+            relation: 'depends_on',
+            target: canonical.entity_id,
+            evidence: duplicate.payload.evidence[0].message_id,
+          },
+        ],
+      })
+  }
+  return { ...report, archived: report.matches }
+}
+
 export function applyConsolidation(db: DatabaseSync, stream: string, confirmation: string, after?: string) {
   return atomic(db, () => {
-    const { groups, report } = plan(db, stream, after)
-    if (report.confirmation !== confirmation) throw new SyncError(409, 'consolidation_preview_changed')
-    for (const { canonical, evidence, duplicates } of groups.values()) {
-      if (!isDeepStrictEqual(canonical.payload.evidence, evidence))
-        reviseConsolidated(db, stream, canonical, {
-          ...canonical.payload,
-          evidence,
-          reason: 'Combined sources from equivalent memories',
-        })
-      for (const duplicate of duplicates)
-        reviseConsolidated(db, stream, duplicate, {
-          ...duplicate.payload,
-          status: 'outdated',
-          reason: archiveReason,
-          // Retained provenance depends on the active claim. The standard
-          // deletion walk can therefore purge both IDs, including on restore.
-          edges: [
-            {
-              relation: 'depends_on',
-              target: canonical.entity_id,
-              evidence: duplicate.payload.evidence[0].message_id,
-            },
-          ],
-        })
-    }
-    return { ...report, archived: report.matches }
+    const planned = plan(db, stream, after)
+    if (planned.report.confirmation !== confirmation)
+      throw new SyncError(409, 'consolidation_preview_changed')
+    return archive(db, stream, planned)
   })
+}
+
+export function consolidateScheduledPage(db: DatabaseSync, stream: string, after?: string) {
+  return atomic(db, () => archive(db, stream, plan(db, stream, after, 8)))
 }
