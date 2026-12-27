@@ -43,6 +43,8 @@ async function main() {
       key: str,
       home: str,
       branch: str,
+      after: str,
+      confirmation: str,
       root: str,
       project: str,
       source: str,
@@ -92,6 +94,7 @@ async function main() {
         'sync --project ID | queue --project ID',
         'sync-report server|device --home DIR --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
+        'memory consolidate preview|apply --home DIR --project ID [--after ID] [--confirmation HASH]',
         'inspect-context [ID] [--root DIR] [--local]',
         'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
         'backup keygen|create|verify|journal|rotate | restore | export | data import',
@@ -230,6 +233,25 @@ async function main() {
     if (!v.home || !v.project || v.local || args.length !== 1 || (action !== 'device' && action !== 'server'))
       throw new RangeError('Usage: memrova sync-report server|device --home DIR --project ID')
     return (await import('../../packages/sync/report.js')).syncReport(home, v.project, action)
+  }
+  if (cmd === 'memory' && action === 'consolidate') {
+    if (
+      !v.home ||
+      !v.project ||
+      v.local ||
+      args.length !== 2 ||
+      (id !== 'preview' && id !== 'apply') ||
+      (id === 'apply' ? !v.confirmation : v.confirmation !== undefined)
+    )
+      throw new RangeError(
+        'Usage: memrova memory consolidate preview|apply --home DIR --project ID [--after ID]. Apply requires --confirmation HASH.',
+      )
+    return (await import('../../packages/sync/consolidation-command.js')).consolidateProject(
+      home,
+      v.project,
+      v.after,
+      v.confirmation,
+    )
   }
   if (cmd === 'sync' || cmd === 'queue') {
     const { cache, scope } = await import('../daemon/cache.js')
@@ -395,12 +417,15 @@ try {
   const status = e instanceof SyncError ? e.statusCode : 0
   const params =
     e instanceof RangeError || String((e as NodeJS.ErrnoException).code).startsWith('ERR_PARSE_ARGS')
+  const staleConsolidation = e instanceof SyncError && e.code === 'consolidation_preview_changed'
   console.error(
     e instanceof RangeError
       ? e.message
-      : status
-        ? 'Server returned HTTP ' + status
-        : 'Operation failed. Check settings, OS keychain and service availability.',
+      : staleConsolidation
+        ? 'Consolidation preview changed. Run preview again.'
+        : status
+          ? 'Server returned HTTP ' + status
+          : 'Operation failed. Check settings, OS keychain and service availability.',
   )
   process.exitCode = params
     ? 2

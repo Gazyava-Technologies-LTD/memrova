@@ -4,11 +4,11 @@ import { isRecursive, type Memory } from '../memory/schema.js'
 import { head, parseRow } from './store.js'
 import type { Revision, Operation } from './protocol.js'
 
-type Fact = Extract<Revision, { kind: 'memory' }>
+export type Fact = Extract<Revision, { kind: 'memory' }>
 type Create = Extract<Operation, { type: 'memory.create' }>
 
 // Only plain assertions are eligible. Structured evidence and authority need explicit revisions.
-function simple(p: Memory) {
+export function simple(p: Memory) {
   return (
     ['fact', 'decision'].includes(p.kind) &&
     ['unverified', 'inferred'].includes(p.status) &&
@@ -21,6 +21,21 @@ function simple(p: Memory) {
 }
 function claim({ evidence: _, reason: __, ...rest }: Memory) {
   return rest
+}
+
+export function sameClaim(left: Fact, right: Memory, owner: boolean) {
+  return (left.author === 'owner') === owner && isDeepStrictEqual(claim(left.payload), claim(right))
+}
+
+export const archiveReason = 'Consolidated into an equivalent memory'
+
+export function isConsolidatedArchive(payload: Memory) {
+  return (
+    payload.status === 'outdated' &&
+    payload.reason === archiveReason &&
+    payload.edges?.length === 1 &&
+    payload.edges[0].relation === 'depends_on'
+  )
 }
 
 function consistent(db: DatabaseSync, stream: string, id: string) {
@@ -52,8 +67,7 @@ export function consolidate(
     if (
       row.kind !== 'memory' ||
       !simple(row.payload) ||
-      (row.author === 'owner') !== owner ||
-      !isDeepStrictEqual(claim(row.payload), claim(op.payload)) ||
+      !sameClaim(row, op.payload, owner) ||
       !consistent(db, stream, row.entity_id)
     )
       continue

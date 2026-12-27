@@ -1,9 +1,9 @@
-import { consolidate } from './consolidate.js'
+import { consolidate, isConsolidatedArchive, type Fact } from './consolidate.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { resolutionSchema } from '../core/http.js'
-import { evidenceIds, isRecursive } from '../memory/schema.js'
+import { evidenceIds, isRecursive, type Memory } from '../memory/schema.js'
 import {
   type Revision,
   type Operation,
@@ -47,10 +47,17 @@ function merge(base: Revision, current: Revision, op: Operation): Operation | un
   return operationSchema.safeParse({ ...op, payload: Object.fromEntries(result) }).data
 }
 
-function policyError(db: DatabaseSync, stream: string, op: Operation, owner: boolean): string | undefined {
+function policyError(
+  db: DatabaseSync,
+  stream: string,
+  op: Operation,
+  owner: boolean,
+  allowArchive = false,
+): string | undefined {
   const p = op.payload
   if ('redacted_text' in p) return
   if ('body' in p) {
+    if (!allowArchive && isConsolidatedArchive(p)) return 'reserved_consolidation'
     if (
       !owner &&
       (p.locked || p.pinned || p.verification || !['unverified', 'inferred', 'outdated'].includes(p.status))
@@ -58,7 +65,13 @@ function policyError(db: DatabaseSync, stream: string, op: Operation, owner: boo
       return 'untrusted_claim'
     if (isRecursive(db, stream, p.body)) return 'recursive_context'
     for (const edge of p.edges ?? []) {
-      if (edge.target === op.entity_id || !head(db, stream, edge.target)) return 'missing_edge'
+      const target = head(db, stream, edge.target)
+      if (
+        edge.target === op.entity_id ||
+        !target ||
+        (target.kind === 'memory' && isConsolidatedArchive(target.payload))
+      )
+        return 'missing_edge'
     }
   } else if (p.project_id && stream !== 'project:' + p.project_id) return 'wrong_project'
   if (references(p).some((ref) => blocked(db, stream, ref))) return 'deleted_reference'
@@ -93,6 +106,7 @@ function attempt(
   author: string,
   owner: boolean,
   resolved: string | null,
+  allowArchive = false,
 ): Receipt {
   const { entity_id: id, op_id, base_rev } = op
   const reject = (code: string): Receipt => ({ op_id, outcome: 'rejected', code })
@@ -100,6 +114,7 @@ function attempt(
   const current = head(db, stream, id)
   const kind = op.type === 'message.put' ? 'message' : op.type === 'handoff.save' ? 'handoff' : 'memory'
   if (current && kind !== current.kind) return reject('kind_mismatch')
+  if (current?.kind === 'memory' && isConsolidatedArchive(current.payload)) return reject('consolidated')
   if (
     resolved &&
     (current?.revision !== base_rev ||
@@ -111,7 +126,7 @@ function attempt(
   )
     return reject('stale_resolution')
   if (current?.kind === 'memory' && !owner && current.payload.locked) return reject('locked')
-  const fail = policyError(db, stream, op, owner)
+  const fail = policyError(db, stream, op, owner, allowArchive)
   if (fail) return reject(fail)
   if (op.type === 'memory.create' && !resolved) {
     const match = consolidate(db, stream, op, owner, current)
@@ -268,6 +283,18 @@ export function applyOwner(db: DatabaseSync, stream: string, operation: unknown,
       true,
     ),
   )
+}
+
+export function reviseConsolidated(db: DatabaseSync, stream: string, row: Fact, payload: Memory) {
+  const op = checked(operationSchema, {
+    op_id: randomUUID(),
+    type: 'memory.update',
+    entity_id: row.entity_id,
+    base_rev: row.revision,
+    payload,
+  })
+  const receipt = attempt(db, stream, op, row.author, row.author === 'owner', null, true)
+  if (receipt.outcome !== 'applied') throw new SyncError(409, receipt.code ?? 'consolidation_conflict')
 }
 
 export function applyDevice(db: DatabaseSync, stream: string, operation: unknown, device: string): Receipt {
