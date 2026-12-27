@@ -6,7 +6,9 @@ import { join } from 'node:path'
 import { isDeepStrictEqual, promisify } from 'node:util'
 import { type Change } from './files.js'
 
-export type Source = 'codex' | 'claude-code' | 'antigravity'
+export type Source = 'codex' | 'claude-code' | 'antigravity' | 'opencode'
+export type OpenCodeVersion = '1.19.6' | '2.6.7'
+export type OpenCodeConfigFile = 'opencode.json' | 'opencode.jsonc'
 export type Feature = 'mcp' | 'hook' | 'skill'
 export type Status = 'add' | 'present' | 'remove' | 'conflict' | 'missing' | 'unsupported'
 export type State = {
@@ -17,6 +19,8 @@ export type State = {
   cli: string
   node: string
   created: Partial<Record<Feature, string[]>>
+  harnessVersion?: OpenCodeVersion
+  openCodeConfig?: OpenCodeConfigFile
 }
 export interface Entry {
   feature: Feature

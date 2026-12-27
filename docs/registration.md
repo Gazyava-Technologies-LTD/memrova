@@ -44,6 +44,32 @@ sh tests/antigravity-harness.sh /path/to/agy_cli_linux_x64.tar.gz
 
 The test checks the official SHA-256, runs the native CLI with a disposable home and networking disabled, checks command help, creates an unrelated stdio entry, verifies the Memrova entry using `agy mcp list`, and checks that uninstall preserves the other entry. The separate Memrova probe checks the stdio tool list. Native tool use and automatic injection remain unverified.
 
+## OpenCode CLI 2.6.7 and 1.19.6
+
+Run `opencode --version` in the selected OpenCode installation, then use that release number with `--harness-version`. Set `--path` to the chosen configuration directory. The regular user configuration directory is `~/.config/opencode` on Linux, or `$XDG_CONFIG_HOME/opencode` when you set `XDG_CONFIG_HOME`. OpenCode also reads project configuration from the workspace. The daemon still checks its configured root before returning context. [OpenCode configuration locations](https://opencode.ai/docs/config/#locations) · [Tagged 2.6.7 MCP settings](https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/mcp-servers.mdx) · [Tagged 1.19.6 MCP settings](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/mcp-servers.mdx)
+
+```bash
+memrova integrations plan --source opencode --harness-version 2.6.7 \
+  --path "$OPENCODE_PROFILE_DIR" --root "$PWD" --home "$MEMROVA_HOME"
+memrova integrations apply --source opencode --harness-version 2.6.7 \
+  --path "$OPENCODE_PROFILE_DIR" --root "$PWD" --home "$MEMROVA_HOME"
+memrova integrations verify --source opencode --harness-version 2.6.7 \
+  --path "$OPENCODE_PROFILE_DIR" --root "$PWD" --home "$MEMROVA_HOME"
+```
+
+The installer selects `opencode.json` if present, otherwise `opencode.jsonc` if present. A new profile gets `opencode.json`. It records the version and filename in its ownership file, backs up changed files, and preserves unrelated settings and JSONC comments. Both files are checked for a conflicting Memrova server before writing. Run `integrations uninstall` with the recorded version and the same paths to remove the owned MCP entry. This installer registers MCP only. The native MCP listing shows connection status, and Memrova's separate `verify` checks the tool inventory. Availability can also depend on OpenCode project or managed settings. Agent tool use and automatic context injection remain unverified.
+
+On Linux x64, run the matching check with a built Memrova CLI, Bubblewrap, and the untouched archive from the corresponding official release. [OpenCode 2.6.7 release](https://github.com/anomalyco/opencode/releases/tag/v2.6.7) · [OpenCode 1.19.6 release](https://github.com/anomalyco/opencode/releases/tag/v1.19.6)
+
+```bash
+pnpm build
+pnpm exec vitest run tests/opencode-registration.test.ts
+sh tests/opencode-registration-harness.sh 2.6.7 /path/to/2.6.7/opencode-linux-x64.tar.gz
+sh tests/opencode-registration-harness.sh 1.19.6 /path/to/1.19.6/opencode-linux-x64.tar.gz
+```
+
+Both native checks use a disposable profile with a commented configuration and no external network. Native `mcp list` reports Memrova as connected and the other server as disabled. Repeated apply and uninstall pass, and the original file matches byte for byte after uninstall. The 2.6.7 check waits in the same isolated namespace for its local OpenCode service to finish asynchronous MCP startup. The 1.19.6 fixture includes the schema entry that the client otherwise adds itself. The checks use no provider account or model calls.
+
 ## Automatic transcript recovery
 
 Start a daemon in the first checkout with explicit permission to watch a Claude Code profile and capture Git metadata. Register the receiving SessionStart hook as described above, review its trust in the receiving client, and run a paired daemon on that machine with the same project ID and branch.

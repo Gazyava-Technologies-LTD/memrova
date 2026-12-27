@@ -48,6 +48,7 @@ async function main() {
       root: str,
       project: str,
       source: str,
+      'harness-version': str,
       path: str,
       profile: str,
       'profile-path': str,
@@ -90,7 +91,7 @@ async function main() {
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code --profile NAME --path DIR --auto-checkpoint]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
-        'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR',
+        'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION]',
         'sync --project ID | queue --project ID',
         'sync-report server|device --home DIR --project ID',
         'mcp | search TEXT | context [TASK] | memory list|add|edit|forget | handoff save|get',
@@ -109,10 +110,10 @@ async function main() {
     if (
       !v.root ||
       !v.path ||
-      (source !== 'codex' && source !== 'claude-code' && source !== 'antigravity') ||
+      (source !== 'codex' && source !== 'claude-code' && source !== 'antigravity' && source !== 'opencode') ||
       !['plan', 'apply', 'verify', 'uninstall'].includes(operation)
     )
-      throw new RangeError('Provide --source codex|claude-code|antigravity, --root and --path')
+      throw new RangeError('Provide --source codex|claude-code|antigravity|opencode, --root and --path')
     const { register } = await import('../../packages/registration/index.js')
     return register(operation as Parameters<typeof register>[0], {
       source,
@@ -120,6 +121,7 @@ async function main() {
       root,
       home,
       cli: realpathSync(process.argv[1]),
+      harnessVersion: v['harness-version'],
     })
   }
   if (cmd === 'export' && action === 'markdown') {

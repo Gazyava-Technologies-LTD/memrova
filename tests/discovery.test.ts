@@ -52,7 +52,7 @@ it('separates executable candidates from earlier synthetic evidence and never ex
     testedVersion: '2.6.7',
     capabilities: {
       history: { status: 'limited', detail: expect.stringContaining('1.19.6 and 2.6.7') },
-      mcp: { status: 'unverified' },
+      mcp: { status: 'verified', reference: 'docs/registration.md' },
     },
   })
   expect(results[5]).toMatchObject({

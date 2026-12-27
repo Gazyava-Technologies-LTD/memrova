@@ -71,6 +71,7 @@ const harnesses: readonly Harness[] = [
     documentation: 'https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/cli/commands.mdx#session', testedVersion: '2.6.7',
     evidence: {
       history: { status: 'limited', detail: 'One-time JSON session export from 1.19.6 and 2.6.7. Live collection is unsupported.', reference: history },
+      mcp: { status: 'verified', detail: 'Native 1.19.6 and 2.6.7 connect to the installed stdio server in isolated profiles. Tool inventory is verified through the Memrova probe.', reference: registration },
     },
   },
   {

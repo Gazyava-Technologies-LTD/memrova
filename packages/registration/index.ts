@@ -18,9 +18,17 @@ import {
   type State,
 } from './config.js'
 import { commit, missing, read, subdirectories } from './files.js'
+import { isOpenCodeVersion, openCodeMcp } from './opencode.js'
 
 type Action = 'plan' | 'apply' | 'verify' | 'uninstall'
-type Options = { source: Source; profilePath: string; root: string; home: string; cli: string }
+type Options = {
+  source: Source
+  profilePath: string
+  root: string
+  home: string
+  cli: string
+  harnessVersion?: string
+}
 const skillHash = (text: string) => createHash('sha256').update(text).digest('hex')
 
 async function canonical(path: string): Promise<string> {
@@ -50,7 +58,10 @@ function registrationState(content: string, pathname: string): State {
     !Object.values(parsed.created).every(
       (value) => Array.isArray(value) && value.every((item) => typeof item === 'string'),
     ) ||
-    [parsed.root, parsed.cli, parsed.node, parsed.home].some((value) => typeof value !== 'string')
+    [parsed.root, parsed.cli, parsed.node, parsed.home].some((value) => typeof value !== 'string') ||
+    (parsed.source === 'opencode' &&
+      (!isOpenCodeVersion(parsed.harnessVersion) ||
+        (parsed.openCodeConfig !== 'opencode.json' && parsed.openCodeConfig !== 'opencode.jsonc')))
   ) {
     throw new RangeError(`Unrecognized registration state: ${pathname}`)
   }
@@ -60,6 +71,17 @@ function registrationState(content: string, pathname: string): State {
 async function readProfileFile(profile: string, pathname: string) {
   await subdirectories(profile, pathname)
   return read(pathname)
+}
+
+async function mcpEntry(profile: string, state: State, removing: boolean): Promise<Entry> {
+  const { source } = state
+  const owned = state.created.mcp !== undefined
+  if (source === 'opencode') return openCodeMcp(profile, state, owned, removing)
+  const pathname = join(
+    profile,
+    { codex: 'config.toml', 'claude-code': '.claude.json', antigravity: 'mcp_config.json' }[source],
+  )
+  return (source === 'codex' ? codexMcp : jsonMcp)(pathname, await read(pathname), state, owned, removing)
 }
 
 async function skill(
@@ -132,9 +154,13 @@ async function hookProbe(state: State, otherDirectory: string) {
 export async function register(action: Action, opts: Options) {
   if (!['plan', 'apply', 'verify', 'uninstall'].includes(action))
     throw new RangeError('Unknown registration action')
-  const source = opts.source
-  if (source !== 'codex' && source !== 'claude-code' && source !== 'antigravity')
-    throw new RangeError('Use codex, claude-code or antigravity as source')
+  const { source, harnessVersion } = opts
+  if (!['codex', 'claude-code', 'antigravity', 'opencode'].includes(source))
+    throw new RangeError('Use codex, claude-code, antigravity or opencode as source')
+  if (source === 'opencode' && !isOpenCodeVersion(harnessVersion))
+    throw new RangeError('Provide --harness-version 2.6.7 or 1.19.6 for OpenCode')
+  if (source !== 'opencode' && harnessVersion !== undefined)
+    throw new RangeError('--harness-version applies to OpenCode registration')
   const requestedProfile = pathOption(opts.profilePath)
   const profile = await canonical(requestedProfile)
   const root = await realpath(pathOption(opts.root))
@@ -142,6 +168,8 @@ export async function register(action: Action, opts: Options) {
   const home = pathOption(opts.home)
   const cli = pathOption(opts.cli)
   const node = pathOption(process.execPath)
+  if (source === 'opencode' && [home, cli, node].some((pathname) => /\{(?:env|file):/i.test(pathname)))
+    throw new RangeError('OpenCode command paths cannot contain configuration substitutions')
   const marker = join(profile, '.memrova-registration.json')
   const mutating = action === 'apply' || action === 'uninstall'
   const lock = join(profile, '.memrova-registration.lock')
@@ -160,32 +188,32 @@ export async function register(action: Action, opts: Options) {
     const original = await read(marker)
     const state =
       original === undefined
-        ? ({ version: 1, source, root, home, cli, node, created: {} } satisfies State)
+        ? ({
+            version: 1, source, root, home, cli, node, created: {},
+            harnessVersion: isOpenCodeVersion(harnessVersion) ? harnessVersion : undefined,
+          } satisfies State)
         : registrationState(original, marker)
     if (state.source !== source || state.root !== root) {
       throw new RangeError('This profile has a Memrova registration for another source or project')
     }
+    if (state.harnessVersion !== harnessVersion)
+      throw new RangeError('The selected profile uses a different OpenCode version. Uninstall its recorded version first.')
     if (action !== 'uninstall' && (state.home !== home || state.cli !== cli || state.node !== node)) {
       throw new RangeError(
         'This profile uses a different Memrova installation. Uninstall it before changing its paths.',
       )
     }
-    const mcpOnly = source === 'antigravity'
-    const mcpPath = join(
-      profile,
-      { codex: 'config.toml', 'claude-code': '.claude.json', antigravity: 'mcp_config.json' }[source],
-    )
+    const mcpOnly = source === 'antigravity' || source === 'opencode'
     const hookPath = join(profile, source === 'codex' ? 'hooks.json' : 'settings.json')
     const skillPath = join(profile, 'skills', 'memrova', 'SKILL.md')
     const removing = action === 'uninstall'
-    const [mcpCurrent, hookCurrent, skillCurrent] = await Promise.all([
-      read(mcpPath),
+    const [mcp, hookCurrent, skillCurrent] = await Promise.all([
+      mcpEntry(profile, state, removing),
       mcpOnly ? undefined : read(hookPath),
       mcpOnly ? undefined : readProfileFile(profile, skillPath),
     ])
-    const mcpConfig = source === 'codex' ? codexMcp : jsonMcp
     const entries: Entry[] = [
-      await mcpConfig(mcpPath, mcpCurrent, state, !!state.created.mcp, removing),
+      mcp,
       mcpOnly
         ? { feature: 'hook', path: profile, status: 'unsupported' }
         : hook(hookPath, hookCurrent, state, !!state.created.hook, removing),
