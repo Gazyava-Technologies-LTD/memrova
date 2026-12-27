@@ -70,6 +70,7 @@ function prepare() {
 }
 
 async function measure(append) {
+  const launched = performance.now()
   const child = spawn(
     process.execPath,
     [
@@ -112,8 +113,11 @@ async function measure(append) {
       await pause(2)
     }
     const start = performance.now()
+    const socketMs = ms(launched)
     const samples = []
-    let scanning = 0,
+    const warmups = []
+    let firstMs,
+      replies = 0,
       failures = 0,
       sweepMs,
       tail
@@ -124,10 +128,16 @@ async function measure(append) {
         if (e.name !== 'AbortError') throw e
         failures++
       })
+      const latency = ms(before)
+      const first = firstMs === undefined
+      if (first) firstMs = packet ? latency : null
       if (packet) {
-        samples.push(ms(before))
+        replies++
         const [status] = packet.result.collectors
-        if (status.state === 'scanning') scanning++
+        if (status.state === 'scanning' && !first) {
+          if (warmups.length < 10) warmups.push(latency)
+          else samples.push(latency)
+        }
         assert.equal(status.updated, 0)
         if (status.added === 1 && tail === undefined) {
           sweepMs = ms(start)
@@ -139,21 +149,25 @@ async function measure(append) {
           break
         }
       }
-      await pause(30)
+      await pause(12)
     }
     const tailMs = ms(tail)
     samples.sort((a, b) => a - b)
-    const p95 = samples[Math.ceil(samples.length * 0.95) - 1]
+    const p95 = samples.length >= 100 ? samples[Math.ceil(samples.length * 0.95) - 1] : null
     console.log(
       JSON.stringify({
         known: count,
+        socketMs,
+        firstMs,
+        warmups: warmups.length,
+        warmupMs: Number(warmups.reduce((sum, value) => sum + value, 0).toFixed(2)),
         sweepMs,
         tailMs,
         samples: samples.length,
-        scanning,
+        replies,
         failures,
         p95,
-        max: samples.at(-1),
+        max: samples.at(-1) ?? null,
       }),
     )
     const db = new DatabaseSync(join(home, 'local.db'), { readOnly: true })
@@ -170,7 +184,7 @@ async function measure(append) {
       db.close()
     }
     assert.equal(failures, 0, '5 s collector status timeout')
-    assert(scanning > 0, 'No status response during reconciliation')
+    assert.notEqual(p95, null, 'Need at least 100 status samples after warmup during reconciliation')
     assert(p95 < 500, 'Collector status p95 exceeded 500 ms')
   } finally {
     child.kill('SIGTERM')

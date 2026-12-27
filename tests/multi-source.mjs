@@ -18,7 +18,7 @@ import { setTimeout } from 'node:timers/promises'
 import { promisify } from 'node:util'
 
 if (process.platform !== 'linux') process.exit(0)
-const cli = resolve('dist/apps/cli/index.js')
+let cli = resolve('dist/apps/cli/index.js')
 const base = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-multi-')))
 const root = join(base, 'project')
 const foreign = join(base, 'unapproved')
@@ -66,15 +66,14 @@ async function commandAt(cwd, ...args) {
 }
 const command = (...args) => commandAt(root, ...args)
 
-async function withDaemon(exercise, extra = []) {
+async function withDaemon(exercise, extra = [], collect = true) {
   const child = spawn(
     process.execPath,
     [
       cli,
       'daemon',
       '--local',
-      '--sources',
-      config,
+      ...(collect ? ['--sources', config] : []),
       '--root',
       root,
       '--project',
@@ -103,7 +102,7 @@ async function withDaemon(exercise, extra = []) {
     })
     assert.equal(state.stream, stream)
     assert.equal(state.local, true)
-    assert.equal(state.collecting, true)
+    assert.equal(state.collecting, collect)
     assert.ok(existsSync(socket))
     await exercise()
   } finally {
@@ -241,7 +240,7 @@ async function checkCollectors() {
   for (const profile of Object.values(profiles)) assert.ok(!encoded.includes(profile))
 }
 
-try {
+async function collectProfile() {
   for (const dir of [
     root,
     foreign,
@@ -381,6 +380,75 @@ try {
   console.log(
     'One Local Only daemon collected four sources, saved one Claude checkpoint and restarted without duplicates.',
   )
-} finally {
-  rmSync(base, { recursive: true, force: true })
+  return { messages: rows(), checkpoint }
+}
+
+// The lifecycle harness replaces the installed CLI at the same path between
+// stages. Keep the synthetic sources and the Local Only cache outside npm's prefix.
+export async function installedCollectors(entry) {
+  cli = entry
+  const saved = await collectProfile()
+  await withDaemon(async () => {
+    const { result } = await command('collectors', '--local')
+    assert.ok(result.collectors.every((row) => row.state === 'suppressed'))
+  }, ['--private'])
+
+  async function checkSaved() {
+    assert.deepEqual(rows(), saved.messages)
+    await checkSearch('public two')
+    assert.deepEqual((await command('handoff', 'get')).result, [saved.checkpoint])
+  }
+  return {
+    database: join(home, 'local.db'),
+    async rollback() {
+      // The old package can query the cache, but does not support --sources.
+      await withDaemon(
+        async () => {
+          await checkSaved()
+          append('rollback hidden', 4)
+        },
+        [],
+        false,
+      )
+      console.log(
+        'Rollback read nine messages and their original source-linked checkpoint without collectors.',
+      )
+    },
+    async reinstall() {
+      await withDaemon(async () => {
+        await checkCollectors()
+        await checkSaved()
+        append('reinstalled public', 5)
+        await until('four new messages after reinstall', () => rows().length === 13)
+        await checkSearch('reinstalled public')
+        assert.equal((await command('search', 'rollback hidden')).result.length, 0)
+        assert.deepEqual((await command('handoff', 'get')).result, [saved.checkpoint])
+        const current = rows()
+        for (const row of saved.messages)
+          assert.deepEqual(
+            current.find((item) => item.id === row.id),
+            row,
+          )
+        assert.equal(
+          readCache((db) => db.prepare("SELECT count(*) n FROM sync_revisions WHERE kind='message'").get().n),
+          13,
+        )
+        assert.equal(
+          readCache((db) => db.prepare('SELECT count(*) n FROM outbox').get().n),
+          0,
+        )
+      })
+      console.log(
+        'Reinstall resumed four collectors, excluded the private gap and kept all 13 messages at one revision.',
+      )
+    },
+  }
+}
+
+if (import.meta.main) {
+  try {
+    await collectProfile()
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
 }

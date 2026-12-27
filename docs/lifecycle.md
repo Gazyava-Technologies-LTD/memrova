@@ -15,6 +15,18 @@ The preparation step builds the CLI and panel from each frozen lockfile and crea
 
 If `/usr/bin/gnome-keyring-daemon` is available, the rehearsal starts it on a fresh D-Bus and tests storing a synthetic device grant during the first phase and reading it after each package switch. The optional `LIFECYCLE_SECRET_SERVICE_ROOT` points to a disposable extracted GNOME Keyring runtime with `usr/bin/gnome-keyring-daemon` and any dependencies in `usr/lib/x86_64-linux-gnu`. Without a supported keyring daemon the test checks addon loading only.
 
+## Optional profile collection check
+
+Use this check with a candidate that supports [multiple profiles](sources.md) and a base that can query the same Local Only schema. Both packages must be able to read a source-linked Claude Code checkpoint.
+
+```sh
+LIFECYCLE_COLLECTORS=1 sh tests/lifecycle-linux.sh 8caee6f 6152ffe
+```
+
+The candidate collects nine messages across four synthetic profiles and opens a private interval. The base runs without any collectors. It reads the saved messages and checkpoint while the test appends a private turn to each source. npm removal must preserve the Local Only database as well as both server databases and the paired device cache. After reinstall the candidate must exclude the intervening private turns, accept one new message per profile and keep exactly thirteen message revisions with an empty outbox.
+
+Keep collection and historical imports disabled in older builds during rollback. This test checks how the newer collectors resume using their own privacy records. An older reader may have no knowledge of those records.
+
 ## Recorded run
 
 Debian 13.7 x64, glibc 2.41, Node 24.22.3, pnpm 11.25.0, npm 11.19.1 and GNOME Keyring 48.0. Both packages report `0.1.0-alpha.0`. The archive hashes identify which build was installed. Both used SQLite 3.54.1, FTS5, sqlite-vec v0.1.9, catalogue and project schema 4, and protocol 1.

@@ -137,12 +137,20 @@ taskset --cpu-list 0,1 node tests/opencode-scale.mjs
 taskset --cpu-list 0 node tests/opencode-scale.mjs
 ```
 
-The test seeds one synthetic OpenCode 2.6.7 SQLite session and 100,000 matching entries in the import ledger. One more prompt is missing from the ledger. A separate Local Only daemon reopens the profile and reconciles the entire authorized interval. From socket creation, the test requests collector status over Unix IPC with a 30 ms pause after each response or timeout. Once the daemon reports the missing prompt, the test appends another through WAL. It checks both texts in the cache, an empty outbox, at least one status response during the pass, zero 5 s timeouts and a status p95 below 500 ms. The two discovery times include the polling delay.
+The test seeds one synthetic OpenCode 2.6.7 SQLite session and 100,000 matching entries in the import ledger. One more prompt is missing from the ledger. A separate Local Only daemon reopens the profile and reconciles the entire authorized interval. From socket creation the test requests collector status over Unix IPC with a 12 ms pause after each response or timeout. Once the daemon reports the missing prompt, the test appends another through WAL. It checks both texts in the cache and an empty outbox. The two discovery times include the polling delay.
 
-| Build and CPU affinity | Initial pass | Next WAL message | Successful status calls | During scan | Timeouts | p95 of successful calls | Maximum |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `42bd02f`, 0 and 1 | 6976.29 ms | 110.73 ms | 4 | 0 | 1 | 1939.55 ms | 1939.55 ms |
-| Batched reader, 0 and 1 | 3929.94 ms | 112.28 ms | 116 | 112 | 0 | 9.21 ms | 73.81 ms |
-| Batched reader, 0 | 4288.38 ms | 106.85 ms | 119 | 115 | 0 | 13.89 ms | 105.57 ms |
+The test reports time from launch to socket creation separately from the first request. For latency it excludes that request and ten warmups, then counts only responses with the `scanning` state. The warmup column sums those ten request durations. This regression test requires at least 100 timed samples, zero 5 s timeouts and a status p95 below 500 ms. The control never answered during its initial pass, so it has no warmup or p95. All times are in milliseconds.
 
-Node 24.22.3, SQLite 3.54.1. The control failed the timeout assertion. Both batched runs passed. Each batch commits before returning control to the event loop. The per-connection SQL statement cache reuses plans and evaluates visibility on every read. These numbers cover local reconciliation with short prompts and a prefilled ledger. Initial bulk indexing, concurrent collectors, sustained write traffic and constrained VPS resources require separate measurements.
+| Build and CPU affinity | Socket | First request | Warmup | Timed samples | p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `42bd02f`, 0 and 1 | 133.47 | Timeout | N/A | 0 | N/A | N/A |
+| `6152ffe`, 0 and 1 | 559.41 | 61.05 | 27.20 | 225 | 5.14 | 97.70 |
+| `6152ffe`, 0 | 176.95 | 79.14 | 64.69 | 235 | 10.15 | 84.30 |
+
+| Build and CPU affinity | Initial pass | Next WAL message | Total replies | Timeouts | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `42bd02f`, 0 and 1 | 7190.91 | 120.10 | 7 | 1 | 1 |
+| `6152ffe`, 0 and 1 | 3689.98 | 103.65 | 244 | 0 | 0 |
+| `6152ffe`, 0 | 4268.90 | 28.01 | 248 | 0 | 0 |
+
+Linux 6.18.64 x64, AMD EPYC 9V45, Node 24.22.3, SQLite 3.54.1. Socket creation is a single observation per run on a shared host. The control failed the timeout assertion. Both batched runs passed. Each batch commits before returning control to the event loop. The per-connection SQL statement cache reuses plans and evaluates visibility on every read. These numbers cover local reconciliation with short prompts and a prefilled ledger. Initial bulk indexing, concurrent collectors, sustained write traffic and constrained VPS resources require separate measurements.

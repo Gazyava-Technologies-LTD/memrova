@@ -71,6 +71,10 @@ set -- --die-with-parent --unshare-all --clearenv --ro-bind /usr /usr \
   --setenv npm_config_userconfig "$npm_config_userconfig" \
   --setenv npm_config_globalconfig "$npm_config_globalconfig"
 
+if [ "${LIFECYCLE_COLLECTORS:-0}" = 1 ]; then
+  set -- "$@" --ro-bind "$repo/tests/multi-source.mjs" /multi-source.mjs --setenv LIFECYCLE_COLLECTORS 1
+fi
+
 if [ -n "${LIFECYCLE_SECRET_SERVICE_ROOT:-}" ]; then
   keyring_root=$(realpath "$LIFECYCLE_SECRET_SERVICE_ROOT")
   test -x "$keyring_root/usr/bin/gnome-keyring-daemon"

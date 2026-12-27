@@ -267,15 +267,23 @@ if (process.argv[3]) {
   run('baseline')
   install('candidate')
   run('upgrade')
+  let collectors
+  if (process.env.LIFECYCLE_COLLECTORS === '1') {
+    const { installedCollectors } = await import('./multi-source.mjs')
+    collectors = await installedCollectors(cliPath(prefix))
+    protectedFiles.push(collectors.database)
+  }
   install('base')
   run('rollback')
+  await collectors?.rollback()
   rejectFutureSchema()
   const before = hashes()
   npm('uninstall', 'memrova')
   assert.equal(lstatSync(cliPath(prefix), { throwIfNoEntry: false }), undefined)
   assert.equal(lstatSync(packageRoot(prefix), { throwIfNoEntry: false }), undefined)
   assert.deepEqual(hashes(), before)
-  console.log('Package removal left the three profile databases byte-for-byte unchanged.')
+  console.log(`Package removal left all ${protectedFiles.length} profile databases byte-for-byte unchanged.`)
   install('candidate')
   run('reinstall')
+  await collectors?.reinstall()
 }
