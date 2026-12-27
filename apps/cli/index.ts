@@ -92,6 +92,7 @@ async function main() {
         'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
         'daemon --project ID --root DIR [--local] [--branch NAME] [--source claude-code|codex --profile NAME --path DIR --auto-checkpoint]',
+        'daemon --project ID --root DIR [--local] --source opencode --profile NAME --path DB --harness-version 1.19.6|2.6.7 [--paused|--private]',
         'import --project ID --root DIR --profile NAME --source TYPE --path FILE [--consent] [--local] [--paused|--private]',
         'integrations list | integrations plan|apply|verify|uninstall --source TYPE --root DIR --path DIR [--harness-version VERSION]',
         'sync --project ID | queue --project ID',
@@ -192,8 +193,13 @@ async function main() {
       throw new RangeError(
         'Choose plan|apply|verify|uninstall with explicit --home, --project, --root and --path. Historical import is separate.',
       )
-    if (v.source !== undefined && v.source !== 'codex' && v.source !== 'claude-code')
-      throw new RangeError('Choose --source codex or claude-code')
+    if (
+      v.source !== undefined &&
+      v.source !== 'codex' &&
+      v.source !== 'claude-code' &&
+      v.source !== 'opencode'
+    )
+      throw new RangeError('Choose --source codex, claude-code or opencode')
     const { autostart } = await import('../daemon/autostart.js')
     return autostart(action, {
       unitPath: v.path,
@@ -204,6 +210,7 @@ async function main() {
       local: v.local,
       branch: v.branch,
       source: v.source,
+      harnessVersion: v['harness-version'],
       profilePath: v['profile-path'],
       profile: v.profile,
       paused: v.paused,

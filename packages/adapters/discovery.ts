@@ -70,7 +70,8 @@ const harnesses: readonly Harness[] = [
     id: 'opencode', name: 'OpenCode', commands: ['opencode'],
     documentation: 'https://github.com/anomalyco/opencode/blob/v2.6.7/services/site/src/docs/content/cli/commands.mdx#session', testedVersion: '2.6.7',
     evidence: {
-      history: { status: 'limited', detail: 'One-time JSON session export from 1.19.6 and 2.6.7. Live collection is unsupported.', reference: history },
+      history: { status: 'limited', detail: 'Live read-only SQLite collection and JSON export import on 1.19.6 and 2.6.7 for supported local sessions.', reference: 'docs/opencode-live.md' },
+      plugins: { status: 'limited', detail: 'Native event probes only. The daemon reads persisted history independently.', reference: 'docs/opencode-live.md' },
       mcp: { status: 'verified', detail: 'Native 1.19.6 and 2.6.7 connect to the installed stdio server in isolated profiles. Tool inventory is verified through the Memrova probe.', reference: registration },
     },
   },

@@ -1,0 +1,386 @@
+import { lstatSync, realpathSync, watch, type FSWatcher } from 'node:fs'
+import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { openCodeV1 } from './exports.js'
+import { openCodeV2 } from './opencode-v2.js'
+import { openCodeScope } from './opencode-policy.js'
+import { allowed } from './privacy.js'
+import { object } from './records.js'
+import {
+  atomic,
+  hash,
+  ingest,
+  prepareCache,
+  report,
+  type Accept,
+  type ImportOptions,
+  type SourceRecord,
+} from './shared.js'
+import type { ProfileReport } from './profile.js'
+
+const migrations = {
+  '1.19.6': '20260622202450_simplify_session_input',
+  '2.6.7': '20261220221803_clear_env_secret',
+}
+type Version = keyof typeof migrations
+export function openCodeVersion(value: unknown): value is Version {
+  return value === '1.19.6' || value === '2.6.7'
+}
+export interface OpenCodeOptions extends ImportOptions {
+  harnessVersion: Version
+}
+
+const maxBytes = 4 * 1024 * 1024
+type ScanState = { oldestPartial?: number; recentSince?: number }
+function partial(state: ScanState, totals: ProfileReport, time: number) {
+  totals.partial++
+  state.oldestPartial = Math.min(state.oldestPartial ?? time, time)
+}
+
+function authorize(db: DatabaseSync, options: OpenCodeOptions, now: number) {
+  if (!openCodeVersion(options.harnessVersion) || options.importExisting || !isAbsolute(options.path))
+    throw new RangeError(
+      'Select OpenCode 1.19.6 or 2.6.7 and the absolute database path. Import history separately.',
+    )
+  prepareCache(db, options)
+  const scope = openCodeScope(options)
+  const source = hash('opencode', scope, options.path, options.harnessVersion)
+  db.exec(`CREATE TABLE IF NOT EXISTS import_oc_sources(
+    source TEXT PRIMARY KEY, since INTEGER NOT NULL, snapshot INTEGER NOT NULL
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS import_oc_existing(
+    source TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY(source,id)
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS import_oc_private(
+    scope TEXT NOT NULL, started INTEGER NOT NULL, ended INTEGER,
+    PRIMARY KEY (scope,started)
+  ) STRICT;`)
+  // Commit permission boundaries before attempting to open a busy, missing
+  // or not-yet-created profile. A private window survives a daemon restart.
+  atomic(db, () => {
+    db.prepare('INSERT OR IGNORE INTO import_oc_sources VALUES(?,?,?)').run(
+      source,
+      now,
+      lstatSync(options.path, { throwIfNoEntry: false }) ? 1 : 0,
+    )
+    if (options.privateMode || options.paused)
+      db.prepare(
+        `INSERT OR IGNORE INTO import_oc_private
+        SELECT ?,?,NULL WHERE NOT EXISTS (SELECT 1 FROM import_oc_private WHERE scope=? AND ended IS NULL)`,
+      ).run(scope, now, scope)
+    else db.prepare('UPDATE import_oc_private SET ended=? WHERE scope=? AND ended IS NULL').run(now, scope)
+  })
+  const permit = db.prepare('SELECT since,snapshot FROM import_oc_sources WHERE source=?').get(source)!
+  return { id: source, since: Number(permit.since), snapshot: !!permit.snapshot }
+}
+
+// If the database existed on first selection, timestamp alone is insufficient.
+// Remember any equal or future-dated IDs from the first consistent snapshot.
+// Only the live path consumes this baseline. Explicit imports remain possible.
+function baseline(
+  db: DatabaseSync,
+  input: DatabaseSync,
+  options: OpenCodeOptions,
+  permit: ReturnType<typeof authorize>,
+) {
+  if (permit.snapshot)
+    atomic(db, () => {
+      const table = options.harnessVersion === '2.6.7' ? 'session_message' : 'message'
+      const remember = db.prepare('INSERT OR IGNORE INTO import_oc_existing VALUES(?,?)')
+      const rows = input.prepare(`SELECT session_id,id FROM ${table} WHERE time_created>=?`)
+      for (const row of rows.iterate(permit.since)) remember.run(permit.id, hash(row.session_id, row.id))
+      db.prepare('UPDATE import_oc_sources SET snapshot=0 WHERE source=?').run(permit.id)
+    })
+  return new Set(
+    db
+      .prepare('SELECT id FROM import_oc_existing WHERE source=?')
+      .all(permit.id)
+      .map((r) => r.id),
+  )
+}
+
+function stamp(path: string) {
+  const stats = [path, path + '-wal', path + '-shm', path + '-journal'].map((name, i) => {
+    const stat = lstatSync(name, { bigint: true, throwIfNoEntry: false })
+    if (!stat && i > 0) return ''
+    if (!stat?.isFile() || realpathSync(name) !== name) throw Error('Choose a regular OpenCode database')
+    return i === 2 ? '' : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('-')
+  })
+  return stats.join(':')
+}
+
+function inRoot(root: string, directory: string) {
+  if (!isAbsolute(directory)) return false
+  try {
+    const path = relative(root, realpathSync(directory))
+    return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep)
+  } catch {
+    return false
+  }
+}
+
+class UnsupportedLayout extends Error {}
+
+function verify(source: DatabaseSync, version: Version) {
+  const modern = version === '2.6.7'
+  const tables = modern
+    ? ['migration', 'session_v2', 'session_message', 'session_part']
+    : ['migration', 'session', 'message', 'part']
+  const relation = source.prepare('SELECT type FROM sqlite_schema WHERE name=?')
+  if (
+    !tables.every((name) => relation.get(name)?.type === 'table') ||
+    source.prepare('SELECT max(id) id FROM migration').get()?.id !== migrations[version]
+  )
+    throw new UnsupportedLayout('Unsupported OpenCode database layout')
+}
+
+// The native database is the durable log. The immutable creation boundary
+// and per-ID import ledger allow older messages to finish or be corrected
+// after newer messages without advancing past an incomplete record.
+function* read(
+  source: DatabaseSync,
+  options: OpenCodeOptions,
+  since: number,
+  now: number,
+  totals: ProfileReport,
+  existing: Set<unknown>,
+  state: ScanState,
+) {
+  const modern = options.harnessVersion === '2.6.7'
+  const sessions =
+    source.prepare(`SELECT id,project_id,directory,time_created,version FROM ${modern ? 'session_v2' : 'session'}
+    WHERE parent_id IS NULL AND workspace_id IS NULL AND revert IS NULL
+    ${modern ? 'AND fork_session_id IS NULL AND fork_boundary IS NULL' : ''}`)
+  const table = modern ? 'session_message' : 'message'
+  const rows = source.prepare(`SELECT id,time_created,${modern ? 'type,seq,' : ''}
+   CASE WHEN length(cast(data AS blob))<=${maxBytes} THEN data END AS data FROM ${table}
+   WHERE session_id=? AND time_created>=? ORDER BY ${modern ? 'seq' : 'time_created,id'}`)
+  const previous = source.prepare(`SELECT count(*) n FROM ${table} WHERE session_id=? AND time_created<?`)
+  const moved = modern
+    ? source.prepare("SELECT 1 FROM session_message WHERE session_id=? AND type='location-switched' LIMIT 1")
+    : null
+  const parts = source.prepare(`SELECT ${modern ? 'ordinal,type' : 'id'},session_id,
+    CASE WHEN length(cast(data AS blob))<=${maxBytes} THEN data END AS data
+    FROM ${modern ? 'session_part' : 'part'} WHERE message_id=? ORDER BY ${modern ? 'ordinal' : 'id'} LIMIT 2049`)
+  const root = realpathSync(options.root)
+  for (const s of sessions.iterate()) {
+    if (typeof s.directory !== 'string' || !inRoot(root, s.directory)) continue
+    if (s.version !== options.harnessVersion || typeof s.id !== 'string' || !s.id || !s.project_id) {
+      totals.blocked++
+      continue
+    }
+    if (moved?.get(s.id)) continue
+    const conversation = s.id
+    const privacy = !allowed(options, s.directory, conversation)
+    let index = modern ? 0 : Number(previous.get(conversation, since)?.n)
+    try {
+      for (const m of rows.iterate(conversation, since)) {
+        const seq = modern ? Number(m.seq) : index++
+        if (typeof m.id !== 'string' || !m.id || !Number.isSafeInteger(seq) || seq < 0) throw Error()
+        const key = m.id
+        if (existing.size && existing.has(hash(conversation, key))) continue
+        if (privacy) {
+          yield { denied: hash(hash('opencode', options.profile, conversation), key) }
+          continue
+        }
+        if (Number(m.time_created) > now) {
+          partial(state, totals, Number(m.time_created))
+          continue
+        }
+        if (!m.data || typeof m.data !== 'string') throw Error()
+        const data = object(JSON.parse(m.data))
+        const role = modern ? m.type : data.role
+        if (modern && role !== 'assistant' && role !== 'user') {
+          if (
+            ![
+              'idle',
+              'agent-switched',
+              'model-switched',
+              'synthetic',
+              'system',
+              'skill',
+              'shell',
+              'compaction',
+            ].includes(String(role))
+          )
+            throw Error()
+          continue
+        }
+        const time = object(data.time)
+        if (time.created !== m.time_created || typeof time.created !== 'number') throw Error()
+        if (role === 'assistant') {
+          if (data.error != null || data.finish === 'content-filter') continue
+          if (time.completed == null) {
+            partial(state, totals, time.created)
+            continue
+          }
+          if (!Number.isSafeInteger(time.completed) || Number(time.completed) < time.created) throw Error()
+        }
+        const blocks: Record<string, unknown>[] = []
+        let bytes = Buffer.byteLength(m.data)
+        if (!modern || role === 'assistant') {
+          for (const p of parts.iterate(key)) {
+            if (p.session_id !== conversation || typeof p.data !== 'string' || blocks.length >= 2048)
+              throw Error()
+            bytes += Buffer.byteLength(p.data)
+            if (bytes > maxBytes) throw Error()
+            const block = object(JSON.parse(p.data))
+            if (modern && (block.type !== p.type || p.ordinal !== blocks.length)) throw Error()
+            blocks.push(modern ? block : { ...block, id: p.id, sessionID: conversation, messageID: key })
+          }
+        }
+        if (modern && blocks.length) {
+          if (!Array.isArray(data.content) || data.content.length !== 0) throw Error()
+          data.content = blocks
+        }
+        const info = {
+          id: conversation,
+          projectID: s.project_id,
+          directory: s.directory,
+          time: { created: s.time_created },
+        }
+        const record = modern
+          ? openCodeV2(
+              {
+                info: { ...info, location: { directory: s.directory } },
+                messages: [{ ...data, type: role, id: key }],
+              },
+              totals,
+            )[0]
+          : openCodeV1(
+              {
+                info: { ...info, version: s.version },
+                messages: [{ info: { ...data, id: key, sessionID: conversation }, parts: blocks }],
+              },
+              { ...options, source: 'opencode' },
+              totals,
+            ).next().value
+        if (record && record.cwd)
+          yield {
+            row: {
+              ...record,
+              seq,
+              cwd: record.cwd,
+              source: 'opencode',
+              kind: 'text',
+              origin: 'log',
+            } as SourceRecord,
+          }
+      }
+    } catch {
+      totals.blocked++
+      totals.stopped = 'unknown_format'
+    }
+  }
+}
+
+export function scanOpenCode(db: DatabaseSync, options: OpenCodeOptions, accept: Accept, now = Date.now()) {
+  return scan(db, options, accept, now, {})
+}
+
+function scan(db: DatabaseSync, options: OpenCodeOptions, accept: Accept, now: number, state: ScanState) {
+  const permit = authorize(db, options, now)
+  stamp(options.path)
+  const source = new DatabaseSync(options.path, { readOnly: true, timeout: 0 })
+  const totals: ProfileReport = { ...report(), files: 1, partial: 0, failed: 0, blocked: 0 }
+  try {
+    source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN')
+    verify(source, options.harnessVersion)
+    const existing = baseline(db, source, options, permit)
+    const since = Math.max(permit.since, state.recentSince ?? 0)
+    const records = read(source, options, since, now, totals, existing, state)
+    let done = false
+    while (!done) {
+      const batch: { denied?: string; row?: SourceRecord }[] = []
+      for (let i = 0; i < 128; i++) {
+        const item = records.next()
+        if (item.done) {
+          done = true
+          break
+        }
+        batch.push(item.value)
+      }
+      if (batch.length)
+        atomic(db, () => {
+          const deny = db.prepare('INSERT OR IGNORE INTO import_denied VALUES(?)')
+          for (const entry of batch) {
+            if (entry.denied) {
+              deny.run(entry.denied)
+              totals.read++
+              totals.excluded++
+              totals.outsideProject++
+            } else if (entry.row) ingest(db, options, entry.row, totals, accept)
+          }
+        })
+    }
+    return totals
+  } finally {
+    source.close()
+  }
+}
+
+export function watchOpenCode(
+  db: DatabaseSync,
+  options: OpenCodeOptions,
+  accept: Accept,
+  onReport: (r: ProfileReport | { unavailable: true }) => void,
+  intervalMs = 1500,
+) {
+  if (!Number.isSafeInteger(intervalMs) || intervalMs < 100) throw new RangeError('Invalid poll interval')
+  authorize(db, options, Date.now())
+  let last: string | undefined
+  let failure: string | undefined
+  let stopped = false
+  let refresh = 0
+  let recentSince: number | undefined
+  function run() {
+    if (stopped) return
+    try {
+      const current = stamp(options.path)
+      const now = Date.now()
+      const reconcile = !last || now >= refresh
+      if (current === last && !reconcile) return
+      // Only revisit the tail and in-flight turns for frequent WAL events.
+      // Reconcile edits and delayed inserts independently of ongoing traffic.
+      const state: ScanState = { recentSince: reconcile ? undefined : recentSince }
+      const totals = scan(db, options, accept, now, state)
+      if (reconcile) refresh = now + 60_000
+      recentSince = Math.min(now - 2000, state.oldestPartial ?? now)
+      last = current
+      failure = undefined
+      onReport(totals)
+    } catch (error) {
+      last = undefined
+      const reason = error instanceof UnsupportedLayout ? 'unknown_format' : 'unavailable'
+      if (failure !== reason)
+        onReport(
+          reason === 'unknown_format'
+            ? { ...report(), files: 1, partial: 0, failed: 0, blocked: 1, stopped: 'unknown_format' }
+            : { unavailable: true },
+        )
+      failure = reason
+    }
+  }
+  run()
+  const timer = setInterval(run, intervalMs)
+  let watcher: FSWatcher | undefined, pending: NodeJS.Timeout | undefined
+  try {
+    const file = basename(options.path)
+    watcher = watch(dirname(options.path), (_event, name) => {
+      if (!stopped && (!name || name === file || name === file + '-wal'))
+        pending ??= setTimeout(() => {
+          pending = undefined
+          run()
+        }, 80)
+    })
+    watcher.on('error', () => watcher?.close())
+  } catch {
+    /* The directory may first appear after startup. */
+  }
+  return () => {
+    stopped = true
+    clearInterval(timer)
+    clearTimeout(pending)
+    watcher?.close()
+  }
+}

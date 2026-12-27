@@ -17,6 +17,8 @@ memrova import --source chatgpt-web --path ./conversations.json --profile person
 
 Supply the extracted file directly. Each input must be an uncompressed regular file up to 64 MiB. The Web parsers were tested with synthetic fixtures for these specific structures. The vendors document how to request an export. Their export JSON may change. [OpenAI's export instructions](https://help.openai.com/en/articles/7260999-how-do-i-export-my-chatgpt-history-and-data) · [Anthropic's export instructions](https://support.claude.com/en/articles/9450526-how-can-i-export-my-claude-data)
 
+[Collect new OpenCode messages](opencode-live.md) with a separate daemon. Reuse the profile name to keep the same message IDs.
+
 ## OpenCode 1.19.6
 
 Use the export from a session with `info.version` set to `1.19.6`. Both the session directory and the assistant message working directories must resolve under the approved project root. OpenCode's `--sanitize` export replaces those paths and the message text, so use the regular export in a private local directory. [OpenCode 1.19.6 CLI reference](https://github.com/anomalyco/opencode/blob/v1.19.6/packages/web/src/content/docs/cli.mdx)

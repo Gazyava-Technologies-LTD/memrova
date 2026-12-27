@@ -65,7 +65,8 @@ export function openCodeV2(data: unknown, result: Report): ExportRecord[] {
       if (message.files !== undefined) attachmentsSkipped += array(message.files).length
       records.push({ ...common, role, text: body })
     } else if (role === 'assistant') {
-      date(timestamps.completed)
+      const completed = Date.parse(date(timestamps.completed))
+      if (message.error != null || message.finish === 'content-filter') continue
       const model = required(object(message.model).id)
       const body: string[] = []
       for (const rawPart of array(message.content)) {
@@ -74,7 +75,7 @@ export function openCodeV2(data: unknown, result: Report): ExportRecord[] {
         else if (part.type !== 'reasoning' && part.type !== 'tool')
           throw new Error('Unknown OpenCode assistant content type')
       }
-      records.push({ ...common, role, text: body.join('\n'), model })
+      records.push({ ...common, role, text: body.join('\n'), model, completed })
     } else {
       throw new Error('Unknown OpenCode message type')
     }

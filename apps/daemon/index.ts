@@ -6,7 +6,8 @@ import { realpathSync } from 'node:fs'
 import { cache, scope, options, sink, type ImportArgs } from './cache.js'
 import { device, deviceConfig } from './device.js'
 import { serve } from './ipc.js'
-import { watchProfile } from '../../packages/adapters/index.js'
+import { watchProfile, type ProfileReport } from '../../packages/adapters/index.js'
+import { watchOpenCode, openCodeVersion } from '../../packages/adapters/opencode-live.js'
 import { syncLoop, watchChanges } from './events.js'
 import { syncWithRequests } from './requested-sync.js'
 import { indexPending } from '../../packages/search/index.js'
@@ -14,7 +15,7 @@ import { currentBranch } from './actions.js'
 
 export async function daemon(
   home: string,
-  args: ImportArgs & { branch?: string; 'auto-checkpoint'?: boolean },
+  args: ImportArgs & { branch?: string; 'auto-checkpoint'?: boolean; 'harness-version'?: string },
 ) {
   const root = realpathSync(args.root ?? process.cwd())
   const stream = scope(args.project)
@@ -25,6 +26,13 @@ export async function daemon(
     ((args.source !== 'claude-code' && args.source !== 'codex') || !args.path || !args.profile)
   )
     throw new RangeError('--auto-checkpoint requires an authorized Claude Code or Codex profile')
+  const version = args['harness-version']
+  if (args.source === 'opencode' && (!openCodeVersion(version) || args.consent))
+    throw new RangeError(
+      'Choose --harness-version 1.19.6 or 2.6.7. Use import separately for earlier history.',
+    )
+  if (args.source !== 'opencode' && version !== undefined)
+    throw new RangeError('Daemon --harness-version requires OpenCode')
   const client = local ? null : await device(home)
   let binding: Record<string, unknown> | undefined
   if (client) {
@@ -87,29 +95,39 @@ export async function daemon(
   try {
     if (args.source || args.path) {
       const { source } = args
-      if (source !== 'claude-code' && source !== 'codex') throw new RangeError('Choose a supported --source')
+      const input = options({ ...args, root })
       const store = sink(db, stream, local)
-      const queue = automatic ? recoveryQueue(db, ws, args.profile!, store, source) : undefined
-      stop = watchProfile(
-        db,
-        {
-          ...options({ ...args, root }),
-          source,
-          onCodexTurn: source === 'codex' ? queue?.codexTurn : undefined,
-        },
-        queue?.accept ?? store,
-        (report) => {
-          if (!('unavailable' in report) && (report.added || report.updated)) wake()
-          if (queue && !('unavailable' in report)) {
-            const recovery = queue.flush()
-            if (recovery.queued) wake()
-            if (recovery.failed || recovery.queued || recovery.skipped)
-              console.error(JSON.stringify({ recovery }))
-          }
-          if ('unavailable' in report || report.read || report.failed || report.blocked)
-            console.error(JSON.stringify(report))
-        },
-      )
+      const queue =
+        automatic && (source === 'claude-code' || source === 'codex')
+          ? recoveryQueue(db, ws, input.profile, store, source)
+          : undefined
+      const onReport = (report: ProfileReport | { unavailable: true }) => {
+        if (!('unavailable' in report) && (report.added || report.updated)) wake()
+        if (queue && !('unavailable' in report)) {
+          const recovery = queue.flush()
+          if (recovery.queued) wake()
+          if (recovery.failed || recovery.queued || recovery.skipped)
+            console.error(JSON.stringify({ recovery }))
+        }
+        if (
+          'unavailable' in report ||
+          report.failed ||
+          report.blocked ||
+          report.errors ||
+          (source === 'opencode' ? report.added || report.updated : report.read)
+        )
+          console.error(JSON.stringify(report))
+      }
+      if (source === 'opencode' && openCodeVersion(version)) {
+        stop = watchOpenCode(db, { ...input, harnessVersion: version }, store, onReport)
+      } else if (source === 'claude-code' || source === 'codex') {
+        stop = watchProfile(
+          db,
+          { ...input, source, onCodexTurn: source === 'codex' ? queue?.codexTurn : undefined },
+          queue?.accept ?? store,
+          onReport,
+        )
+      } else throw new RangeError('Choose a supported --source')
     }
     for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, close)
     loop = syncLoop(tick, (status, delay) => {

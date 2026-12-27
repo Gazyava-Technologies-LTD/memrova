@@ -91,6 +91,26 @@ describe.skipIf(process.platform !== 'linux')('explicit systemd user unit regist
     expect(await readdir(unitDirectory)).toEqual(['neighbor.service'])
   })
 
+  it('requires a pinned version and a canonical database for the OpenCode user service', async () => {
+    const profilePath = join(base, 'OpenCode fixture.db')
+    const user = {
+      ...options,
+      source: 'opencode' as const,
+      profile: 'fixture',
+      profilePath,
+      harnessVersion: '2.6.7',
+    }
+    await writeFile(profilePath, '')
+    await expect(autostart('plan', { ...user, harnessVersion: 'latest' })).rejects.toThrow(/version/)
+    await expect(autostart('apply', { ...user, profilePath: options.root })).rejects.toThrow(/database/)
+    await expect(autostart('plan', { ...user, autoCheckpoint: true })).rejects.toThrow(/checkpoints/)
+    expect((await autostart('plan', user)).content).toContain('"--harness-version" "2.6.7"')
+    expect((await autostart('apply', user)).registered).toBe(true)
+    expect((await autostart('verify', user)).verified).toBe(true)
+    expect((await autostart('uninstall', user)).changed).toBe(true)
+    expect(await readFile(profilePath, 'utf8')).toBe('')
+  })
+
   it('preserves foreign units, changed options and edits to a Memrova unit', async () => {
     const foreign = '# Another tool owns this\n[Service]\nExecStart=/usr/bin/false\n'
     await writeFile(options.unitPath, foreign, { mode: 0o600 })

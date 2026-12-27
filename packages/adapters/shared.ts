@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
+import { openCodePrivate } from './opencode-policy.js'
 import { allowed, redact, type Policy } from './privacy.js'
 import { historySchema, slug, type HistoryMessage } from './schema.js'
 
@@ -65,6 +66,7 @@ export interface SourceRecord {
   key: string
   seq: number
   time: unknown
+  completed?: number
   role: string
   kind: HistoryMessage['kind']
   origin: HistoryMessage['origin_type']
@@ -151,6 +153,8 @@ export function ingest(
   })
   if (!parsed.success) return finish('errors')
   const value = parsed.data
+  if (value.source === 'opencode' && openCodePrivate(db, options, value.occurred_at, row.completed))
+    return finish('excluded')
   if (options.since !== undefined && Date.parse(value.occurred_at) < options.since) return finish('excluded')
   if (!result.from || result.from > value.occurred_at) result.from = value.occurred_at
   if (!result.to || result.to < value.occurred_at) result.to = value.occurred_at

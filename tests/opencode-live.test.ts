@@ -1,0 +1,321 @@
+import { DatabaseSync } from 'node:sqlite'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, symlinkSync, renameSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { afterEach, expect, it, describe } from 'vitest'
+import { cache, sink } from '../apps/daemon/cache.js'
+import { searchMessages } from '../packages/database/messages.js'
+import { importExport } from '../packages/adapters/exports.js'
+import { scanOpenCode, watchOpenCode } from '../packages/adapters/opencode-live.js'
+import { hash, type Accept } from '../packages/adapters/shared.js'
+
+const clean: (() => void)[] = []
+afterEach(() => {
+  for (const close of clean.splice(0).reverse()) close()
+})
+const stream = 'project:example'
+const start = Date.parse('2026-03-05T00:00:00Z')
+for (const version of ['1.19.6', '2.6.7'] as const)
+  describe('OpenCode ' + version, () => {
+    const modern = version === '2.6.7'
+    function fixture(local = false) {
+      const base = mkdtempSync(join(tmpdir(), 'memrova-live-'))
+      const root = join(base, 'project'),
+        path = join(base, 'opencode.db'),
+        home = join(base, 'cache')
+      mkdirSync(root)
+      const raw = new DatabaseSync(path)
+      const session = modern ? 'session_v2' : 'session'
+      const message = modern ? 'session_message' : 'message'
+      const part = modern ? 'session_part' : 'part'
+      raw.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE migration(id TEXT PRIMARY KEY,time_completed INTEGER);
+    INSERT INTO migration VALUES('${modern ? '20261220221803_clear_env_secret' : '20260622202450_simplify_session_input'}',0);
+    CREATE TABLE ${session}(id TEXT PRIMARY KEY,project_id TEXT,directory TEXT,version TEXT,parent_id TEXT,workspace_id TEXT,fork_session_id TEXT,fork_boundary TEXT,revert TEXT,time_created INT);
+    CREATE TABLE ${message}(id TEXT PRIMARY KEY,session_id TEXT,time_created INT,time_updated INT,data TEXT,type TEXT,seq INT);
+    CREATE TABLE ${part}(id TEXT,ordinal INT,message_id TEXT,session_id TEXT,time_updated INT,data TEXT,type TEXT);`)
+      function addSession(id = 'ses_1', directory = root) {
+        raw
+          .prepare(`INSERT INTO ${session} VALUES(?,'global',?,?,NULL,NULL,NULL,NULL,NULL,?)`)
+          .run(id, directory, version, start - 200)
+      }
+      addSession()
+      function add(
+        n: number,
+        body: string,
+        opts: {
+          assistant?: boolean
+          partial?: boolean
+          sessionID?: string
+          time?: number
+          inline?: boolean
+        } = {},
+      ) {
+        const sessionID = opts.sessionID ?? 'ses_1',
+          id = 'msg_' + n
+        const created = opts.time ?? start + n * 10
+        const role = opts.assistant ? 'assistant' : 'user'
+        const time = { created, ...(opts.assistant && !opts.partial ? { completed: created + 1 } : {}) }
+        const data = modern
+          ? {
+              time,
+              ...(opts.assistant
+                ? { model: { id: 'fixture' }, content: opts.inline ? [{ type: 'text', text: body }] : [] }
+                : { text: body }),
+            }
+          : { time, role, ...(opts.assistant ? { parentID: 'msg_1', path: { cwd: root } } : {}) }
+        raw
+          .prepare(`INSERT INTO ${message} VALUES(?,?,?,?,?,?,?)`)
+          .run(id, sessionID, created, created, JSON.stringify(data), role, n)
+        if (!modern || (opts.assistant && !opts.inline)) {
+          for (const [index, content] of [
+            { type: 'reasoning', text: 'HiddenReasoning' },
+            { type: 'text', text: body },
+          ].entries()) {
+            raw
+              .prepare(`INSERT INTO ${part} VALUES(?,?,?,?,?,?,?)`)
+              .run('prt_' + index, index, id, sessionID, created, JSON.stringify(content), content.type)
+          }
+        }
+      }
+      let db = cache(home, local)
+      clean.push(() => {
+        if (raw.isOpen) raw.close()
+        db.close()
+        rmSync(base, { recursive: true, force: true })
+      })
+      const options = { path, root, project: 'example', profile: 'work', harnessVersion: version }
+      const scan = (now: number, extra = {}, accept: Accept = sink(db, stream, local)) =>
+        scanOpenCode(db, { ...options, ...extra }, accept, now)
+      return {
+        raw,
+        root,
+        path,
+        base,
+        message,
+        part,
+        session,
+        addSession,
+        add,
+        db: () => db,
+        options,
+        scan,
+        restart: () => {
+          db.close()
+          db = cache(home, local)
+        },
+        search: (query: string) => searchMessages(db, query, 10, stream),
+        rows: () =>
+          db
+            .prepare('SELECT redacted_text FROM messages ORDER BY seq')
+            .all()
+            .map((row) => row.redacted_text),
+        queued: () => db.prepare('SELECT operation FROM outbox').all(),
+      }
+    }
+
+    it('skips existing history, handles an in-flight reply in WAL, skips retries and persists across restart', () => {
+      const f = fixture()
+      f.add(0, 'Preexisting', { time: start - 100 })
+      expect(f.scan(start).added).toBe(0)
+      f.add(1, 'VisibleOne')
+      f.add(2, 'VisibleTwo', { assistant: true, partial: true })
+      expect(f.scan(start + 50).added).toBe(1)
+      expect(f.rows()).toEqual(['VisibleOne'])
+      f.restart()
+      f.raw
+        .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_2'`)
+        .run(start + 32)
+      expect(f.scan(start + 90).added).toBe(1)
+      expect(f.scan(start + 99).added).toBe(0)
+      expect(f.rows()).toEqual(['VisibleOne', 'VisibleTwo'])
+      expect(f.search('VisibleTwo')).toHaveLength(1)
+      expect(f.queued()).toHaveLength(2)
+      expect(JSON.stringify(f.queued())).not.toMatch(/HiddenReasoning|Preexisting|memrova-live-/)
+      expect(f.db().prepare('SELECT id FROM messages ORDER BY seq LIMIT 1').get()?.id).toBe(
+        hash(hash('opencode', 'work', 'ses_1'), 'msg_1'),
+      )
+    })
+
+    it('rejects other projects, children, reverted and ignored sessions and masks secrets before the outbox', () => {
+      const f = fixture()
+      f.scan(start)
+      f.addSession('ses_foreign', f.base)
+      f.add(1, 'OtherProject', { sessionID: 'ses_foreign' })
+      for (const [i, column] of ['parent_id', 'workspace_id', 'revert'].entries()) {
+        const sessionID = 'ses_hidden' + i
+        f.addSession(sessionID)
+        f.raw.prepare(`UPDATE ${f.session} SET ${column}=? WHERE id=?`).run('excluded', sessionID)
+        f.add(i + 2, 'HiddenSession', { sessionID })
+      }
+      f.add(5, 'SafePrefix password=TestSyntheticValue')
+      expect(f.scan(start + 100).added).toBe(1)
+      expect(f.search('SafePrefix')).toHaveLength(1)
+      expect(JSON.stringify(f.queued())).not.toMatch(/OtherProject|HiddenSession|TestSyntheticValue/)
+      writeFileSync(join(f.root, '.memoryignore'), '*')
+      f.add(6, 'IgnoredActivity')
+      f.scan(start + 110)
+      expect(f.search('IgnoredActivity')).toHaveLength(0)
+    })
+
+    it('keeps already present rows out of live history even with a future clock or matching millisecond', () => {
+      const f = fixture()
+      f.add(1, 'ClockSkew', { time: start + 5 })
+      f.add(2, 'EqualStart', { time: start })
+      expect(f.scan(start).added).toBe(0)
+      f.restart()
+      f.add(3, 'AfterOptIn')
+      expect(f.scan(start + 50).added).toBe(1)
+      expect(f.rows()).toEqual(['AfterOptIn'])
+    })
+
+    it('skips filtered and erroneous replies and reconciles the supported visible text', () => {
+      const f = fixture()
+      f.scan(start)
+      f.add(1, 'Visible')
+      f.add(2, 'FilteredReply', { assistant: true })
+      f.add(3, 'FailedReply', { assistant: true })
+      f.add(4, 'ValidAnswer', { assistant: true, inline: modern })
+      f.raw.exec(`UPDATE ${f.message} SET data=json_set(data,'$.finish','content-filter') WHERE id='msg_2';
+         UPDATE ${f.message} SET data=json_set(data,'$.error','failure') WHERE id='msg_3'`)
+      expect(f.scan(start + 50).added).toBe(2)
+      expect(f.rows()).toEqual(['Visible', 'ValidAnswer'])
+      if (modern)
+        f.raw.exec(`UPDATE ${f.message} SET data=json_set(data,'$.text','Corrected') WHERE id='msg_1'`)
+      else
+        f.raw.exec(
+          `UPDATE ${f.part} SET data=json_set(data,'$.text','Corrected') WHERE message_id='msg_1' AND type='text'`,
+        )
+      expect(f.scan(start + 60).updated).toBe(1)
+      expect(f.search('Corrected')).toHaveLength(1)
+      expect(f.search('Visible')).toHaveLength(0)
+    })
+
+    it('isolates malformed sessions and retries supported data after a repair', () => {
+      const f = fixture()
+      f.scan(start)
+      f.addSession('ses_good')
+      f.add(1, 'Recoverable')
+      f.add(2, 'OtherSession', { sessionID: 'ses_good' })
+      const data = f.raw.prepare(`SELECT data FROM ${f.message} WHERE id='msg_1'`).get()!.data!
+      f.raw.exec(`UPDATE ${f.message} SET data='{' WHERE id='msg_1'`)
+      expect(f.scan(start + 50)).toMatchObject({ blocked: 1, stopped: 'unknown_format', added: 1 })
+      expect(f.rows()).toEqual(['OtherSession'])
+      f.raw.prepare(`UPDATE ${f.message} SET data=? WHERE id='msg_1'`).run(data)
+      expect(f.scan(start + 60)).toMatchObject({ blocked: 0, added: 1 })
+    })
+
+    it('does not recover a pending reply completed while the source was private and unavailable', () => {
+      const f = fixture()
+      f.scan(start)
+      f.add(1, 'PublicQuestion')
+      f.add(2, 'PrivateCompletion', { assistant: true, partial: true })
+      f.scan(start + 21)
+      f.raw
+        .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_2'`)
+        .run(start + 28)
+      expect(() => f.scan(start + 22, { privateMode: true, path: f.path + '.absent' })).toThrow()
+      f.restart()
+      f.scan(start + 40)
+      expect(f.rows()).toEqual(['PublicQuestion'])
+    })
+
+    it('never backfills private or paused messages, even after an unavailable source and a later export', () => {
+      const f = fixture()
+      f.scan(start)
+      f.add(1, 'PrivateMarker')
+      f.scan(start + 15, { privateMode: true })
+      f.add(2, 'PrivateReply', { assistant: true, partial: true })
+      f.scan(start + 22, { paused: true })
+      f.raw
+        .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_2'`)
+        .run(start + 38)
+      f.add(3, 'PrivateInGap')
+      f.restart()
+      f.scan(start + 40)
+      f.add(5, 'PublicMarker')
+      expect(f.scan(start + 60).added).toBe(1)
+      expect(f.rows()).toEqual(['PublicMarker'])
+      const messages = [1, 3, 5].map((n) => {
+        const id = 'msg_' + n,
+          time = { created: start + n * 10 },
+          text = n === 5 ? 'PublicMarker' : 'PrivateMarker'
+        return modern
+          ? { id, type: 'user', text, time }
+          : {
+              info: { id, sessionID: 'ses_1', role: 'user', time },
+              parts: [{ sessionID: 'ses_1', messageID: id, type: 'text', text }],
+            }
+      })
+      const path = join(f.base, 'export.json')
+      const info = {
+        id: 'ses_1',
+        projectID: 'global',
+        time: { created: start },
+        ...(modern ? { location: { directory: f.root } } : { version, directory: f.root }),
+      }
+      writeFileSync(path, JSON.stringify({ info, messages }))
+      expect(
+        importExport(
+          f.db(),
+          { ...f.options, source: 'opencode', importExisting: true, path },
+          sink(f.db(), stream),
+        ).added,
+      ).toBe(0)
+      expect(f.search('PrivateMarker')).toHaveLength(0)
+      expect(f.queued()).toHaveLength(1)
+    })
+
+    it('recovers after a failed sink, ignores changes from a different schema and never alters the source', () => {
+      const f = fixture(true)
+      f.scan(start)
+      f.add(1, 'RetryRecord')
+      f.raw.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      const before = readFileSync(f.path)
+      const fail = () => {
+        throw Error('write refused')
+      }
+      expect(() => f.scan(start + 11, {}, fail)).toThrow()
+      expect(f.rows()).toEqual([])
+      expect(f.scan(start + 12).added).toBe(1)
+      expect(f.queued()).toEqual([])
+      expect(readFileSync(f.path)).toEqual(before)
+      f.raw.exec("INSERT INTO migration VALUES('99999999999999_drift',1)")
+      f.add(2, 'UnknownFormat')
+      expect(() => f.scan(start + 40)).toThrow()
+      expect(f.rows()).toEqual(['RetryRecord'])
+    })
+
+    it('handles delayed file creation, rotation and a symlink without treating a different DB as authorized', async () => {
+      const f = fixture(true)
+      f.raw.close()
+      renameSync(f.path, f.path + '.held')
+      const results: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => results.push(r), 100)
+      clean.push(stop)
+      if (process.platform !== 'win32') {
+        symlinkSync(f.path + '.held', f.path)
+        expect(() => f.scan(start)).toThrow()
+        rmSync(f.path)
+      }
+      renameSync(f.path + '.held', f.path)
+      const writer = new DatabaseSync(f.path)
+      try {
+        const now = Date.now() + 1
+        const data = modern
+          ? { text: 'FreshArrival', time: { created: now } }
+          : { role: 'user', time: { created: now } }
+        writer
+          .prepare(`INSERT INTO ${f.message} VALUES('msg_live','ses_1',?,?,?,'user',1)`)
+          .run(now, now, JSON.stringify(data))
+        if (!modern)
+          writer
+            .prepare(`INSERT INTO ${f.part} VALUES('prt_1',1,'msg_live','ses_1',?,?, 'text')`)
+            .run(now, JSON.stringify({ type: 'text', text: 'FreshArrival' }))
+        await expect.poll(() => f.rows(), { timeout: 4000 }).toEqual(['FreshArrival'])
+        expect(results).toContainEqual({ unavailable: true })
+      } finally {
+        writer.close()
+      }
+    })
+  })

@@ -195,7 +195,7 @@ function flag(value: unknown): boolean {
   return value === true
 }
 
-function* openCode(data: unknown, options: ExportOptions, result: Report): Generator<ExportRecord> {
+export function* openCodeV1(data: unknown, options: ExportOptions, result: Report): Generator<ExportRecord> {
   const entry = object(data)
   const session = object(entry.info)
   if (session.version !== '1.19.6') throw new Error('Unsupported OpenCode session version')
@@ -230,7 +230,7 @@ function* openCode(data: unknown, options: ExportOptions, result: Report): Gener
     if (info.sessionID !== conversation || seen.has(key) || (role !== 'user' && role !== 'assistant'))
       throw new Error('Unexpected OpenCode message identity or role')
     seen.add(key)
-    const created = object(info.time).created
+    const { created, completed } = object(info.time)
     if (typeof created !== 'number' || !Number.isSafeInteger(created) || created < 0)
       throw new Error('Expected a Unix millisecond timestamp')
     const body: string[] = []
@@ -260,7 +260,10 @@ function* openCode(data: unknown, options: ExportOptions, result: Report): Gener
       time: new Date(created).toISOString(),
       cwd: sessionAllowed ? cwd : directory,
       parent: role === 'assistant' ? required(info.parentID) : undefined,
-      skip: role === 'assistant' && flag(info.summary),
+      completed: typeof completed === 'number' && Number.isSafeInteger(completed) ? completed : undefined,
+      skip:
+        role === 'assistant' &&
+        (flag(info.summary) || info.error != null || info.finish === 'content-filter'),
       text: body.join('\n'),
     }
   }
@@ -280,7 +283,7 @@ function* records(data: Buffer, options: ExportOptions, result: Report) {
   if (source === 'chatgpt-web') yield* chatgpt(payload, result)
   else if (source === 'claude-web') yield* claude(payload, result)
   else if (object(object(payload).info).version === undefined) yield* openCodeV2(payload, result)
-  else yield* openCode(payload, options, result)
+  else yield* openCodeV1(payload, options, result)
 }
 
 export function importExport(db: DatabaseSync, options: ExportOptions, accept: Accept) {

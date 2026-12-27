@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, link, lstat, mkdtemp, open, realpath, rename, rmdir, stat, unlink } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { openCodeVersion } from '../../packages/adapters/opencode-live.js'
 import { slug } from '../../packages/adapters/schema.js'
 import { validProject } from '../../packages/database/index.js'
 import { missing } from '../../packages/registration/files.js'
@@ -17,7 +18,8 @@ export interface AutostartOptions {
   node?: string
   local?: boolean
   branch?: string
-  source?: 'codex' | 'claude-code'
+  source?: 'codex' | 'claude-code' | 'opencode'
+  harnessVersion?: string
   profilePath?: string
   profile?: string
   paused?: boolean
@@ -52,13 +54,15 @@ function render(options: AutostartOptions, unitPath: string) {
   if (branch !== undefined && (!branch || controls.test(branch))) throw new RangeError('Invalid branch')
   if (source !== undefined || profile !== undefined || options.profilePath !== undefined) {
     if (
-      (source !== 'codex' && source !== 'claude-code') ||
+      (source !== 'codex' && source !== 'claude-code' && source !== 'opencode') ||
       !slug.safeParse(profile).success ||
       !options.profilePath
     )
       throw new RangeError('Select a supported source, profile name and profile directory to watch')
   }
-  if (options.autoCheckpoint && !source)
+  if (source === 'opencode' ? !openCodeVersion(options.harnessVersion) : options.harnessVersion !== undefined)
+    throw new RangeError('OpenCode requires --harness-version 1.19.6 or 2.6.7')
+  if (options.autoCheckpoint && source !== 'codex' && source !== 'claude-code')
     throw new RangeError('Automatic checkpoints require a Claude Code or Codex profile')
 
   const root = absolute(options.root, 'project root')
@@ -73,6 +77,7 @@ function render(options: AutostartOptions, unitPath: string) {
   if (branch !== undefined) args.push(`--branch=${branch}`)
   if (source && profile && profilePath)
     args.push('--source', source, `--profile=${profile}`, '--path', profilePath)
+  if (options.harnessVersion) args.push('--harness-version', options.harnessVersion)
   if (options.local) args.push('--local')
   if (options.paused) args.push('--paused')
   if (options.private) args.push('--private')
@@ -95,10 +100,10 @@ function render(options: AutostartOptions, unitPath: string) {
   const fingerprint = createHash('sha256').update(unitPath).update('\0').update(body).digest('hex')
   const content = `# Managed by Memrova (systemd user unit v1, ${fingerprint})\n${body}`
   if (Buffer.byteLength(content) > 16 * 1024) throw new RangeError('Unit content is too large')
-  return { content, root, home, cli, node, profilePath }
+  return { content, root, home, cli, node, profilePath, source }
 }
 
-async function checkLaunchPaths({ root, home, cli, node, profilePath }: ReturnType<typeof render>) {
+async function checkLaunchPaths({ root, home, cli, node, profilePath, source }: ReturnType<typeof render>) {
   if (!(await stat(root)).isDirectory() || (await realpath(root)) !== root)
     throw new RangeError('Provide a canonical project directory')
   const homeInfo = await lstat(home).catch((error: unknown) => {
@@ -109,7 +114,10 @@ async function checkLaunchPaths({ root, home, cli, node, profilePath }: ReturnTy
     (!homeInfo.isDirectory() || homeInfo.uid !== process.getuid!() || (homeInfo.mode & 0o077) !== 0)
   )
     throw new RangeError('Provide a private Memrova home directory')
-  if (profilePath && !(await stat(profilePath)).isDirectory())
+  if (profilePath && source === 'opencode') {
+    if (!(await lstat(profilePath)).isFile() || (await realpath(profilePath)) !== profilePath)
+      throw new RangeError('Choose the original OpenCode database')
+  } else if (profilePath && !(await stat(profilePath)).isDirectory())
     throw new RangeError('Expected a profile directory')
   if (!(await stat(node)).isFile() || !(await stat(cli)).isFile())
     throw new RangeError('Expected Node and CLI files')
