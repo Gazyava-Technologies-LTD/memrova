@@ -1,5 +1,6 @@
 #!/bin/sh
 # Build two local revisions and exercise their installed packages in a disposable Linux namespace.
+# Set MEMROVA_EXPECTED_SHA256 to the CI digest to reject an unexpected candidate before installation.
 set -eu
 umask 077
 
@@ -40,6 +41,8 @@ build() {
   git -C "$repo" archive --format=tar --output="$work/$label/source.tar" "$rev"
   (
     cd "$work/$label/source"
+    # Match the release checkout inside the private scratch directory. The profile keeps umask 077.
+    umask 022
     tar xf ../source.tar
     test "$(node -p 'process.version.slice(1)')" = "$(cat .node-version)"
     test "pnpm@$(pnpm --version)" = "$(node -p 'require("./package.json").packageManager')"
@@ -47,6 +50,13 @@ build() {
     pnpm build >&2
     pnpm build:web >&2
     name=$(npm pack --ignore-scripts --silent --pack-destination "$work/$label/package")
+    if [ "$label" = candidate ] && [ -n "${MEMROVA_EXPECTED_SHA256:-}" ]; then
+      digest=$(sha256sum "$work/$label/package/$name")
+      if [ "${digest%% *}" != "$MEMROVA_EXPECTED_SHA256" ]; then
+        echo 'The candidate package differs from the expected SHA-256.' >&2
+        exit 1
+      fi
+    fi
     printf '%s\n' "$work/$label/package/$name" > "$work/$label/archive-path"
   )
   printf '%s revision %s\n' "$label" "$rev"
