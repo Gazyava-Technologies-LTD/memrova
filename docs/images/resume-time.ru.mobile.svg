@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="926" viewBox="0 0 600 926" role="img" aria-labelledby="title desc">
+<title id="title">Время до ответа Codex</title><desc id="desc">От запуска до завершения CLI  /  3 замера на формат  /  Общая шкала</desc>
+<defs><radialGradient id="glow" cx="0" cy="0" r=".72"><stop stop-color="#a9a2ff" stop-opacity=".075"/><stop offset="1" stop-color="#a9a2ff" stop-opacity="0"/></radialGradient></defs>
+<g font-family="Inter, ui-sans-serif, system-ui, sans-serif" style="font-variant-numeric:tabular-nums">
+<rect x="0.75" y="0.75" width="598.5" height="924.5" rx="22" fill="#111319" stroke="#2e3342"/>
+<rect x="1" y="1" width="598" height="924" rx="22" fill="url(#glow)" stroke="none"/>
+<g transform="translate(28 24) scale(.1666667)"><rect width="192" height="192" rx="41" fill="#8f88ff"/><path d="M43 133V61l34 28 19-16 19 16 34-28v72M77 89v42m38-42v42" fill="none" stroke="#141420" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="74" y="47" font-size="18" font-weight="700" letter-spacing="1.25" fill="#a9a2ff" text-anchor="start">MEMROVA  /  ВРЕМЯ ОТВЕТА</text>
+<text x="28" y="98" font-size="31" font-weight="700" letter-spacing="-0.9" fill="#eef0f7" text-anchor="start">Время до ответа Codex</text>
+<text x="28" y="140" font-size="21" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">GPT-6.2 Sol  /  3 задачи  /  12 сессий</text>
+<path d="M28 168L572 168" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="214" font-size="26" font-weight="700" letter-spacing="-0.4" fill="#eef0f7" text-anchor="start">Медиана</text>
+<text x="572" y="214" font-size="18" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="end">0–9 с</text>
+<text x="28" y="268" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Memrova</text>
+<rect x="211" y="251" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="251" width="135.24" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="572" y="268" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">4,811 с</text>
+<text x="28" y="324" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">ADR + словарь</text>
+<rect x="211" y="307" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="307" width="122" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="324" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">4,340 с</text>
+<text x="28" y="380" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Заметка</text>
+<rect x="211" y="363" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="363" width="134.96" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="380" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">4,801 с</text>
+<text x="28" y="436" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Весь чат</text>
+<rect x="211" y="419" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="419" width="135.13" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="436" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">4,807 с</text>
+<text x="28" y="504" font-size="26" font-weight="700" letter-spacing="-0.4" fill="#eef0f7" text-anchor="start">Самый долгий запуск</text>
+<text x="572" y="504" font-size="18" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="end">0–9 с</text>
+<text x="28" y="558" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Memrova</text>
+<rect x="211" y="541" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="541" width="136.87" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="572" y="558" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">4,869 с</text>
+<text x="28" y="614" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">ADR + словарь</text>
+<rect x="211" y="597" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="597" width="250.72" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="614" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">8,919 с</text>
+<text x="28" y="670" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Заметка</text>
+<rect x="211" y="653" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="653" width="152.81" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="670" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">5,436 с</text>
+<text x="28" y="726" font-size="22" font-weight="550" letter-spacing="0" fill="#eef0f7" text-anchor="start">Весь чат</text>
+<rect x="211" y="709" width="253" height="20" rx="4" fill="#232735" stroke="none"/>
+<rect x="211" y="709" width="143.93" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="572" y="726" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">5,120 с</text>
+<path d="M28 458L572 458" stroke="#2e3342" stroke-width="1.5"/>
+<path d="M28 797L572 797" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="837" font-size="22" font-weight="700" letter-spacing="-0.3" fill="#eef0f7" text-anchor="start">Разница медиан Memrova и чата — 4 мс.</text>
+<text x="28" y="872" font-size="20" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">Все 60 фактов совпали. Трёх замеров мало,</text>
+<text x="28" y="900" font-size="20" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">чтобы судить о преимуществе в скорости.</text>
+</g>
+</svg>

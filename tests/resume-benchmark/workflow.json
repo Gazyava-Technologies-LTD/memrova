@@ -1,0 +1,46 @@
+{
+  "search": {
+    "corpus": "2.0.0",
+    "cutoff": 5,
+    "notes": 70,
+    "answerable": 53,
+    "topFive": [29, 50],
+    "first": [24, 31],
+    "noAnswer": 8,
+    "withResults": [3, 4],
+    "groups": {
+      "exact": {
+        "count": 10,
+        "hits": [10, 10]
+      },
+      "paraphrase": {
+        "count": 10,
+        "hits": [6, 9]
+      },
+      "ru-en": {
+        "count": 10,
+        "hits": [0, 10]
+      },
+      "en-ru": {
+        "count": 10,
+        "hits": [0, 8]
+      },
+      "similar-scope": {
+        "count": 6,
+        "hits": [6, 6]
+      },
+      "superseded": {
+        "count": 7,
+        "hits": [7, 7]
+      }
+    }
+  },
+  "checkout": {
+    "paths": 12,
+    "checks": 12,
+    "missing": { "count": 12, "hits": [12, 12] },
+    "different": { "count": 12, "hits": [0, 12] },
+    "unchanged": 120,
+    "afterTransfer": 12
+  }
+}

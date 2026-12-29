@@ -6,6 +6,7 @@
 <p align="center">
   <a href="./README.ru.md">Русский</a> ·
   <a href="#try-the-demo">Try the demo</a> ·
+  <a href="#finding-decisions-and-checking-files">Benchmarks</a> ·
   <a href="#run-your-own-server">Self-host</a> ·
   <a href="./docs/harness-checks.md">Compatibility</a> ·
   <a href="./LICENSE">Apache 2.0</a>
@@ -43,6 +44,30 @@ Imagine an export feature halfway through implementation. Git contains the tests
 | The reason to pause | The current checkout lacks a file the previous session was using. |
 
 **Move the actual edits through Git.** Review the source and rerun checks before accepting a result. The [Context Inspector](docs/inspect-context.md) records what Memrova sent. Only the receiving client's behavior can show how it used the information.
+
+## Finding decisions and checking files
+
+**Ask in English, find a decision written in Russian.** In our [search test](docs/retrieval-quality.md), we asked “Are background task retries bounded and do we record the last error?” Hybrid search ranked the Russian note first. Keyword search returned nothing.
+
+Across 53 questions with known sources, switching from keyword to hybrid search in Memrova cut **top-five misses from 24 to 3**. Both modes used the same 70 synthetic notes. When the notes had no answer, hybrid search was more likely to suggest unrelated material.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 720px)" srcset="./docs/images/resume-search.en.mobile.svg">
+    <img src="./docs/images/resume-search.en.svg" width="100%" alt="Keyword and hybrid search found a source in the top five for 29 and 50 of 53 queries. Across languages, the counts were 0 and 18 of 20. For 8 queries without answers, 3 and 4 returned unrelated results.">
+  </picture>
+</p>
+
+**The file exists, but is it the right version?** In [12 simulated handoffs](docs/resume-benchmark.md#checking-a-second-checkout), the receiving checkout lacked one file and had an older copy of another. Both checkouts were on the same commit. A path checklist caught the missing files. Memrova also flagged **all 12 outdated copies** in the next agent’s startup context, even when the file size matched.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 720px)" srcset="./docs/images/resume-checkout.en.mobile.svg">
+    <img src="./docs/images/resume-checkout.en.svg" width="100%" alt="Checking that each path existed caught 12 of 24 discrepancies. Memrova flagged all 24, with no false alarms in 120 comparisons of identical files.">
+  </picture>
+</p>
+
+A separate [12-session Codex test](docs/resume-benchmark.md) found no consistent speed or token advantage over a prepared ADR and glossary, a handoff note or a short chat. We tested the record formats without running third-party skills.
 
 ## Connect an agent
 

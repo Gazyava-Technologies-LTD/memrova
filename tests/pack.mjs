@@ -21,6 +21,11 @@ try {
     'Stale web assets',
   )
   const resources = [
+    ...['tokens', 'time', 'search', 'checkout'].flatMap((metric) =>
+      ['en', 'ru'].flatMap((lang) =>
+        ['', '.mobile'].map((size) => `docs/images/resume-${metric}.${lang}${size}.svg`),
+      ),
+    ),
     'site/memrova.svg',
     'CONTRIBUTING.md',
     'ARCHITECTURE.md',

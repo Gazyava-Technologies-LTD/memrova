@@ -17,6 +17,14 @@ test('links to repository-only sources are checked in Git and excluded from pack
 
 const check = fileURLToPath(new URL('./public-check.mjs', import.meta.url))
 
+test('README chart links include both the mobile source and the default image', () => {
+  const picture = '<source media="(max-width: 720px)" srcset="./compact.svg"><img src="./wide.svg">'
+  for (const packaged of [true, false]) {
+    const links = [...documentLinks('README.md', picture, packaged)]
+    assert.deepEqual(links.map((link) => link.resolved), ['compact.svg', 'wide.svg'])
+  }
+})
+
 function run(files = {}) {
   using dir = mkdtempDisposableSync(join(tmpdir(), 'memrova-public-'))
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/i.test(key)))

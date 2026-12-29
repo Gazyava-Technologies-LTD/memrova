@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="1136" viewBox="0 0 600 1136" role="img" aria-labelledby="title desc">
+<title id="title">Поиск решений на двух языках</title><desc id="desc">70 заметок  /  61 запрос  /  Русский и английский  /  Локальный поиск</desc>
+<defs><radialGradient id="glow" cx="0" cy="0" r=".72"><stop stop-color="#a9a2ff" stop-opacity=".075"/><stop offset="1" stop-color="#a9a2ff" stop-opacity="0"/></radialGradient></defs>
+<g font-family="Inter, ui-sans-serif, system-ui, sans-serif" style="font-variant-numeric:tabular-nums">
+<rect x="0.75" y="0.75" width="598.5" height="1134.5" rx="22" fill="#111319" stroke="#2e3342"/>
+<rect x="1" y="1" width="598" height="1134" rx="22" fill="url(#glow)" stroke="none"/>
+<g transform="translate(28 24) scale(.1666667)"><rect width="192" height="192" rx="41" fill="#8f88ff"/><path d="M43 133V61l34 28 19-16 19 16 34-28v72M77 89v42m38-42v42" fill="none" stroke="#141420" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/></g>
+<text x="74" y="47" font-size="18" font-weight="700" letter-spacing="1.25" fill="#a9a2ff" text-anchor="start">MEMROVA  /  КАЧЕСТВО ПОИСКА</text>
+<text x="28" y="98" font-size="31" font-weight="700" letter-spacing="-0.9" fill="#eef0f7" text-anchor="start">Поиск решений на двух языках</text>
+<text x="28" y="140" font-size="21" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">70 заметок  /  61 запрос  /  RU + EN</text>
+<rect x="28" y="173" width="21" height="13" rx="3" fill="#80d2ac" stroke="none"/>
+<text x="61" y="187" font-size="20" font-weight="600" letter-spacing="0" fill="#eef0f7" text-anchor="start">По словам</text>
+<rect x="274" y="173" width="21" height="13" rx="3" fill="#a9a2ff" stroke="none"/>
+<text x="307" y="187" font-size="20" font-weight="600" letter-spacing="0" fill="#eef0f7" text-anchor="start">Гибридный поиск</text>
+<path d="M28 212L572 212" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="258" font-size="25" font-weight="700" letter-spacing="-0.4" fill="#eef0f7" text-anchor="start">Нужная запись в первой пятёрке</text>
+<path d="M236 302L236 670" stroke="#2e3342" stroke-width="1.5"/>
+<text x="236" y="291" font-size="17" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="middle">0%</text>
+<path d="M299.25 302L299.25 670" stroke="#2e3342" stroke-width="1.5"/>
+<text x="299.25" y="291" font-size="17" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="middle">25%</text>
+<path d="M362.5 302L362.5 670" stroke="#2e3342" stroke-width="1.5"/>
+<text x="362.5" y="291" font-size="17" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="middle">50%</text>
+<path d="M425.75 302L425.75 670" stroke="#2e3342" stroke-width="1.5"/>
+<text x="425.75" y="291" font-size="17" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="middle">75%</text>
+<path d="M489 302L489 670" stroke="#2e3342" stroke-width="1.5"/>
+<text x="489" y="291" font-size="17" font-weight="500" letter-spacing="0" fill="#a3abbe" text-anchor="middle">100%</text>
+<text x="28" y="345" font-size="20" font-weight="650" letter-spacing="0" fill="#eef0f7" text-anchor="start">Смена языка</text>
+<text x="28" y="371" font-size="18" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">20 запросов</text>
+<text x="248" y="340" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="start">0%</text>
+<rect x="236" y="353" width="227.7" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="475.7" y="370" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="start">90%</text>
+<path d="M28 394L572 394" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="437" font-size="20" font-weight="650" letter-spacing="0" fill="#eef0f7" text-anchor="start">Перефразировка</text>
+<text x="28" y="463" font-size="18" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">10 запросов</text>
+<rect x="236" y="415" width="151.8" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="399.8" y="432" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="start">60%</text>
+<rect x="236" y="445" width="227.7" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="475.7" y="462" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="start">90%</text>
+<path d="M28 486L572 486" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="529" font-size="20" font-weight="650" letter-spacing="0" fill="#eef0f7" text-anchor="start">Коды и пути</text>
+<text x="28" y="555" font-size="18" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">10 запросов</text>
+<rect x="236" y="507" width="253" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="501" y="524" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="start">100%</text>
+<rect x="236" y="537" width="253" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="501" y="554" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="start">100%</text>
+<path d="M28 578L572 578" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="621" font-size="20" font-weight="650" letter-spacing="0" fill="#eef0f7" text-anchor="start">Проекты и версии</text>
+<text x="28" y="647" font-size="18" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">13 запросов</text>
+<rect x="236" y="599" width="253" height="20" rx="4" fill="#80d2ac" stroke="none"/>
+<text x="501" y="616" font-size="22" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="start">100%</text>
+<rect x="236" y="629" width="253" height="20" rx="4" fill="#a9a2ff" stroke="none"/>
+<text x="501" y="646" font-size="22" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="start">100%</text>
+<rect x="28" y="690" width="544" height="292" rx="16" fill="#181b23" stroke="#2e3342"/>
+<text x="56" y="730" font-size="25" font-weight="700" letter-spacing="-0.4" fill="#eef0f7" text-anchor="start">Запросы с ответом</text>
+<text x="434" y="772" font-size="18" font-weight="600" letter-spacing="0" fill="#80d2ac" text-anchor="end">По словам</text>
+<text x="544" y="772" font-size="18" font-weight="600" letter-spacing="0" fill="#a9a2ff" text-anchor="end">Гибрид</text>
+<text x="56" y="818" font-size="21" font-weight="500" letter-spacing="0" fill="#eef0f7" text-anchor="start">В первой пятёрке</text>
+<text x="433" y="818" font-size="21" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">29 / 53</text>
+<text x="544" y="818" font-size="21" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">50 / 53</text>
+<text x="56" y="862" font-size="21" font-weight="500" letter-spacing="0" fill="#eef0f7" text-anchor="start">На первом месте</text>
+<text x="433" y="862" font-size="21" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">24 / 53</text>
+<text x="544" y="862" font-size="21" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">31 / 53</text>
+<text x="56" y="906" font-size="21" font-weight="500" letter-spacing="0" fill="#eef0f7" text-anchor="start">Нет в первой пятёрке</text>
+<text x="433" y="906" font-size="21" font-weight="700" letter-spacing="0" fill="#80d2ac" text-anchor="end">24 / 53</text>
+<text x="544" y="906" font-size="21" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">3 / 53</text>
+<path d="M56 930L544 930" stroke="#2e3342" stroke-width="1.5"/>
+<text x="56" y="964" font-size="20" font-weight="600" letter-spacing="0" fill="#eef0f7" text-anchor="start">Число промахов</text>
+<text x="544" y="964" font-size="24" font-weight="700" letter-spacing="0" fill="#a9a2ff" text-anchor="end">−87,5%</text>
+<path d="M28 1003L572 1003" stroke="#2e3342" stroke-width="1.5"/>
+<text x="28" y="1043" font-size="23" font-weight="700" letter-spacing="-0.4" fill="#eef0f7" text-anchor="start">При смене языка — 18 из 20 вместо 0.</text>
+<text x="28" y="1078" font-size="20" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">Из 8 запросов без ответа поиск по словам</text>
+<text x="28" y="1107" font-size="20" font-weight="400" letter-spacing="0" fill="#a3abbe" text-anchor="start">дал результаты для 3, гибридный — для 4.</text>
+</g>
+</svg>

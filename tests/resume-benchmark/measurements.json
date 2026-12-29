@@ -1,0 +1,125 @@
+{
+  "promptsSha256": "4f01d4955a672c3581fe5f0f49fea00c7f86366cba68bd39333eb93cc364ab57",
+  "trials": [
+    {
+      "task": "export",
+      "method": "docs",
+      "record": 103,
+      "input": 12376,
+      "cached": 0,
+      "output": 42,
+      "ms": 8919,
+      "matches": 5
+    },
+    {
+      "task": "export",
+      "method": "memrova",
+      "record": 282,
+      "input": 12555,
+      "cached": 0,
+      "output": 42,
+      "ms": 4811,
+      "matches": 5
+    },
+    {
+      "task": "export",
+      "method": "chat",
+      "record": 314,
+      "input": 12587,
+      "cached": 0,
+      "output": 42,
+      "ms": 4314,
+      "matches": 5
+    },
+    {
+      "task": "export",
+      "method": "handoff",
+      "record": 81,
+      "input": 12354,
+      "cached": 0,
+      "output": 42,
+      "ms": 5436,
+      "matches": 5
+    },
+    {
+      "task": "sync",
+      "method": "memrova",
+      "record": 292,
+      "input": 12565,
+      "cached": 0,
+      "output": 44,
+      "ms": 4135,
+      "matches": 5
+    },
+    {
+      "task": "sync",
+      "method": "chat",
+      "record": 299,
+      "input": 12572,
+      "cached": 0,
+      "output": 60,
+      "ms": 4807,
+      "matches": 5
+    },
+    {
+      "task": "sync",
+      "method": "handoff",
+      "record": 92,
+      "input": 12365,
+      "cached": 0,
+      "output": 44,
+      "ms": 4249,
+      "matches": 5
+    },
+    {
+      "task": "sync",
+      "method": "docs",
+      "record": 115,
+      "input": 12388,
+      "cached": 0,
+      "output": 44,
+      "ms": 4340,
+      "matches": 5
+    },
+    {
+      "task": "search",
+      "method": "handoff",
+      "record": 83,
+      "input": 12356,
+      "cached": 10496,
+      "output": 41,
+      "ms": 4801,
+      "matches": 5
+    },
+    {
+      "task": "search",
+      "method": "docs",
+      "record": 109,
+      "input": 12382,
+      "cached": 0,
+      "output": 41,
+      "ms": 4283,
+      "matches": 5
+    },
+    {
+      "task": "search",
+      "method": "chat",
+      "record": 299,
+      "input": 12572,
+      "cached": 0,
+      "output": 57,
+      "ms": 5120,
+      "matches": 5
+    },
+    {
+      "task": "search",
+      "method": "memrova",
+      "record": 273,
+      "input": 12546,
+      "cached": 0,
+      "output": 57,
+      "ms": 4869,
+      "matches": 5
+    }
+  ]
+}

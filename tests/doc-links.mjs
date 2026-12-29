@@ -5,7 +5,7 @@ const source = 'https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/'
 // Both checks use the same local Markdown links. A file linked explicitly on
 // GitHub must exist in the checkout but can be omitted from the npm archive.
 export function* documentLinks(path, prose, packaged = false) {
-  for (const match of prose.matchAll(/\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"/g)) {
+  for (const match of prose.matchAll(/\]\(([^)\s]+)\)|(?:href|src|srcset)="([^"]+)"/g)) {
     const url = match[1] ?? match[2]
     const repository = url.startsWith(source)
     if (/^(?:https?:|mailto:)/i.test(url) && (!repository || packaged)) continue
