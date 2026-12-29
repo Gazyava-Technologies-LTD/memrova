@@ -1,5 +1,7 @@
 # Watch Gemini CLI 0.74.1 sessions
 
+On a changed recording, the daemon validates the complete rewind sequence before emitting retained rows. Reading and replay yield to other requests. Writes use batches of up to 64 messages with a byte threshold. A failed batch rolls back while earlier commits survive. Replay deduplicates those commits. See the [five-collector workload](multi-source-scale.md) for a reproducible responsiveness and idle test.
+
 Start the daemon with the Gemini runtime profile and the project you authorize. The runtime profile is usually `~/.gemini` on Linux. Use a distinct Memrova profile name for each Gemini profile. Keep the same name when importing from it manually.
 
 ```bash

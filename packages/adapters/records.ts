@@ -62,6 +62,9 @@ function blocks(value: unknown, result: Report): { kind: SourceRecord['kind']; t
 export function claude(line: ObjectMap, result: Report, seq: number): SourceRecord | undefined {
   switch (line.type) {
     // Transport diagnostics can contain duplicate prompts, tools and system data.
+    case 'session-owner':
+    case 'tools-used':
+    case 'call-started':
     case 'api-request-route':
     case 'api-request-shape':
     case 'api-request-blob':

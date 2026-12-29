@@ -5,7 +5,19 @@ import { allowed } from './privacy.js'
 type Record = { [key: string]: unknown }
 type Link = { scope: string; leaf: string; message: string; depth: number }
 
-const metadata = new Set(['environment', 'model', 'session_context', 'date', 'prompt_snapshot'])
+const metadata = new Set([
+  'environment',
+  'model',
+  'session_context',
+  'date',
+  'prompt_snapshot',
+  'deferred_tools_delta',
+  'mcp_instructions_delta',
+  'credential_org',
+  'remote_session_change',
+  'deferred_tools_record',
+  'silent_turn_reminder',
+])
 
 // Claude Code 2.1.358 may parent a response to a series of non-message
 // attachments. Keep just the last accepted message and the current leaf as
@@ -53,15 +65,14 @@ export function claudeLinks(db: DatabaseSync, options: ImportOptions, file: stri
     )
       return last.message
   }
-  function attachment(value: Record) {
+  function attachment(value: Record, opaque = false) {
     const message = parent(value)
     const type = (value.attachment as Record | undefined)?.type
     if (
       !message ||
       !last ||
       last.depth >= 32 ||
-      typeof type !== 'string' ||
-      !metadata.has(type) ||
+      (!opaque && (typeof type !== 'string' || !metadata.has(type))) ||
       !allowed(options, String(value.cwd), String(value.sessionId))
     )
       return save()

@@ -14,15 +14,17 @@ function recent(message: HistoryMessage) {
 }
 
 function excerpt(text: string, max: number) {
-  if (Buffer.byteLength(text) <= max) return text
-  let value = ''
-  let size = 0
-  for (const point of text) {
-    size += Buffer.byteLength(point)
-    if (size > max - 3) break
-    value += point
-  }
-  return value + '…'
+  const bytes = Buffer.from(text)
+  if (bytes.length <= max) return text
+  const gap = '\n[…]\n'
+  const available = max - Buffer.byteLength(gap)
+  // Preserve the opening request and the closing decision or next step.
+  // Move both cuts to UTF-8 boundaries and mark the omitted middle.
+  let left = Math.floor(available / 2)
+  while ((bytes[left] & 0xc0) === 0x80) left--
+  let right = bytes.length - (available - left)
+  while ((bytes[right] & 0xc0) === 0x80) right++
+  return bytes.toString('utf8', 0, left) + gap + bytes.toString('utf8', right)
 }
 
 // Require an unbroken chain to an actual user turn. Never guess at a branch,

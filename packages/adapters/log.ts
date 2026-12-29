@@ -149,7 +149,21 @@ export function scanLog(cache: DatabaseSync, options: LogOptions, accept: Accept
             const countBefore = result.added
             const id = ingest(cache, policy, row, result, accept, links?.parent(value))
             if (id && result.added > countBefore) accepted = id
-            links?.accepted(value, id)
+            // Some 2.1.358 turns give a separate opaque block its own UUID.
+            // Only bridge that exact shape. Never store the block or its contents.
+            const parts = (value.message as { content?: unknown } | undefined)?.content
+            if (
+              links &&
+              !id &&
+              !row.skip &&
+              !cursor.skip_partial &&
+              value.type === 'assistant' &&
+              Array.isArray(parts) &&
+              parts.length > 0 &&
+              parts.every((item) => item?.type === 'thinking' || item?.type === 'redacted_thinking')
+            )
+              links.attachment(value, true)
+            else links?.accepted(value, id)
             cursor.seq++
           } else if (links && value.type === 'attachment') {
             if (initialSkip || cursor.skip_partial) links.clear()

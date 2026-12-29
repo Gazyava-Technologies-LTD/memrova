@@ -128,6 +128,37 @@ it.skipIf(!process.getuid)(
     }
   },
 )
+it('keeps both ends and the two primary citations when a recovered transcript exceeds the budget', () => {
+  const { db, queue, line, collect } = environment(true)
+  try {
+    let data = line('0', 'user', 'Request ' + '🎈'.repeat(170) + ' Marker')
+    for (let i = 1; i < 24; i++) data += line(String(i), 'assistant', 'Intermediate', String(i - 1))
+    data += line('24', 'assistant', 'Decision ' + 'д'.repeat(900) + ' Next step', '23')
+    expect(collect(data).added).toBe(25)
+    expect(queue.flush().queued).toBe(1)
+    const [record] = getHandoffs(db, stream, { branch })
+    const { sources, goal, done } = record.payload
+    expect(Buffer.byteLength(goal)).toBeLessThanOrEqual(600)
+    expect(Buffer.byteLength(done[0])).toBeLessThanOrEqual(1300)
+    const packet = prepareContext(db, stream, { branch, budget: 4000 })
+    expect(packet.included[0].reason).toBe('abbreviated task')
+    for (const fragment of [
+      'Request',
+      'Marker',
+      'Decision',
+      'Next step',
+      sources[0],
+      sources[24],
+      'unverified',
+    ])
+      expect(packet.text).toContain(fragment)
+    expect(packet.text).not.toContain('�')
+    expect(Buffer.byteLength(packet.text)).toBeLessThanOrEqual(4000)
+  } finally {
+    db.close()
+  }
+})
+
 it('prefers an explicit checkpoint and never promotes assistant text to verification', () => {
   const { db, ws, queue, line, collect } = environment(true)
   try {
@@ -252,6 +283,40 @@ it('bridges only recognized Claude Code 2.1.358 metadata across incremental scan
       added: 0,
     })
     expect(queue.flush().queued).toBe(0)
+  } finally {
+    db.close()
+  }
+})
+
+it.each([false, true])('keeps only linked Claude tool-session evidence (internal=%s)', (internal) => {
+  const { db, queue, line, collect } = environment(false)
+  const version = '2.1.358'
+  const marker = 'INTERNAL_CANARY'
+  const kinds = [
+    'deferred_tools_delta',
+    'mcp_instructions_delta',
+    'credential_org',
+    'remote_session_change',
+    'deferred_tools_record',
+    'silent_turn_reminder',
+  ]
+  try {
+    let data = ['session-owner', 'call-started', 'tools-used']
+      .map((type) => JSON.stringify({ type, value: marker }) + '\n')
+      .join('')
+    data += line('0', 'user', 'Write a stream', undefined, { version })
+    kinds.forEach((type, i) => {
+      data += line(String(i + 1), 'attachment', marker, String(i), { version, attachment: { type } })
+    })
+    data += line('hidden', 'assistant', '', '6', {
+      version,
+      isMeta: internal,
+      message: { role: 'assistant', content: [{ type: 'thinking', thinking: marker }] },
+    })
+    data += line('r', 'assistant', 'Use JSONL', 'hidden', { version })
+    expect(collect(data)).toMatchObject({ stopped: null, added: 2 })
+    expect(queue.flush().queued).toBe(internal ? 0 : 1)
+    expect(JSON.stringify(db.prepare('SELECT * FROM outbox').all())).not.toContain(marker)
   } finally {
     db.close()
   }

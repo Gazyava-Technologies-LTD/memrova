@@ -2,6 +2,11 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Preserved same-text metadata updates, offline message variants and deletion barriers across replay. Released cached SQLite statements on close on Windows.
+- Added explicit re-pairing after revocation and branch filters for conversation history and evidence.
+- Bounded Gemini replay work between event-loop turns and added a five-source benchmark.
+- Recovered Claude Code tool sessions through recognized metadata and preserved both ends of long recovery quotes with source references.
+
 - Added isolated SQLite streams, local queueing, pairing and revocation.
 - Added consent-based history adapters, versioned memory, checkpoint transfer and source references.
 - Added a foreground daemon, stdio MCP bridge and registration for Codex, Claude Code and Antigravity CLI.

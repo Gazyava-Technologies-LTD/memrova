@@ -143,7 +143,9 @@ export function prepareContext(
     if (differences.length) warnings.push('dirty_files_require_review')
     if (!p.head || !input.head || p.head !== input.head) warnings.push('head_unconfirmed')
     // A report cannot attest that tests passed, even at the same commit.
-    const caution = warnings.length ? { before_edit: 'Review missing or unconfirmed changes', warnings } : {}
+    const caution = warnings.length
+      ? { before_edit: 'Report missing or unconfirmed files and cite the source before editing.', warnings }
+      : {}
     const sources = evidenceIds(p)
     const core = {
       ...caution,
@@ -174,8 +176,10 @@ export function prepareContext(
       (recovered &&
         add({
           ...caution,
+          recovery: 'Partial transcript, unverified. Read sources before acting.',
           goal: p.goal,
           assistant_excerpt: p.done[0],
+          request_source: sources[0],
           source: sources.at(-1),
           details: entity_id,
           file_review: differences.slice(0, 3),
