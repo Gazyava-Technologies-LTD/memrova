@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Refresh the [offline panel](docs/panel.md#updating-the-offline-panel) on each changed build. Keep the last working interface through an interrupted update.
+
 - Verify [rollback after an attachment upgrade](docs/lifecycle.md#rollback-after-a-project-schema-change) using two installed packages, both encrypted snapshots and a later deletion journal.
 - Add [reproducible search and checkout comparisons](docs/resume-benchmark.md) in both READMEs.
 

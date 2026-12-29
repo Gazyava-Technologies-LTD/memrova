@@ -60,6 +60,14 @@ Select **Apply theme** to save the previewed palette. **Remove custom theme** re
 
 The **Backups** page shows the current job and the most recent verified archive for the entire server. A branch or workspace selection cannot limit an archive. Enable [online backups](operations.md#scheduled-and-manual-online-backups) at server startup. Select **Create encrypted backup** for an additional manual copy. The page checks progress without submitting another job. After a network error, refresh the status to see whether the request succeeded. Manual archives remain on the host. A failed operation can leave a previous verified archive visible. Restoration requires separate server access and the latest deletion journal.
 
+## Updating the offline panel
+
+The first online visit installs the panel on a secure origin. Its offline cache holds the interface, icon and manifest. Sign-in and project data still require a connection. After a server upgrade, visit the panel online and reload once the update finishes.
+
+Each production build fingerprints the worker, HTML, manifest and icon. The HTML references the generated script and stylesheet by their content hashes. The browser prepares the new cache before changing the active worker. If the HTML or a required asset fails to load, the previous interface remains available offline. A successful retry removes superseded Memrova shell caches.
+
+With Chromium available after a production build, run `node tests/web-upgrade.mjs`. The [browser test](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/tests/web-upgrade.mjs) switches between two builds at one loopback address, interrupts the page and icon downloads separately, checks offline navigation after each failure, then checks the updated interface and cache contents.
+
 ## Browser checks
 
 Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, revision comparison across pages and date boundaries, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Theme checks cover local file import, malformed and low-contrast palettes, keyboard focus, reload and reset, and absence of requests during import and preview. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.

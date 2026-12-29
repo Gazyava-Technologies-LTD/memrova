@@ -1,13 +1,18 @@
-const shell = 'memrova-shell-v1'
+const shell = 'memrova-shell-__MEMROVA_SHELL_REVISION__'
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const response = await fetch('/', { cache: 'reload', credentials: 'omit' })
-    if (!response.ok) return
+    if (!response.ok) throw new Error('Panel shell unavailable')
     const html = await response.clone().text()
     const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[\w./-]+)"/g)].map(match => match[1])
     const cache = await caches.open(shell)
-    await cache.addAll(['/memrova.svg', '/memrova.webmanifest', ...assets])
-    await cache.put('/', response)
+    try {
+      await cache.addAll(['/memrova.svg', '/memrova.webmanifest', ...assets])
+      await cache.put('/', response)
+    } catch (error) {
+      await caches.delete(shell)
+      throw error
+    }
     await self.skipWaiting()
   })())
 })
