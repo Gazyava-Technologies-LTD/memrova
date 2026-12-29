@@ -1,6 +1,6 @@
 # Local history compatibility
 
-The [2026-12-29 run](validation-2026-12-29.md) adds live Claude Code and Codex subscription trials. Codex text recovery was observed on 0.172.0-alpha.2. A custom execution turn remained history-only. See the [turn requirements](codex-recovery.md). The table below describes the earlier isolated checks.
+The [live acceptance rerun](acceptance-recheck.md) covers automatic transfer in both directions between Claude Code 2.1.358 and Codex CLI 0.172.0-alpha.2 in isolated Linux profiles. It includes a [specific code-mode execution sequence](codex-recovery.md) with an independently checked result. Other tool sequences can remain history-only. The table below describes the earlier isolated checks.
 
 Checked on 2026-12-26 and 2026-12-27 with Linux x64 and Node 24.22.3. Only synthetic sessions were used. No account, model request, subscription, chat database migration or live registration was needed.
 

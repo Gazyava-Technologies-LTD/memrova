@@ -1,6 +1,6 @@
 # Reproduction guide
 
-See [2026-12-29 acceptance evidence](validation-2026-12-29.md) for the latest Linux, Windows, browser, multi-source and live transfer measurements.
+See the [acceptance rerun](acceptance-recheck.md) for updated Linux, Windows, browser, multi-source and live transfer measurements. The earlier measurements below describe different builds and hosts.
 
 Use the pinned Node and pnpm versions. All tests must use synthetic inputs and dedicated homes. A passing test here does not certify external clients, operating systems or a release.
 

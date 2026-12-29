@@ -2,6 +2,12 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Recover additional Claude Code metadata chains and bounded Codex CLI tool sequences. Ask for the original missing file before editing. [Bidirectional acceptance evidence](docs/acceptance-recheck.md).
+- Reduce collector idle work and memory. Reconcile OpenCode commits that arrive after the final WAL notification. Create cache tables in a transaction and repair interrupted setup.
+- Rank exact identifiers and paths. Measure [61 bilingual search queries](docs/retrieval-quality.md) against labelled sources.
+- Add [consent-based text attachment transfer](docs/portable-attachments.md). Only participating project databases advance to schema 5. Take a verified pre-upgrade backup before opting in.
+- Exercise Windows package changes, source navigation, keyboard focus, contrast and offline cache boundaries.
+
 - Preserved same-text metadata updates, offline message variants and deletion barriers across replay. Released cached SQLite statements on close on Windows.
 - Added explicit re-pairing after revocation and branch filters for conversation history and evidence.
 - Bounded Gemini replay work between event-loop turns and added a five-source benchmark.

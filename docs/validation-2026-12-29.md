@@ -1,5 +1,7 @@
 # Acceptance evidence for 2026-12-29
 
+This report preserves the first run. See the [subsequent rerun](acceptance-recheck.md) for the bidirectional handoff, search, portable attachments and idle measurements.
+
 Memrova 0.1.0-alpha.0 remains an unpublished development alpha. The code used here ends at `f2a9276`. The two earlier benchmark runs and the first live trials used earlier states in this series. The release acceptance checklist remains open. All data was synthetic.
 
 ## Live client evidence
