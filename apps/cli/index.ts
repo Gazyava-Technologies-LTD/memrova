@@ -230,7 +230,33 @@ async function main() {
       autoCheckpoint: v['auto-checkpoint'],
     })
   }
-  if (cmd === 'daemon') return (await import('../daemon/index.js')).daemon(home, v)
+  if (cmd === 'daemon') {
+    // Collection and sync can leave a large nursery and compiled code resident
+    // after a burst. Set these V8 options only at startup, before opening the
+    // socket, keyring or databases. execve retains the service PID. Leave
+    // explicit runtime options (including debuggers and preloads) untouched.
+    if (
+      process.platform === 'linux' &&
+      process.versions.node === '24.22.3' &&
+      process.execve &&
+      !process.execArgv.length &&
+      !process.env.NODE_OPTIONS
+    ) {
+      process.execve(
+        process.execPath,
+        [
+          process.execPath,
+          '--max-semi-space-size=1',
+          '--optimize-for-size',
+          '--no-opt',
+          '--no-sparkplug',
+          ...process.argv.slice(1),
+        ],
+        process.env,
+      )
+    }
+    return (await import('../daemon/index.js')).daemon(home, v)
+  }
   if (cmd === 'import') return (await import('../daemon/cache.js')).collect(home, v)
   if (cmd === 'hook') {
     const gemini = v.source === 'gemini-cli'

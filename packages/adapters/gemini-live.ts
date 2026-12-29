@@ -13,6 +13,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { decoder, ExportInputError } from './export-input.js'
 import type { ExportRecord } from './exports.js'
+import { fileStamp } from './file-stamp.js'
 import { replayGemini } from './gemini.js'
 import { geminiScope, geminiTimestamp, geminiVisibility, prepareGeminiVisibility } from './gemini-privacy.js'
 import { allowed } from './privacy.js'
@@ -26,8 +27,11 @@ const maxRegistryBytes = 1024 * 1024
 const readChunk = 1024 * 1024
 const writeBatch = 64
 const nativeSession = /^session-.+\.jsonl$/
-const signature = (info: BigIntStats) => [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(':')
 const registryRoot = (root: string) => (process.platform === 'win32' ? root.toLowerCase() : root)
+type Discovery = {
+  registry?: { stamp: string; slug?: string }
+  marker?: { path: string; stamp: string }
+}
 
 function directory(path: string) {
   const info = lstatSync(path, { throwIfNoEntry: false })
@@ -41,8 +45,8 @@ function* snapshot(path: string, expected: BigIntStats, maxBytes: number) {
     throw new Error('Invalid Gemini file')
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0))
   try {
-    const before = signature(expected)
-    if (signature(fstatSync(fd, { bigint: true })) !== before) throw new Error('Gemini file changed')
+    const before = fileStamp(expected)
+    if (fileStamp(fstatSync(fd, { bigint: true })) !== before) throw new Error('Gemini file changed')
     const data = Buffer.alloc(Number(expected.size))
     for (let offset = 0; offset < data.length; ) {
       const count = readSync(fd, data, offset, Math.min(readChunk, data.length - offset), offset)
@@ -50,7 +54,7 @@ function* snapshot(path: string, expected: BigIntStats, maxBytes: number) {
       offset += count
       if (offset < data.length) yield
     }
-    if (realpathSync(path) !== path || signature(lstatSync(path, { bigint: true })) !== before)
+    if (realpathSync(path) !== path || fileStamp(lstatSync(path, { bigint: true })) !== before)
       throw new Error('Gemini file changed')
     return data
   } finally {
@@ -64,23 +68,37 @@ function drain<T>(work: Generator<void, T>): T {
   return step.value
 }
 
-function projectChats(profile: string, root: string) {
+function projectChats(profile: string, root: string, discovery: Discovery) {
   if (!directory(profile)) throw new Error('Missing Gemini runtime profile')
   const registry = join(profile, 'projects.json')
   const info = lstatSync(registry, { bigint: true, throwIfNoEntry: false })
   if (!info) return
-  const data = drain(snapshot(registry, info, maxRegistryBytes))
-  const projects = object(object(JSON.parse(decoder.decode(data))).projects)
   const normalizedRoot = registryRoot(root)
-  if (!Object.hasOwn(projects, normalizedRoot)) return
-  const slug = projects[normalizedRoot]
-  if (typeof slug !== 'string' || !/^[a-z0-9-]+$/.test(slug)) throw new Error('Invalid Gemini project')
+  const registryStamp = fileStamp(info)
+  if (discovery.registry?.stamp !== registryStamp) {
+    const data = drain(snapshot(registry, info, maxRegistryBytes))
+    const projects = object(object(JSON.parse(decoder.decode(data))).projects)
+    let slug: string | undefined
+    if (Object.hasOwn(projects, normalizedRoot)) {
+      const value = projects[normalizedRoot]
+      if (typeof value !== 'string' || !/^[a-z0-9-]+$/.test(value)) throw new Error('Invalid Gemini project')
+      slug = value
+    }
+    discovery.registry = { stamp: registryStamp, slug }
+  }
+  const slug = discovery.registry.slug
+  if (!slug) return
   const tmp = join(profile, 'tmp')
   const project = join(tmp, slug)
   if (!directory(tmp) || !directory(project)) return
   const marker = join(project, '.project_root')
-  const owner = decoder.decode(drain(snapshot(marker, lstatSync(marker, { bigint: true }), 65536))).trim()
-  if (owner !== normalizedRoot) throw new Error('Gemini project owner differs')
+  const markerInfo = lstatSync(marker, { bigint: true })
+  const markerStamp = fileStamp(markerInfo)
+  if (discovery.marker?.path !== marker || discovery.marker.stamp !== markerStamp) {
+    const owner = decoder.decode(drain(snapshot(marker, markerInfo, 65536))).trim()
+    if (owner !== normalizedRoot) throw new Error('Gemini project owner differs')
+    discovery.marker = { path: marker, stamp: markerStamp }
+  }
   const chats = join(project, 'chats')
   if (directory(chats)) return chats
 }
@@ -102,6 +120,18 @@ function activation(db: DatabaseSync, scope: string, options: ImportOptions, pat
       ).run(now, now, scope)
   })
   return since
+}
+
+function selection(db: DatabaseSync, options: ImportOptions) {
+  if (!isAbsolute(options.root) || !isAbsolute(options.path)) throw new Error('Expected absolute local paths')
+  const path = resolve(options.path)
+  const held = !!(options.privateMode || options.paused)
+  // Keep the daemon's canonical root across polls and holds, even if it goes offline.
+  const root = resolve(options.root)
+  prepareCache(db, options)
+  prepareGeminiVisibility(db)
+  const scope = geminiScope(options, root)
+  return { path, root, held, scope, since: activation(db, scope, options, path, held) }
 }
 
 function newReport(): ProfileReport {
@@ -135,23 +165,17 @@ function* scan(
   accept: Accept,
   prior: Map<string, string>,
   totals: ProfileReport,
+  selected: ReturnType<typeof selection>,
+  discovery: Discovery,
 ) {
-  if (!isAbsolute(options.root) || !isAbsolute(options.path)) throw new Error('Expected absolute local paths')
-  const path = resolve(options.path)
-  const held = !!(options.privateMode || options.paused)
-  // Keep the daemon's canonical root across polls and holds, even if it goes offline.
-  const root = resolve(options.root)
-  prepareCache(db, options)
-  prepareGeminiVisibility(db)
-  const scope = geminiScope(options, root)
-  const since = activation(db, scope, options, path, held)
+  const { path, root, held, scope, since } = selected
   if (held) return
   let chats: string | undefined
   let files: string[]
   try {
     if (!directory(root)) throw new Error('Missing Gemini project root')
     if (!allowed(options, root, '')) return
-    chats = projectChats(path, root)
+    chats = projectChats(path, root, discovery)
     if (!chats) return
     files = readdirSync(chats).filter((name) => nativeSession.test(name))
   } catch {
@@ -171,7 +195,7 @@ function* scan(
     const now = Date.now()
     try {
       const info = lstatSync(file, { bigint: true })
-      observed = signature(info)
+      observed = fileStamp(info)
       if (prior.get(file) === observed) {
         current.set(file, observed)
         continue
@@ -270,7 +294,7 @@ function* scan(
 
 export function scanGeminiProfile(db: DatabaseSync, options: ImportOptions, accept: Accept) {
   const totals = newReport()
-  drain(scan(db, options, accept, new Map(), totals))
+  drain(scan(db, options, accept, new Map(), totals, selection(db, options), {}))
   return totals
 }
 
@@ -283,13 +307,21 @@ export function watchGeminiProfile(
 ) {
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 100) throw new Error('Invalid poll interval')
   const prior = new Map<string, string>()
+  const discovery: Discovery = {}
+  let selected: ReturnType<typeof selection> | undefined
   let active: ReturnType<typeof scan> | undefined
   let next: NodeJS.Immediate | undefined
   let stopped = false
   function run() {
     if (stopped || active) return
     const totals = newReport()
-    const work = scan(db, options, accept, prior, totals)
+    try {
+      selected ??= selection(db, options)
+    } catch {
+      onReport({ unavailable: true })
+      return
+    }
+    const work = scan(db, options, accept, prior, totals, selected, discovery)
     active = work
     let scanning = false
     function advance() {

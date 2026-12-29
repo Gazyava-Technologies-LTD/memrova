@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { reconcileHistoryMessage, sameHistoryIdentity } from '../adapters/schema.js'
 import { resolutionSchema } from '../core/http.js'
+import { preparedSql } from '../database/statements.js'
 import { evidenceIds, isRecursive, type Memory } from '../memory/schema.js'
 import {
   type Revision,
@@ -18,13 +19,9 @@ import {
 import { atomic, blocked, head, materialize, parseRow, references } from './store.js'
 
 export function sequence(db: DatabaseSync, stream: string): number {
-  const row = db
-    .prepare(
-      `INSERT INTO sync_streams(stream,epoch,cursor_key,sequence)
-    VALUES(?,?,randomblob(32),1) ON CONFLICT(stream) DO UPDATE SET sequence=sequence+1
-    RETURNING sequence`,
-    )
-    .get(stream, randomUUID())
+  const row = preparedSql(db).get`INSERT INTO sync_streams(stream,epoch,cursor_key,sequence)
+    VALUES(${stream},${randomUUID()},randomblob(32),1) ON CONFLICT(stream) DO UPDATE SET sequence=sequence+1
+    RETURNING sequence`
   return Number(row!.sequence)
 }
 
@@ -218,9 +215,8 @@ function attempt(
         }
     }
   } else if (!current && base_rev !== null) return reject('invalid_base')
-  const next = db
-    .prepare('SELECT coalesce(max(revision),0)+1 AS rev FROM sync_revisions WHERE stream=? AND entity_id=?')
-    .get(stream, id)
+  const next = preparedSql(db).get`SELECT coalesce(max(revision),0)+1 AS rev
+    FROM sync_revisions WHERE stream=${stream} AND entity_id=${id}`
   const revision = Number(next!.rev)
   const server_seq = sequence(db, stream)
   const conflict_id = conflict ? randomUUID() : null
@@ -253,7 +249,8 @@ export function record(
   const digest = createHash('sha256')
     .update(JSON.stringify([op, owner, resolved]))
     .digest('hex')
-  const previous = db.prepare('SELECT * FROM sync_receipts WHERE stream=? AND op_id=?').get(stream, op.op_id)
+  const sql = preparedSql(db)
+  const previous = sql.get`SELECT * FROM sync_receipts WHERE stream=${stream} AND op_id=${op.op_id}`
   if (previous) {
     if (previous.digest !== digest || previous.author !== author) {
       return { op_id: op.op_id, outcome: 'rejected', code: 'op_id_reused' }
@@ -261,13 +258,8 @@ export function record(
     return JSON.parse(String(previous.result)) as Receipt
   }
   const receipt = attempt(db, stream, op, author, owner, resolved)
-  db.prepare('INSERT INTO sync_receipts(stream,op_id,author,digest,result) VALUES(?,?,?,?,?)').run(
-    stream,
-    op.op_id,
-    author,
-    digest,
-    JSON.stringify(receipt),
-  )
+  sql.run`INSERT INTO sync_receipts(stream,op_id,author,digest,result)
+    VALUES(${stream},${op.op_id},${author},${digest},${JSON.stringify(receipt)})`
   return receipt
 }
 

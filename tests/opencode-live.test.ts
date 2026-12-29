@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import {
+  copyFileSync,
   realpathSync,
   mkdtempSync,
   mkdirSync,
@@ -8,6 +9,8 @@ import {
   symlinkSync,
   renameSync,
   readFileSync,
+  statSync,
+  utimesSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -288,6 +291,99 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       expect(
         f.db().prepare('SELECT seq FROM messages WHERE redacted_text=?').get('LatestActivity')?.seq,
       ).toBe(modern ? 22 : 21)
+    })
+
+    it('does not replay a verified unchanged snapshot every minute', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      f.scan(start)
+      f.add(1, 'AlreadyReconciled')
+      vi.setSystemTime(start + 100)
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      expect(reports.at(-1)).toMatchObject({ added: 1 })
+
+      vi.advanceTimersByTime(180_000)
+      expect(reports).toHaveLength(1)
+
+      f.add(2, 'WalArrival', { time: Date.now() })
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ added: 1 })
+      expect(f.rows()).toEqual(['AlreadyReconciled', 'WalArrival'])
+    })
+
+    it('rechecks session scope independently of database changes', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      f.scan(start)
+      const pendingDirectory = join(f.root, 'temporarily-absent')
+      f.addSession('ses_pending', pendingDirectory)
+      f.add(1, 'ResolvesLater', { sessionID: 'ses_pending' })
+      vi.setSystemTime(start + 100)
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      expect(reports.at(-1)).toMatchObject({ added: 0 })
+
+      mkdirSync(pendingDirectory)
+      vi.advanceTimersByTime(61_000)
+      expect(reports.at(-1)).toMatchObject({ added: 1 })
+      expect(f.rows()).toEqual(['ResolvesLater'])
+    })
+
+    it('reconciles an older edit after replacement has kept the database size and mtime', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      f.scan(start)
+      f.add(1, 'BeforeSwap')
+      f.raw.exec('PRAGMA journal_mode=DELETE')
+      f.raw.close()
+      const replacement = f.path + '.next'
+      copyFileSync(f.path, replacement)
+      const writer = new DatabaseSync(replacement)
+      try {
+        writer.exec(`UPDATE ${modern ? f.message : f.part}
+          SET data=replace(data,'BeforeSwap','AfterSwap!')`)
+      } finally {
+        writer.close()
+      }
+      const modified = new Date(start)
+      utimesSync(f.path, modified, modified)
+      utimesSync(replacement, modified, modified)
+      expect(statSync(replacement).size).toBe(statSync(f.path).size)
+      expect(statSync(replacement).mtimeMs).toBe(statSync(f.path).mtimeMs)
+
+      vi.setSystemTime(start + 10_000)
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      expect(f.rows()).toEqual(['BeforeSwap'])
+      renameSync(replacement, f.path)
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ updated: 0 })
+      vi.advanceTimersByTime(60_000)
+      expect(reports.at(-1)).toMatchObject({ updated: 1 })
+      expect(f.rows()).toEqual(['AfterSwap!'])
+    })
+
+    it('does not leave an already observed future timestamp pending until the next WAL write', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      f.scan(start)
+      f.add(1, 'ReadyByClock', { time: start + 10_000 })
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      expect(reports.at(-1)).toMatchObject({ added: 0, partial: 1 })
+
+      vi.advanceTimersByTime(10_500)
+      expect(reports.at(-1)).toMatchObject({ added: 1, partial: 0 })
+      expect(f.rows()).toEqual(['ReadyByClock'])
     })
 
     it('reconciles an unfinished reply outside the ID budget even without another WAL event', async () => {

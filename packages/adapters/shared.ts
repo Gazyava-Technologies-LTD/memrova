@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { ledgerSql } from './ledger.js'
+import { preparedSql } from '../database/statements.js'
 import { openCodePrivate } from './opencode-policy.js'
 import { allowed, redact, type Policy } from './privacy.js'
 import { historySchema, reconcileHistoryMessage, slug, type HistoryMessage } from './schema.js'
@@ -132,7 +132,7 @@ export function ingest(
   if (!source.success || !row.conversation || !row.key) return finish('errors')
   const conversation_id = hash(source.data, options.profile, row.conversation)
   const id = hash(conversation_id, row.key)
-  const sql = ledgerSql(db)
+  const sql = preparedSql(db)
   if (!allowed(options, row.cwd, row.conversation)) {
     result.outsideProject++
     // A project mismatch can be resolved later. A private interval must

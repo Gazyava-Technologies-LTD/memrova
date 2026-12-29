@@ -9,6 +9,7 @@ import {
   rmSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -226,6 +227,30 @@ it('keeps completed batches, rolls back a failed batch and retries without dupli
   expect(queued()).toHaveLength(count)
 })
 
+it('reuses the SQLite statements on the Local Only collection path', () => {
+  expect(scan().added).toBe(0)
+  next()
+  const count = 70
+  const messages = Array.from({ length: count }, (_, index) => message('row-' + index, 'visiblefixture'))
+  writeFileSync(transcript, jsonl(header(), ...messages))
+  const prepare = vi.spyOn(db, 'prepare')
+  const record = sink(db, stream, true)
+  try {
+    expect(scanGeminiProfile(db, options, record).added).toBe(count)
+    for (const statement of [
+      'SELECT revision FROM sync_heads',
+      'INSERT INTO sync_revisions',
+      'INSERT INTO messages',
+    ]) {
+      expect(prepare.mock.calls.filter(([sql]) => sql.includes(statement))).toHaveLength(1)
+    }
+    expect(db.prepare('SELECT count(*) n FROM sync_revisions').get()?.n).toBe(count)
+    expect(queued()).toEqual([])
+  } finally {
+    prepare.mockRestore()
+  }
+})
+
 it.each(['privateMode', 'paused'] as const)(
   'keeps %s private after an unreadable interval, restart, and explicit import',
   (mode) => {
@@ -412,4 +437,39 @@ it('rolls back the queue on interruption and polls after the registry appears', 
   }
   vi.advanceTimersByTime(100)
   expect(reports).toHaveBeenCalledTimes(4)
+})
+
+it('keeps unchanged polls read-only and revalidates a replaced ownership marker', () => {
+  const marker = join(chats, '..', '.project_root')
+  const replacement = join(chats, '..', '.project_root.pending')
+  const modified = new Date(start)
+  utimesSync(marker, modified, modified)
+  writeFileSync(transcript, jsonl(header()))
+  const reports = vi.fn()
+  const stop = watchGeminiProfile(db, options, accept, reports, 100)
+  const exec = vi.spyOn(db, 'exec')
+  try {
+    vi.advanceTimersByTime(500)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ files: 1, read: 0 }))
+    expect(exec).not.toHaveBeenCalled()
+
+    // Replace the marker without changing its size or timestamp.
+    const wrongOwner = nativeRoot(options.root).replace(/t$/, 'x')
+    writeFileSync(replacement, wrongOwner)
+    utimesSync(replacement, modified, modified)
+    renameSync(replacement, marker)
+    appendFileSync(transcript, jsonl(message('new', 'restoredowner')))
+    vi.advanceTimersByTime(100)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ added: 0, failed: 1 }))
+    expect(queued()).toHaveLength(0)
+
+    writeFileSync(marker, nativeRoot(options.root))
+    utimesSync(marker, modified, modified)
+    vi.advanceTimersByTime(100)
+    expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ added: 1, failed: 0 }))
+    expect(find('restoredowner')).toHaveLength(1)
+  } finally {
+    stop()
+    exec.mockRestore()
+  }
 })

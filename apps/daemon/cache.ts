@@ -3,6 +3,7 @@ import { statSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { connect, directory, validProject } from '../../packages/database/index.js'
+import { preparedSql } from '../../packages/database/statements.js'
 import { initializeCache, enqueueMessage, applyDevice, enqueue } from '../../packages/sync/index.js'
 import {
   importExport,
@@ -29,11 +30,11 @@ export function writer(db: DatabaseSync, stream: string, local = false) {
   }
 }
 export function sink(db: DatabaseSync, stream: string, local = false) {
+  const sql = preparedSql(db)
   return (m: HistoryMessage) => {
     if (!local) return enqueueMessage(db, stream, m)
-    const base = db
-      .prepare('SELECT revision FROM sync_heads WHERE stream=? AND entity_id=?')
-      .get(stream, m.id)?.revision
+    const base = sql.get`SELECT revision FROM sync_heads WHERE stream=${stream} AND entity_id=${m.id}`
+      ?.revision
     const result = applyDevice(
       db,
       stream,

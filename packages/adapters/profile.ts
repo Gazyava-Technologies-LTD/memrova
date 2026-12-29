@@ -1,6 +1,8 @@
 import { lstatSync, realpathSync, readdirSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { preparedSql } from '../database/statements.js'
+import { fileStamp } from './file-stamp.js'
 import { scanLog, type LogOptions } from './log.js'
 import { hash, prepareCache, report, type Accept } from './shared.js'
 
@@ -18,6 +20,10 @@ function* transcripts(dir: string, depth = 0): Generator<string> {
 }
 
 export function scanProfile(cache: DatabaseSync, options: LogOptions, accept: Accept) {
+  return scan(cache, options, accept)
+}
+
+function scan(cache: DatabaseSync, options: LogOptions, accept: Accept, prior?: Map<string, string>) {
   if (!Object.hasOwn(directories, options.source)) throw new Error('Unsupported history source')
   const root = realpathSync(options.path)
   if (!lstatSync(root).isDirectory()) throw new Error('Expected a local profile directory')
@@ -26,13 +32,25 @@ export function scanProfile(cache: DatabaseSync, options: LogOptions, accept: Ac
   cache.exec(
     'CREATE TABLE IF NOT EXISTS import_profiles (id TEXT PRIMARY KEY, since INTEGER NOT NULL) STRICT',
   )
-  const baseline = cache.prepare('SELECT since FROM import_profiles WHERE id=?').get(key)
+  const sql = preparedSql(cache)
+  const baseline = sql.get`SELECT since FROM import_profiles WHERE id=${key}`
   const since = Number(baseline?.since ?? Date.now())
   const totals = { ...report(), files: 0, failed: 0, partial: 0, blocked: 0 }
+  const current = prior ? new Map<string, string>() : undefined
   for (const sub of directories[options.source]) {
     for (const path of transcripts(join(root, sub))) {
       totals.files++
       try {
+        let stamp: string | undefined
+        if (prior) {
+          const info = lstatSync(path, { bigint: true })
+          if (!info.isFile()) throw new Error('Expected a regular transcript')
+          stamp = fileStamp(info)
+          if (prior.get(path) === stamp) {
+            current?.set(path, stamp)
+            continue
+          }
+        }
         const part = scanLog(
           cache,
           {
@@ -46,6 +64,7 @@ export function scanProfile(cache: DatabaseSync, options: LogOptions, accept: Ac
         )
         if (part.stopped === 'partial_line') totals.partial++
         else if (part.stopped) totals.blocked++
+        else if (stamp) current?.set(path, stamp)
         if (!totals.stopped || totals.stopped === 'partial_line')
           totals.stopped = part.stopped ?? totals.stopped
         for (const counter of [
@@ -73,7 +92,11 @@ export function scanProfile(cache: DatabaseSync, options: LogOptions, accept: Ac
       }
     }
   }
-  cache.prepare('INSERT OR IGNORE INTO import_profiles VALUES (?,?)').run(key, since)
+  if (!baseline) sql.run`INSERT OR IGNORE INTO import_profiles VALUES (${key}, ${since})`
+  if (prior && current) {
+    prior.clear()
+    for (const [path, stamp] of current) prior.set(path, stamp)
+  }
   return totals
 }
 
@@ -106,6 +129,7 @@ export function watchProfile(
     cache
       .prepare('UPDATE import_profile_holds SET ended=max(started,?) WHERE scope=? AND ended IS NULL')
       .run(Date.now(), scope)
+  const prior = options.rescan && options.importExisting ? undefined : new Map<string, string>()
   let active = true
   const run = () => {
     if (!active) return
@@ -116,7 +140,7 @@ export function watchProfile(
         (realpathSync(options.path) !== options.path || realpathSync(options.root) !== options.root)
       )
         throw new Error('Profile or root changed')
-      report = scanProfile(cache, options, accept)
+      report = scan(cache, options, accept, prior)
     } catch {
       onReport({ unavailable: true })
       return
@@ -124,7 +148,7 @@ export function watchProfile(
     onReport(report)
   }
   if (isolated) run()
-  else onReport(scanProfile(cache, options, accept))
+  else onReport(scan(cache, options, accept, prior))
   const timer = setInterval(run, intervalMs)
   const watchers: FSWatcher[] = []
   let pending: NodeJS.Timeout | undefined

@@ -2,6 +2,7 @@ import { lstatSync, realpathSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openCodeV1 } from './exports.js'
+import { fileStamp } from './file-stamp.js'
 import { openCodeV2 } from './opencode-v2.js'
 import { openCodeScope } from './opencode-policy.js'
 import { allowed } from './privacy.js'
@@ -31,11 +32,16 @@ export interface OpenCodeOptions extends ImportOptions {
 }
 
 const maxBytes = 4 * 1024 * 1024
+const reconcileMs = 60_000
+const maxScopeChecks = 256
 type Pending = Map<string, Map<string, number>>
+type SessionScope = { directory: string; conversation: string; access: 'outside' | 'hidden' | 'read' }
 type ScanState = {
   recentSince?: number
   previous?: Pending
   pending: Pending
+  futureAt?: number
+  scopes?: SessionScope[]
 }
 
 // Bound the fast path even when an abandoned response never completes.
@@ -121,7 +127,7 @@ function stamp(path: string) {
     const stat = lstatSync(name, { bigint: true, throwIfNoEntry: false })
     if (!stat && i > 0) return ''
     if (!stat?.isFile() || realpathSync(name) !== name) throw Error('Choose a regular OpenCode database')
-    return i === 2 ? '' : [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('-')
+    return i === 2 ? '' : fileStamp(stat)
   })
   return stats.join(':')
 }
@@ -134,6 +140,17 @@ function inRoot(root: string, directory: string) {
   } catch {
     return false
   }
+}
+
+function sessionAccess(options: OpenCodeOptions, root: string, directory: string, conversation: string) {
+  if (!inRoot(root, directory)) return 'outside'
+  return allowed(options, directory, conversation) ? 'read' : 'hidden'
+}
+
+function rememberScope(state: ScanState, scope: SessionScope) {
+  if (!state.scopes) return
+  if (state.scopes.length === maxScopeChecks) state.scopes = undefined
+  else state.scopes.push(scope)
 }
 
 class UnsupportedLayout extends Error {}
@@ -188,14 +205,20 @@ function* read(
   let inspected = 0
   for (const s of sessions.iterate()) {
     if (++inspected % 128 === 0) yield undefined
-    if (typeof s.directory !== 'string' || !inRoot(root, s.directory)) continue
+    if (typeof s.directory !== 'string') continue
+    const directory = s.directory
+    const conversation = typeof s.id === 'string' ? s.id : ''
+    const access = sessionAccess(options, root, directory, conversation)
+    if (access === 'outside') {
+      rememberScope(state, { directory, conversation, access })
+      continue
+    }
     if (s.version !== options.harnessVersion || typeof s.id !== 'string' || !s.id || !s.project_id) {
       totals.blocked++
       continue
     }
     if (moved?.get(s.id)) continue
-    const conversation = s.id
-    const privacy = !allowed(options, s.directory, conversation)
+    rememberScope(state, { directory, conversation, access })
     let index = modern ? 0 : Number(previous.get(conversation, recent)?.n)
     const prior = state.previous?.get(conversation)
     function* candidates() {
@@ -211,11 +234,12 @@ function* read(
         const seq = modern ? Number(m.seq) : Number(m.time_created) < recent ? prior?.get(key) : index++
         if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) throw Error()
         if (existing.size && existing.has(hash(conversation, key))) continue
-        if (privacy) {
+        if (access === 'hidden') {
           yield { denied: hash(hash('opencode', options.profile, conversation), key) }
           continue
         }
         if (Number(m.time_created) > now) {
+          state.futureAt = Math.min(state.futureAt ?? Infinity, Number(m.time_created))
           partial(state, totals, conversation, key, seq)
           continue
         }
@@ -392,6 +416,8 @@ export function watchOpenCode(
   let failure: string | undefined
   let stopped = false
   let refresh = 0
+  let verified: { stamp: string; scopes: SessionScope[] } | undefined
+  let futureAt = Infinity
   let recentSince: number | undefined
   let active: ReturnType<typeof batches> | undefined
   let next: NodeJS.Immediate | undefined
@@ -411,6 +437,25 @@ export function watchOpenCode(
     failure = reason
   }
 
+  function needsReconciliation(current: string, now: number) {
+    if (!last || now >= futureAt) return true
+    if (now < refresh) return false
+    // The last tail scan does not prove that older records were reconciled.
+    // Compare with the last full snapshot and verify its directory permissions.
+    if (current !== verified?.stamp) return true
+    const root = realpathSync(options.root)
+    if (
+      root !== options.root ||
+      verified.scopes.some(
+        ({ directory, conversation, access }) =>
+          sessionAccess(options, root, directory, conversation) !== access,
+      )
+    )
+      return true
+    refresh = now + reconcileMs
+    return false
+  }
+
   function run() {
     if (stopped) return
     if (active) {
@@ -422,12 +467,13 @@ export function watchOpenCode(
       initial = undefined
       const current = stamp(options.path)
       const now = Date.now()
-      const reconcile = !last || now >= refresh
+      const reconcile = needsReconciliation(current, now)
       if (current === last && !reconcile) return
       const state: ScanState = {
         recentSince: reconcile ? undefined : recentSince,
         previous: reconcile ? undefined : previous,
         pending: new Map(),
+        scopes: reconcile ? [] : undefined,
       }
       const totals = newReport()
       const scan = batches(db, options, accept, now, state, totals, permit)
@@ -453,7 +499,12 @@ export function watchOpenCode(
         }
         active = undefined
         previous = state.pending
-        if (reconcile) refresh = Date.now() + 60_000
+        if (reconcile) {
+          refresh = Date.now() + reconcileMs
+          verified = state.scopes && !totals.blocked ? { stamp: current, scopes: state.scopes } : undefined
+          futureAt = Infinity
+        }
+        futureAt = Math.min(futureAt, state.futureAt ?? Infinity)
         recentSince = now - 2000
         last = current
         failure = undefined

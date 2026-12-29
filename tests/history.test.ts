@@ -5,7 +5,9 @@ import {
   realpathSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
+  utimesSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -277,6 +279,36 @@ describe('T02 history and T08 privacy', () => {
     vi.advanceTimersByTime(1000)
     expect(messages).toHaveLength(1)
     expect(scanProfile(cache, options, accept)).toMatchObject({ files: 3, blocked: 1, added: 1 })
+  })
+
+  it('avoids reopening unchanged transcripts and notices replacements with the same size and mtime', () => {
+    vi.useFakeTimers()
+    const sub = join(tmp, 'projects', 'fixture')
+    mkdirSync(sub, { recursive: true })
+    const file = join(sub, 'current.jsonl')
+    const replacement = join(sub, 'current.pending')
+    const modified = new Date(timestamp)
+    writeFileSync(file, jsonl(claude('1', 'first')))
+    utimesSync(file, modified, modified)
+    const reports = vi.fn()
+    const stop = watchProfile(cache, { ...log, path: tmp }, accept, reports, 500)
+    const prepare = vi.spyOn(cache, 'prepare')
+    try {
+      vi.advanceTimersByTime(1500)
+      expect(reports).toHaveBeenLastCalledWith(expect.objectContaining({ files: 1, read: 0 }))
+      expect(prepare.mock.calls.some(([sql]) => sql.includes('SELECT * FROM import_offsets'))).toBe(false)
+
+      writeFileSync(replacement, jsonl(claude('2', 'later')))
+      utimesSync(replacement, modified, modified)
+      renameSync(replacement, file)
+      vi.advanceTimersByTime(500)
+      appendFileSync(file, jsonl(claude('3', 'appended')))
+      vi.advanceTimersByTime(500)
+      expect(messages.map((m) => m.redacted_text)).toEqual(['first', 'later', 'appended'])
+    } finally {
+      stop()
+      prepare.mockRestore()
+    }
   })
 })
 

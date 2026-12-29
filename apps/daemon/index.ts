@@ -12,6 +12,7 @@ import { watchOpenCode, openCodeVersion } from '../../packages/adapters/opencode
 import { syncLoop, watchChanges } from './events.js'
 import { syncWithRequests } from './requested-sync.js'
 import { indexPending } from '../../packages/search/index.js'
+import { ensureMemoryTables } from '../../packages/search/schema.js'
 import { currentBranch, type CollectorStatus } from './actions.js'
 import { selections, type DaemonArgs } from './sources.js'
 
@@ -82,10 +83,17 @@ export async function daemon(home: string, args: DaemonArgs) {
       bindings.shift()
     }
     if (client) await syncWithRequests(db, stream, client)
-    const branch = currentBranch(root, ws.branch)
-    if (branch) indexPending(db, stream, { branch, device: ws.device })
+    if (hasMemory.get(stream)) {
+      const branch = currentBranch(root, ws.branch)
+      if (branch) indexPending(db, stream, { branch, device: ws.device })
+    }
   }
+  // Avoid launching Git when there is no memory to embed. IPC requests
+  // still resolve the current checkout independently, including after a switch.
+  let hasMemory: ReturnType<typeof db.prepare>
   try {
+    ensureMemoryTables(db)
+    hasMemory = db.prepare('SELECT 1 FROM memory_index WHERE stream=? LIMIT 1')
     for (const [index, selection] of selected.entries()) {
       const { source, version, profile, path, automatic } = selection
       const input = options({ ...args, source, profile, path, root })

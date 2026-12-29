@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { HistoryMessage } from '../adapters/schema.js'
+import { preparedSql } from '../database/statements.js'
 import { evidenceIds, handoffSchema, memorySchema, type Handoff, type Memory } from '../memory/schema.js'
 import { type Event, type Revision, SyncError } from './protocol.js'
 
@@ -21,7 +22,7 @@ export function atomic<T>(db: DatabaseSync, run: () => T): T {
 }
 
 export function blocked(db: DatabaseSync, stream: string, id: string): boolean {
-  return !!db.prepare('SELECT 1 FROM sync_tombstones WHERE stream=? AND entity_id=?').get(stream, id)
+  return !!preparedSql(db).get`SELECT 1 FROM sync_tombstones WHERE stream=${stream} AND entity_id=${id}`
 }
 
 export function references(data: HistoryMessage | Memory | Handoff): string[] {
@@ -40,23 +41,18 @@ export function parseRow(row: Record<string, unknown>): Revision {
 }
 
 export function head(db: DatabaseSync, stream: string, id: string): Revision | undefined {
-  const row = db
-    .prepare(
-      `SELECT r.* FROM sync_heads h
+  const row = preparedSql(db).get`SELECT r.* FROM sync_heads h
     JOIN sync_revisions r USING(stream,entity_id,revision)
-    WHERE h.stream=? AND h.entity_id=?`,
-    )
-    .get(stream, id)
+    WHERE h.stream=${stream} AND h.entity_id=${id}`
   return row ? parseRow(row) : undefined
 }
 
 export function projectMessage(db: DatabaseSync, stream: string, m: HistoryMessage): void {
-  db.prepare(
-    `INSERT INTO messages(stream,id,conversation_id,seq,redacted_text,payload)
-    VALUES(?,?,?,?,?,?) ON CONFLICT(stream,id) DO UPDATE SET
+  preparedSql(db).run`INSERT INTO messages(stream,id,conversation_id,seq,redacted_text,payload)
+    VALUES(${stream},${m.id},${m.conversation_id},${m.seq},${m.redacted_text},${JSON.stringify(m)})
+    ON CONFLICT(stream,id) DO UPDATE SET
     conversation_id=excluded.conversation_id,seq=excluded.seq,
-    redacted_text=excluded.redacted_text,payload=excluded.payload`,
-  ).run(stream, m.id, m.conversation_id, m.seq, m.redacted_text, JSON.stringify(m))
+    redacted_text=excluded.redacted_text,payload=excluded.payload`
 }
 
 export function materialize(db: DatabaseSync, stream: string, event: Event, client = false): void {
@@ -92,27 +88,14 @@ export function materialize(db: DatabaseSync, stream: string, event: Event, clie
     throw new SyncError(409, 'deleted_reference')
   }
   const { revision, conflict_id, resolved_id } = event
-  db.prepare(
-    `INSERT INTO sync_revisions(
+  const sql = preparedSql(db)
+  sql.run`INSERT INTO sync_revisions(
       stream,entity_id,revision,kind,payload,author,created_at,
       parent_rev,base_rev,server_seq,conflict_id,resolved_id
-    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-  ).run(
-    stream,
-    id,
-    revision,
-    event.kind,
-    JSON.stringify(event.payload),
-    event.author,
-    event.created_at,
-    event.parent_rev,
-    event.base_rev,
-    server_seq,
-    conflict_id,
-    resolved_id,
-  )
-  const link = db.prepare('INSERT OR IGNORE INTO sync_sources(stream,source_id,entity_id) VALUES(?,?,?)')
-  for (const ref of references(event.payload)) link.run(stream, ref, id)
+    ) VALUES(${stream},${id},${revision},${event.kind},${JSON.stringify(event.payload)},${event.author},
+      ${event.created_at},${event.parent_rev},${event.base_rev},${server_seq},${conflict_id},${resolved_id})`
+  for (const ref of references(event.payload))
+    sql.run`INSERT OR IGNORE INTO sync_sources(stream,source_id,entity_id) VALUES(${stream},${ref},${id})`
   if (conflict_id) {
     db.prepare(
       `INSERT INTO sync_conflicts(stream,conflict_id,entity_id,current_rev,variant_rev)
@@ -128,11 +111,11 @@ export function materialize(db: DatabaseSync, stream: string, event: Event, clie
       resolved_id,
     )
   }
-  db.prepare(
-    `INSERT INTO sync_heads(stream,entity_id,revision,conflicted)
-    SELECT ?,?,?,EXISTS(SELECT 1 FROM sync_conflicts WHERE stream=? AND entity_id=? AND resolved_rev IS NULL)
-    ON CONFLICT(stream,entity_id) DO UPDATE SET revision=excluded.revision, conflicted=excluded.conflicted`,
-  ).run(stream, id, revision, stream, id)
+  sql.run`INSERT INTO sync_heads(stream,entity_id,revision,conflicted)
+    SELECT ${stream},${id},${revision},EXISTS(
+      SELECT 1 FROM sync_conflicts WHERE stream=${stream} AND entity_id=${id} AND resolved_rev IS NULL
+    )
+    ON CONFLICT(stream,entity_id) DO UPDATE SET revision=excluded.revision, conflicted=excluded.conflicted`
   if (event.kind === 'message') {
     if (event.payload.id !== id) throw new SyncError(400, 'message_id_mismatch')
     projectMessage(db, stream, event.payload)

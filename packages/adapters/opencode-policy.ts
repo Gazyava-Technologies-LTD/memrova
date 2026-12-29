@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { ledgerSql } from './ledger.js'
+import { preparedSql } from '../database/statements.js'
 import type { Policy } from './privacy.js'
 
 export function openCodeScope(policy: Policy) {
@@ -13,7 +13,7 @@ export function openCodeScope(policy: Policy) {
 // Apply the same deny intervals when a later manual export supplies a message
 // that the reader could not see during a private interval (including outages).
 export function openCodePrivate(db: DatabaseSync, policy: Policy, time: string, completed?: number) {
-  const sql = ledgerSql(db)
+  const sql = preparedSql(db)
   if (!sql.get`SELECT 1 FROM sqlite_schema WHERE name='import_oc_private'`) return false
   const created = Date.parse(time)
   return !!sql.get`SELECT 1 FROM import_oc_private WHERE scope=${openCodeScope(policy)}

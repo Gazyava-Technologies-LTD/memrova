@@ -393,8 +393,13 @@ try:
                  "device_a": Path(a) / "cache.db", "device_b": Path(b) / "cache.db"}
         print(json.dumps({"idle_fixture": await_indexing(paths, url, password)}), flush=True)
         time.sleep(5)
-        print(json.dumps(idle_sample(dict(zip(paths, [proc.pid for proc in procs], strict=True)))),
-              flush=True)
+        idle = idle_sample(dict(zip(paths, [proc.pid for proc in procs], strict=True)))
+        print(json.dumps(idle), flush=True)
+        processes = idle["processes"]
+        assert processes["server"]["rss_mean_kib"] * 1024 < 250_000_000
+        for device in ("device_a", "device_b"):
+            assert processes[device]["rss_mean_kib"] * 1024 < 100_000_000, device
+            assert processes[device]["cpu_mean_pct_one_core"] < 1, device
     if not benchmark:
         stop(procs[1])
         foreign = base / "foreign-project"

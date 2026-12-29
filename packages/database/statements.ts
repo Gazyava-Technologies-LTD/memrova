@@ -22,7 +22,7 @@ function statements(db: DatabaseSync) {
 
 const connections = new WeakMap<DatabaseSync, ReturnType<typeof statements>>()
 
-export function ledgerSql(db: DatabaseSync) {
+export function preparedSql(db: DatabaseSync) {
   let sql = connections.get(db)
   if (!sql) {
     sql = statements(db)

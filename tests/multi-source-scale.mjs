@@ -596,6 +596,11 @@ try {
       updated: 0,
     }
   })
+  if (idleSeconds === 600) {
+    assert(report.idle.rss_mean_kib * 1024 < 100_000_000, 'T17: mean idle RSS reached 100 MB')
+    assert(report.idle.cpu_pct_one_core < 1, 'T17: average idle CPU reached 1% of one core')
+    assert(report.load.context.p95_ms < 300, 'T17: context p95 reached 300 ms')
+  }
 } catch (error) {
   report.error = error.message
   throw error

@@ -1,5 +1,9 @@
 # Concurrent Local Only collection benchmark
 
+The 600-second run enforces mean daemon RSS under 100,000,000 bytes, average CPU below 1% of one core and p95 context latency under 300 ms. Short probes report measurements without certifying idle performance. The separate `MEMROVA_IDLE=1 sh tests/devices-linux.sh` run measures two clients and their TLS server including descendants. The service budget is 250,000,000 bytes for the server.
+
+On Linux with Node 24.22.3 the CLI re-executes the daemon before opening storage with `--max-semi-space-size=1 --optimize-for-size --no-opt --no-sparkplug`. This retains the same process ID, limits compiled code and preserves WebAssembly support for HTTP. Providing Node runtime flags or setting `NODE_OPTIONS` bypasses this choice. The change only applies to the foreground daemon. Benchmark any custom runtime configuration separately.
+
 Run the benchmark from the checkout root on Linux with the pinned Node version, a built CLI, Git and procfs available. Use a short `TMPDIR` on a local Linux filesystem so the daemon socket fits within the POSIX path limit.
 
 ```sh
