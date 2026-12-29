@@ -518,13 +518,14 @@ function App() {
                     sample,
                     scope,
                     view,
-                    view === 'inspector' ? branch.trim() || 'main' : '',
+                    view === 'inspector' || view === 'conversations' ? branch.trim() || 'main' : '',
                   ])}
                   {...{
                     t,
                     call,
                     scope,
                     branch: branch.trim() || 'main',
+                    setBranch,
                     view,
                     query,
                     setQuery,

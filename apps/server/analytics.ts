@@ -1,7 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { StorageHistoryPoint } from '../../packages/core/http.js'
+import { conversationPageRequest, type StorageHistoryPoint } from '../../packages/core/http.js'
 
-export function analytics(db: DatabaseSync, stream: string, storage: StorageHistoryPoint[] | null = null) {
+export function analytics(
+  db: DatabaseSync,
+  stream: string,
+  storage: StorageHistoryPoint[] | null = null,
+  sourceBranches = false,
+) {
   const totals = db
     .prepare(
       `SELECT count(*) messages, count(DISTINCT conversation_id) conversations,
@@ -20,10 +25,15 @@ export function analytics(db: DatabaseSync, stream: string, storage: StorageHist
       `WITH days AS (
     SELECT date(payload->>'occurred_at') day, count(*) messages, min(id) message_id
     FROM messages WHERE stream=? GROUP BY day HAVING day IS NOT NULL ORDER BY day DESC LIMIT 30
-  ) SELECT day, days.messages, message_id, conversation_id FROM days
+  ) SELECT day, days.messages, message_id, conversation_id,
+    CASE WHEN ? THEN messages.payload->>'branch' END AS source_branch FROM days
     JOIN messages ON messages.stream=? AND messages.id=days.message_id ORDER BY day DESC`,
     )
-    .all(stream, stream)
+    .all(stream, Number(sourceBranches), stream)
+    .map(({ source_branch, ...item }) => {
+      const branch = conversationPageRequest.shape.branch.safeParse(source_branch)
+      return branch.success ? { ...item, branch: branch.data } : item
+    })
   const context = db
     .prepare(
       `SELECT count(*) prepared, count(sent_at) sent, count(acknowledged_at) acknowledged,

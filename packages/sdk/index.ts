@@ -25,6 +25,9 @@ export interface PageOptions {
   limit?: number
   cursor?: string
 }
+export interface ConversationPageOptions extends PageOptions {
+  branch?: string
+}
 
 export class ApiError extends SyncError {
   override readonly name = 'ApiError'
@@ -250,19 +253,27 @@ export class Client {
   saveHandoff(stream: string, op: Extract<Operation, { type: 'handoff.save' }>) {
     return this.json(receiptSchema, '/v1/handoffs', { stream, ...op })
   }
-  listConversations(stream: string, options: PageOptions = {}) {
+  listConversations(stream: string, options: ConversationPageOptions = {}) {
     return this.json(http.conversationsResult, query('/v1/conversations', { stream, ...options }))
   }
-  listMessages(stream: string, conversation: string, options: PageOptions = {}) {
+  listMessages(stream: string, conversation: string, options: ConversationPageOptions = {}) {
     return this.json(
       http.messagesResult,
       query('/v1/conversations/' + encodeURIComponent(conversation) + '/messages', { stream, ...options }),
     )
   }
-  async *messages(stream: string, conversation: string, limit = 25) {
+  async *messages(
+    stream: string,
+    conversation: string,
+    options: number | Omit<ConversationPageOptions, 'cursor'> = 25,
+  ) {
+    const selection = typeof options === 'number' ? { limit: options } : options
     let cursor: string | null = null
     do {
-      const page = await this.listMessages(stream, conversation, { limit, cursor: cursor ?? undefined })
+      const page = await this.listMessages(stream, conversation, {
+        ...selection,
+        cursor: cursor ?? undefined,
+      })
       yield* page.items
       cursor = page.cursor
     } while (cursor)

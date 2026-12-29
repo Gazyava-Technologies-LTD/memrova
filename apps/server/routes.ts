@@ -6,8 +6,10 @@ import { storageHistory } from './storage-history.js'
 import { scheduleConsolidation } from './scheduled-consolidation.js'
 import { openapi } from '../../packages/core/openapi.js'
 import {
+  analyticsRequest,
   confirmDeletionRequest,
   contextRequest,
+  conversationPageRequest,
   deletionRequest,
   deviceIdParams,
   entityIdParams,
@@ -111,9 +113,9 @@ export function routes(
   }
   app.get('/v1/analytics', async (req) => {
     owner(req)
-    const { stream } = streamRequest.parse(req.query)
+    const { stream, source_branches } = analyticsRequest.parse(req.query)
     const db = database(stream)
-    return analytics(db, stream, await diskHistory.observe(db, clock()))
+    return analytics(db, stream, await diskHistory.observe(db, clock()), source_branches === '1')
   })
   app.get('/v1/openapi.json', async () => openapi())
   app.post('/v1/sync/push', async (req) => {
@@ -211,10 +213,16 @@ export function routes(
   })
   for (const route of ['/v1/conversations', '/v1/conversations/:id/messages', '/v1/memories/:id/versions']) {
     app.get(route, async (req) => {
-      const { stream, limit, cursor } = pageRequest.parse(req.query)
+      const versions = route.endsWith('/versions')
+      const { stream, limit, cursor, branch } = versions
+        ? { ...pageRequest.parse(req.query), branch: undefined }
+        : conversationPageRequest.parse(req.query)
       const db = database(stream)
       const id = entityIdParams.partial().parse(req.params).id
-      const queryKey = hash([route, stream, id])
+      const queryKey = hash(branch === undefined ? [route, stream, id] : [route, stream, id, branch])
+      const branchFilter =
+        branch === undefined ? '' : " AND (nullif(payload->>'branch','') IS NULL OR payload->>'branch'=?)"
+      const branchArgs = branch === undefined ? [] : [branch]
       let offset = 0
       if (cursor) {
         try {
@@ -228,16 +236,18 @@ export function routes(
       const rows = !id
         ? db
             .prepare(
-              'SELECT conversation_id,count(*) messages FROM messages WHERE stream=? GROUP BY conversation_id ORDER BY conversation_id LIMIT ? OFFSET ?',
+              `SELECT conversation_id,count(*) messages FROM messages WHERE stream=?${branchFilter}
+              GROUP BY conversation_id ORDER BY conversation_id LIMIT ? OFFSET ?`,
             )
-            .all(stream, limit + 1, offset)
+            .all(stream, ...branchArgs, limit + 1, offset)
         : db
             .prepare(
-              route.endsWith('/versions')
+              versions
                 ? "SELECT * FROM sync_revisions WHERE stream=? AND entity_id=? AND kind='memory' ORDER BY revision LIMIT ? OFFSET ?"
-                : 'SELECT * FROM messages WHERE stream=? AND conversation_id=? ORDER BY seq,id LIMIT ? OFFSET ?',
+                : `SELECT * FROM messages WHERE stream=? AND conversation_id=?${branchFilter}
+                ORDER BY seq,id LIMIT ? OFFSET ?`,
             )
-            .all(stream, id, limit + 1, offset)
+            .all(stream, id, ...branchArgs, limit + 1, offset)
       return {
         items: rows
           .slice(0, limit)

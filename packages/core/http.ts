@@ -61,6 +61,7 @@ export const pageRequest = streamRequest.extend({
   limit: z.coerce.number<number>().int().min(1).max(100).default(25),
   cursor: z.string().max(512).optional(),
 })
+export const conversationPageRequest = pageRequest.extend({ branch: contextInput.shape.branch.optional() })
 const paged = <T extends z.ZodType>(item: T) =>
   z.strictObject({ items: z.array(item), cursor: z.string().nullable() })
 const messageFields = {
@@ -170,6 +171,12 @@ export const deletionResult = streamRequest.extend({
 export const storageHistoryDays = 30
 const storageHistoryPoint = z.strictObject({ day: z.iso.date(), bytes: count.nullable() })
 export type StorageHistoryPoint = z.infer<typeof storageHistoryPoint>
+export const analyticsRequest = streamRequest.extend({
+  source_branches: z
+    .literal('1')
+    .optional()
+    .describe('Include the branch of each activity source when known'),
+})
 export const analyticsResult = z.strictObject({
   totals: z.strictObject({
     messages: count,
@@ -186,6 +193,7 @@ export const analyticsResult = z.strictObject({
       messages: count,
       message_id: z.string(),
       conversation_id: z.string(),
+      branch: contextInput.shape.branch.optional(),
     }),
   ),
   context: z.strictObject({
@@ -215,7 +223,10 @@ export const messageSource = z.strictObject({ message_id: idSchema, conversation
 const graphKind = memorySchema.shape.kind
 const graphRelation = memorySchema.shape.edges.unwrap().element.shape.relation
 const graphScope = messageScope.extend({ worktree: contextInput.shape.worktree })
-const graphCursor = z.string().regex(/^[A-Za-z0-9_-]+$/).max(512)
+const graphCursor = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .max(512)
 const graphEntity = z.strictObject({ entity_id: idSchema, revision: z.int().positive() })
 const graphNode = graphEntity.extend({
   kind: graphKind,

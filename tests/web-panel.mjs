@@ -45,6 +45,24 @@ function seedProject() {
       },
     })
     assert.equal(saved.outcome, 'applied')
+    const history = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?)')
+    history.run(stream, 'legacy-message', conversation_id, 2, 'Legacy message without metadata.', 'null')
+    history.run(
+      stream,
+      'other-branch-message',
+      conversation_id,
+      3,
+      'Message from the experimental branch.',
+      '{"branch":"experiment"}',
+    )
+    history.run(
+      stream,
+      'activity-branch-message',
+      'experiment-only',
+      1,
+      'Analytics source on the experimental branch.',
+      '{"branch":"experiment","occurred_at":"2026-01-05T00:00:00.000Z"}',
+    )
     const first = {
       kind: 'decision',
       status: 'observed',
@@ -683,6 +701,27 @@ try {
 
   const { message_id, conversation_id } = seedProject()
   await scopes.getByRole('button', { name: 'browser-fixture' }).click()
+  const workspace = page.getByRole('navigation', { name: 'Workspace', exact: true })
+  await workspace.getByRole('button', { name: 'Overview', exact: true }).click()
+  await page.getByRole('button', { name: 'Conversations 1', exact: true }).waitFor()
+  const branch = page.getByRole('textbox', { name: 'Branch', exact: true })
+  await branch.fill('experiment')
+  await page.getByRole('button', { name: 'Conversations 2', exact: true }).click()
+  await page.getByRole('button', { name: /experiment-only/ }).waitFor()
+  await branch.fill('main')
+  await page.getByRole('button', { name: /2 messages/ }).click()
+  await page.getByText('Legacy message without metadata.', { exact: true }).waitFor()
+  assert.equal(await page.getByText('Message from the experimental branch.', { exact: true }).count(), 0)
+  await branch.fill('experiment')
+  await page.getByRole('button', { name: /2 messages/ }).click()
+  await page.getByText('Message from the experimental branch.', { exact: true }).waitFor()
+  assert.equal(await page.getByText(/Use JSONL for the workspace export/).count(), 0)
+  await branch.fill('main')
+  await page.getByRole('button', { name: 'Analytics', exact: true }).click()
+  await page.getByRole('button', { name: 'Open source activity-branch-message', exact: true }).click()
+  await page.getByRole('article', { name: 'Message activity-branch-message' }).waitFor()
+  assert.equal(await branch.inputValue(), 'experiment')
+  await branch.fill('main')
   await page
     .getByRole('navigation', { name: 'Workspace', exact: true })
     .getByRole('button', { name: 'Search', exact: true })
@@ -759,7 +798,7 @@ try {
   await confirmation.getByLabel('Owner password').fill(password)
   await confirmation.getByRole('button', { name: 'Confirm export', exact: true }).click()
   await page.getByText('Context copied.', { exact: true }).waitFor()
-  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^# Memrova context\n/)
+  assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^# Memrova context\r?\n/)
   await page.getByLabel('Export format').selectOption('text')
   await page.getByRole('button', { name: 'Preview export', exact: true }).click()
   await draft.getByRole('button', { name: 'Download context' }).waitFor()

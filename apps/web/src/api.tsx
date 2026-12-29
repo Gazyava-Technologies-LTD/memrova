@@ -45,16 +45,7 @@ export type Message = {
   conversation_id: string
   seq: number
   redacted_text: string
-  payload:
-    | string
-    | {
-        role?: string
-        source?: string
-        model?: string
-        occurred_at?: string
-        title?: string
-        parent_id?: string
-      }
+  payload: unknown
 }
 export type Conversation = { conversation_id: string; messages: number }
 export type Device = {
@@ -93,9 +84,10 @@ export type GraphNeighborhood = {
   links: GraphLink[]
   cursor: string | null
 }
-export type GraphCitation = Required<Source> & Pick<GraphNode, 'entity_id' | 'revision'> & {
-  edge?: Pick<GraphLink, 'target' | 'relation'>
-}
+export type GraphCitation = Required<Source> &
+  Pick<GraphNode, 'entity_id' | 'revision'> & {
+    edge?: Pick<GraphLink, 'target' | 'relation'>
+  }
 export type Page<T> = { items: T[]; cursor: string | null }
 export type Capabilities = {
   protocol: string
@@ -113,7 +105,7 @@ export type Analytics = {
   }
   sources: { name: string | null; messages: number }[]
   models: Analytics['sources']
-  activity: (Source & { day: string; messages: number })[]
+  activity: (Source & { day: string; messages: number; branch?: string })[]
   context: { prepared: number; sent: number; acknowledged: number; estimated_tokens: number | null }
   usage: {
     provider_tokens: null
@@ -203,13 +195,25 @@ export function useLoad<T>(key: string, load: (signal: AbortSignal) => Promise<T
   return record.key === key ? record : { key }
 }
 
-export function metadata(message: Message) {
-  if (typeof message.payload !== 'string') return message.payload
-  try {
-    return JSON.parse(message.payload) as Exclude<Message['payload'], string>
-  } catch {
-    return {}
+const messageFields = ['role', 'source', 'model', 'occurred_at', 'title', 'parent_id', 'branch'] as const
+type MessageMetadata = Partial<Record<(typeof messageFields)[number], string>>
+
+export function metadata(message: Message): MessageMetadata {
+  let payload = message.payload
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload) as unknown
+    } catch {
+      return {}
+    }
   }
+  if (payload === null || typeof payload !== 'object') return {}
+  const fields: MessageMetadata = {}
+  for (const key of messageFields) {
+    const value = (payload as Record<string, unknown>)[key]
+    if (typeof value === 'string') fields[key] = value
+  }
+  return fields
 }
 
 export const statuses = [

@@ -78,6 +78,7 @@ type Props = {
   call: Requester
   scope: string
   branch: string
+  setBranch: (branch: string) => void
   view: View
   query: string
   setQuery: (query: string) => void
@@ -112,8 +113,9 @@ const loadSearch = (p: Props, signal: AbortSignal, query = '') =>
     undefined,
     signal,
   )
-function source(p: Props, item: Source) {
+function source(p: Props, item: Source, branch?: string) {
   if (!item.conversation_id) return
+  if (branch) p.setBranch(branch)
   p.navigate('conversations')
   p.setSelection({ kind: 'source', id: item.conversation_id, message: item.message_id, back: p.view })
 }
@@ -292,7 +294,11 @@ function Overview(p: Props) {
   )
   const recent = useLoad(key(p), (signal) => loadSearch(p, signal))
   const conversations = useLoad(key(p), (signal) =>
-    read<Page<Conversation>>(p, url('conversations', { stream: p.scope, limit: '100' }), signal),
+    read<Page<Conversation>>(
+      p,
+      url('conversations', { stream: p.scope, branch: p.branch, limit: '100' }),
+      signal,
+    ),
   )
   const devices = useLoad(key(p), (signal) => read<Device[]>(p, '/v1/devices', signal))
   return (
@@ -628,7 +634,11 @@ function ConversationList(p: Props) {
   const { t } = p
   const [cursor, setCursor] = useState('')
   const page = useLoad(key(p, cursor), (signal) =>
-    read<Page<Conversation>>(p, url('conversations', { stream: p.scope, ...(cursor && { cursor }) }), signal),
+    read<Page<Conversation>>(
+      p,
+      url('conversations', { stream: p.scope, branch: p.branch, ...(cursor && { cursor }) }),
+      signal,
+    ),
   )
   return (
     <Card title={t('Conversation history', 'История диалогов')}>
@@ -697,6 +707,7 @@ function Thread({
         p,
         url(`conversations/${encodeURIComponent(chosen.id)}/messages`, {
           stream: p.scope,
+          branch: p.branch,
           limit: '100',
           ...(next && { cursor: next }),
         }),
@@ -864,7 +875,11 @@ function GraphEvidence({ p, citation }: { p: Props; citation: GraphCitation }) {
   const article = useRef<HTMLElement>(null)
   const result = useLoad(key(p, JSON.stringify([citation, retry])), (signal) =>
     p.call<Message>(
-      '/v1/graph/evidence', 'POST', { stream: p.scope, branch: p.branch, ...citation }, undefined, signal,
+      '/v1/graph/evidence',
+      'POST',
+      { stream: p.scope, branch: p.branch, ...citation },
+      undefined,
+      signal,
     ),
   )
   useEffect(() => article.current?.focus({ preventScroll: true }), [result.data])
@@ -1359,7 +1374,9 @@ function Devices(p: Props) {
                       ? `${t('Revoked', 'Отозвано')} · ${date(item.revoked_at, t)}`
                       : t('Authorized · live status unknown', 'Доступ разрешён · текущий статус неизвестен')}
                   </small>
-                  {manage && !item.revoked_at && <DeviceSync id={item.id} call={p.call} t={t} online={p.online} />}
+                  {manage && !item.revoked_at && (
+                    <DeviceSync id={item.id} call={p.call} t={t} online={p.online} />
+                  )}
                 </div>
                 {manage && !item.revoked_at && (
                   <button className="button" onClick={() => setRevoke(item)}>
@@ -1476,7 +1493,11 @@ function ContextBuilder(p: Props) {
   const conversations = useLoad(key(p, conversationCursor), (signal) =>
     read<Page<Conversation>>(
       p,
-      url('conversations', { stream: p.scope, ...(conversationCursor && { cursor: conversationCursor }) }),
+      url('conversations', {
+        stream: p.scope,
+        branch: p.branch,
+        ...(conversationCursor && { cursor: conversationCursor }),
+      }),
       signal,
     ),
   )
@@ -1488,6 +1509,7 @@ function ContextBuilder(p: Props) {
         p,
         url(`conversations/${encodeURIComponent(conversation)}/messages`, {
           stream: p.scope,
+          branch: p.branch,
           ...(cursor && { cursor }),
         }),
         signal,
@@ -2091,7 +2113,7 @@ function Diagnostics(p: Props) {
 function AnalyticsView(p: Props) {
   const { t } = p
   const data = useLoad(JSON.stringify([p.scope, p.refresh]), (signal) =>
-    read<Analytics>(p, url('analytics', { stream: p.scope }), signal),
+    read<Analytics>(p, url('analytics', { stream: p.scope, source_branches: '1' }), signal),
   )
   const number = new Intl.NumberFormat(t('en', 'ru'))
   const day = new Intl.DateTimeFormat(t('en', 'ru'), { dateStyle: 'medium', timeZone: 'UTC' })
@@ -2164,7 +2186,7 @@ function AnalyticsView(p: Props) {
                           {t('Messages', 'Сообщения')} · {number.format(item.messages)}
                         </small>
                       </div>
-                      <Evidence p={p} list={[item]} />
+                      <Evidence p={p} list={[item]} open={(entry) => source(p, entry, item.branch)} />
                     </div>
                   ))}
                 </>

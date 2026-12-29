@@ -24,6 +24,7 @@ const messages: Message[] = [
     payload: {
       role: 'user',
       source: 'codex',
+      branch: 'main',
       model: 'gpt-5',
       occurred_at: '2026-12-24T11:24:00Z',
       title: 'Workspace export',
@@ -38,6 +39,7 @@ const messages: Message[] = [
     payload: {
       role: 'assistant',
       source: 'codex',
+      branch: 'main',
       model: 'gpt-5',
       occurred_at: '2026-12-24T11:27:00Z',
       parent_id: 'demo-original',
@@ -52,6 +54,7 @@ const messages: Message[] = [
     payload: {
       role: 'user',
       source: 'claude-code',
+      branch: 'main',
       model: 'Claude',
       occurred_at: '2026-12-25T10:00:00Z',
       title: 'Search fixtures',
@@ -126,7 +129,7 @@ const demoVersions: Version[] = [
   },
 ]
 
-function demoAnalytics(items: Message[]): Analytics {
+function demoAnalytics(items: Message[], sourceBranches: boolean): Analytics {
   function breakdown(field: 'model' | 'source') {
     const groups = new Map<string | null, number>()
     for (const item of items) {
@@ -137,11 +140,19 @@ function demoAnalytics(items: Message[]): Analytics {
   }
   const days = new Map<string, Analytics['activity'][number]>()
   for (const item of items) {
-    const day = metadata(item).occurred_at?.slice(0, 10)
+    const { occurred_at, branch } = metadata(item)
+    const day = occurred_at?.slice(0, 10)
     if (!day) continue
     const group = days.get(day)
     if (group) group.messages++
-    else days.set(day, { day, messages: 1, message_id: item.id, conversation_id: item.conversation_id })
+    else
+      days.set(day, {
+        day,
+        messages: 1,
+        message_id: item.id,
+        conversation_id: item.conversation_id,
+        ...(sourceBranches && branch && { branch }),
+      })
   }
   return {
     totals: {
@@ -237,6 +248,7 @@ function demoGraph(path: string, body: unknown, records: Memory[], messages: Mes
 export const demo: Requester = async <T,>(input: string, method = 'GET', body?: unknown): Promise<T> => {
   const url = new URL(input, location.origin)
   const path = url.pathname
+  const branch = url.searchParams.get('branch')
   const scope = body as { stream?: string; query?: string; budget?: number } | undefined
   const stream = scope?.stream ?? url.searchParams.get('stream')
   const scopedMessages =
@@ -245,6 +257,13 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
       : stream === 'project:signal'
         ? messages.slice(2)
         : messages
+  const history =
+    branch === null
+      ? scopedMessages
+      : scopedMessages.filter((message) => {
+          const reported = metadata(message).branch
+          return !reported || reported === branch
+        })
   const scopedRecords =
     stream === 'project:atlas'
       ? records.slice(0, 2)
@@ -292,7 +311,8 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
     ]
   else if (path === '/v1/capabilities')
     result = { protocol: '1', fts5: true, vectorVersion: null, features: ['search', 'context'] }
-  else if (path === '/v1/analytics') result = demoAnalytics(scopedMessages)
+  else if (path === '/v1/analytics')
+    result = demoAnalytics(scopedMessages, url.searchParams.get('source_branches') === '1')
   else if (path === '/v1/graph' || path.startsWith('/v1/graph/'))
     result = demoGraph(path, body, scopedRecords, scopedMessages)
   else if (path === '/v1/messages/resolve') {
@@ -324,15 +344,15 @@ export const demo: Requester = async <T,>(input: string, method = 'GET', body?: 
           ]
   else if (path === '/v1/conversations')
     result = {
-      items: [...new Set(scopedMessages.map((message) => message.conversation_id))].map((id) => ({
+      items: [...new Set(history.map((message) => message.conversation_id))].map((id) => ({
         conversation_id: id,
-        messages: scopedMessages.filter((message) => message.conversation_id === id).length,
+        messages: history.filter((message) => message.conversation_id === id).length,
       })),
       cursor: null,
     }
   else if (path.endsWith('/messages'))
     result = {
-      items: scopedMessages.filter((message) => message.conversation_id === path.split('/')[3]),
+      items: history.filter((message) => message.conversation_id === path.split('/')[3]),
       cursor: null,
     }
   else if (path.endsWith('/versions'))

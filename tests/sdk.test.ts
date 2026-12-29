@@ -6,6 +6,7 @@ import type { HTTPMethods } from 'fastify'
 import { expect, expectTypeOf, it } from 'vitest'
 import { setup } from '../apps/server/auth.js'
 import { start } from '../apps/server/index.js'
+import { connect, file } from '../packages/database/index.js'
 import { ApiError, Client, type HistoryMessage, type Operation, type Receipt } from '../packages/sdk/index.js'
 
 it('round trips the client contract over HTTP and preserves permission and state failures', async () => {
@@ -224,6 +225,94 @@ it('round trips the client contract over HTTP and preserves permission and state
     expect(tombstones.events.map(({ kind }) => kind)).toEqual(['deleted', 'deleted', 'deleted'])
     expect((await owner.revokeDevice(firstGrant.id)).id).toBe(firstGrant.id)
     await expect(writer.capabilities()).rejects.toMatchObject({ statusCode: 401 })
+  } finally {
+    await server?.app.close()
+    rmSync(home, { recursive: true, force: true })
+  }
+}, 15000)
+
+it('pages conversation history in the selected branch and continues unscoped legacy requests', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'memrova-sdk-branches-'))
+  const password = randomUUID()
+  let server: Awaited<ReturnType<typeof start>> | undefined
+  try {
+    await setup(home, password)
+    server = await start({ home }, '127.0.0.1', 0)
+    const owner = await new Client(server.url).login(password)
+    const project = 'branch-history'
+    const stream = `project:${project}`
+    await owner.createProject(project)
+    using db = connect(file(home, project)).db
+    const insert = db.prepare('INSERT INTO messages VALUES (?,?,?,?,?,?)')
+    insert.run(stream, 'main-message', 'mixed', 1, 'On main', '{"branch":"main"}')
+    insert.run(stream, 'topic-message', 'mixed', 2, 'On topic', '{"branch":"feature/topic"}')
+    insert.run(stream, 'legacy-message', 'mixed', 3, 'Shared history', 'null')
+    insert.run(
+      stream,
+      'topic-only-message',
+      'topic-only',
+      1,
+      'Topic only',
+      '{"branch":"feature/topic","occurred_at":"2026-01-03T00:00:00.000Z"}',
+    )
+
+    const unscoped = await owner.listConversations(stream, { limit: 1 })
+    expect(unscoped.items).toEqual([{ conversation_id: 'mixed', messages: 3 }])
+    expect((await owner.listConversations(stream, { cursor: unscoped.cursor! })).items).toEqual([
+      { conversation_id: 'topic-only', messages: 1 },
+    ])
+    expect((await owner.listConversations(stream, { branch: 'main' })).items).toEqual([
+      { conversation_id: 'mixed', messages: 2 },
+    ])
+    const topic = await owner.listConversations(stream, { branch: 'feature/topic', limit: 1 })
+    expect(topic.items).toEqual([{ conversation_id: 'mixed', messages: 2 }])
+    expect(
+      (await owner.listConversations(stream, { branch: 'feature/topic', cursor: topic.cursor! })).items,
+    ).toEqual([{ conversation_id: 'topic-only', messages: 1 }])
+    await expect(
+      owner.listConversations(stream, { branch: 'main', cursor: topic.cursor! }),
+    ).rejects.toMatchObject({ statusCode: 400, code: 'invalid_cursor' })
+
+    const page = await owner.listMessages(stream, 'mixed', { branch: 'feature/topic', limit: 1 })
+    expect(page.items.map(({ id }) => id)).toEqual(['topic-message'])
+    await expect(owner.listMessages(stream, 'mixed', { cursor: page.cursor! })).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'invalid_cursor',
+    })
+    expect((await owner.listMessages(stream, 'mixed', { branch: 'main' })).items).toMatchObject([
+      { id: 'main-message' },
+      { id: 'legacy-message', payload: null },
+    ])
+    expect((await Array.fromAsync(owner.messages(stream, 'mixed', 1))).map(({ id }) => id)).toEqual([
+      'main-message',
+      'topic-message',
+      'legacy-message',
+    ])
+    expect(
+      (await Array.fromAsync(owner.messages(stream, 'mixed', { branch: 'feature/topic', limit: 1 }))).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(['topic-message', 'legacy-message'])
+    expect((await owner.listMessages(stream, 'topic-only', { branch: 'main' })).items).toEqual([])
+    await expect(owner.listConversations(stream, { branch: '' })).rejects.toMatchObject({ statusCode: 400 })
+
+    const activity = {
+      day: '2026-01-03',
+      messages: 1,
+      message_id: 'topic-only-message',
+      conversation_id: 'topic-only',
+    }
+    expect((await owner.getAnalytics(stream)).activity).toEqual([activity])
+    const withBranches = await owner.request(`/v1/analytics?stream=${stream}&source_branches=1`)
+    expect(withBranches.activity).toEqual([{ ...activity, branch: 'feature/topic' }])
+
+    const spec = await owner.getOpenApi()
+    expect(spec.paths['/v1/conversations'].get?.parameters).toContainEqual(
+      expect.objectContaining({ name: 'branch', in: 'query', required: false }),
+    )
+    expect(spec.paths['/v1/conversations/{id}/messages'].get?.parameters).toContainEqual(
+      expect.objectContaining({ name: 'branch', in: 'query', required: false }),
+    )
   } finally {
     await server?.app.close()
     rmSync(home, { recursive: true, force: true })
