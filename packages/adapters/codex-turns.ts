@@ -91,8 +91,20 @@ export function codexTurns(
     }
     if (!state || state.session !== scope || p.error != null) return
     const matches = typeof p.turn_id === 'string' && hash(p.turn_id) === state.turn
+    // The pinned CLI may prepend a developer tool inventory without a turn
+    // ID. It contributes no evidence and is only valid before turn_context.
+    const inventory =
+      state.phase === 'context' &&
+      line.type === 'response_item' &&
+      p.type === 'additional_tools' &&
+      p.role === 'developer' &&
+      typeof p.id === 'string' &&
+      !!p.id &&
+      Array.isArray(p.tools) &&
+      p.internal_chat_message_metadata_passthrough === undefined
     if (
       (line.type === 'response_item' &&
+        !inventory &&
         hash(record(p.internal_chat_message_metadata_passthrough).turn_id) !== state.turn) ||
       (p.turn_id != null && !matches) ||
       (p.root_turn_id != null && hash(p.root_turn_id) !== state.turn) ||
@@ -100,6 +112,7 @@ export function codexTurns(
     )
       return
     if (
+      inventory ||
       line.type === 'world_state' ||
       line.type === 'token_usage_record' ||
       event === 'token_count' ||

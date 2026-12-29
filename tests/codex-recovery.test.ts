@@ -240,6 +240,27 @@ it('rolls back both primary messages and tracking state if the recovery queue wr
   expect(f.flush().queued).toBe(1)
 })
 
+it.each(['prefix', 'late', 'foreign', 'user'] as const)(
+  'allows only the native developer tool inventory before the turn context (%s)',
+  (kind) => {
+    const f = fixture()
+    const inventory = f.line('response_item', {
+      type: 'additional_tools',
+      role: kind === 'user' ? 'user' : 'developer',
+      id: 'list',
+      tools: [{ name: 'PRIVATE_TOOL_INVENTORY' }],
+      ...(kind === 'foreign' ? { internal_chat_message_metadata_passthrough: { turn_id: 'other' } } : {}),
+    })
+    const at = kind === 'late' ? f.userItem : f.start
+    writeFileSync(f.path, f.body.replace(at, at + inventory))
+    expect(f.collect().added).toBe(2)
+    expect(f.flush().queued).toBe(kind === 'prefix' ? 1 : 0)
+    expect(JSON.stringify(f.db().prepare('SELECT * FROM messages').all())).not.toContain(
+      'PRIVATE_TOOL_INVENTORY',
+    )
+  },
+)
+
 it.each([
   'ok',
   'wrong-call',
