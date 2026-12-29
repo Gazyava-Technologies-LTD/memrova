@@ -1,5 +1,19 @@
 # Request a device sync
 
+## Reconnect a revoked device
+
+Stop that client's foreground daemon. Keep the existing device home and use the exact same server URL. With the old Secret Service entry available, request a new pairing code from the owner panel, then run
+
+```sh
+memrova setup --home "$DEVICE_HOME" --url "$SERVER_URL" --name laptop --replace-revoked
+```
+
+Enter the one-time code at the hidden prompt. The CLI serializes setup in this home. It requires the previous grant to receive HTTP 401 before claiming a new code. A working grant, another URL, a missing keychain entry or an unreachable server stops the operation. The CLI verifies that it can read the new credential before replacing `device.json`. The client cache and outbox stay on disk. Restart the daemon and check the queue, bindings and conflicts. The server sees a new device ID. Review any older pending edits and policies tied to the previous device.
+
+After a failure between redemption and local activation, review the new grant in Devices and revoke it if unused. The old OS keychain entry may remain until removed through your keychain manager. With no access to the old keychain, protect the old cache and enroll a fresh home. A fresh home does not recover unsent changes.
+
+## Request reconciliation
+
 Open **Devices** in the owner panel. **Request sync** asks the selected daemon to reconcile its active bound project. The panel checks progress every 2.5 seconds while the request is pending. **Check request** loads the latest result after navigating away or returning to the panel. This action cannot select a new folder, change collection permissions, unpause a watcher or start a stopped service.
 
 The server keeps one request per device. A pending request survives a server restart and is reused for five minutes. A disconnected daemon can pick it up after reconnecting during that period. After expiry the owner must request another run. Revocation prevents further delivery. Restoring a server backup invalidates the old grants and removes their pending requests.

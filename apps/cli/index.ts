@@ -52,6 +52,7 @@ async function main() {
       'sources-sha256': str,
       'harness-version': str,
       'startup-hook': { type: 'boolean' },
+      'replace-revoked': { type: 'boolean' },
       'context-model': str,
       path: str,
       profile: str,
@@ -92,7 +93,7 @@ async function main() {
         'server start --consolidate-project ID [--home DIR]',
         'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
         'admin backup start|status [--url URL]',
-        'setup [--url URL] [--name NAME]',
+        'setup [--url URL] [--name NAME] [--replace-revoked]',
         'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
         'autostart plan|apply|verify|uninstall --home DIR --project ID --root DIR --path UNIT [--source TYPE --profile NAME --profile-path DIR]',
         'daemon --project ID --root DIR --sources FILE [--local] [--paused|--private] | collectors --root DIR [--local]',
@@ -459,10 +460,23 @@ async function main() {
     const { ticket } = await owner.createLoginLink(value)
     return { url: client.url + '/#login=' + ticket, expires_seconds: 60 }
   }
-  if (cmd === 'setup')
-    return (await import('../daemon/device.js')).pair(home, new Client(url), v.name ?? hostname(), () =>
-      hidden(ru ? 'Одноразовый код' : 'One-time code'),
-    )
+  if (cmd === 'setup') {
+    const release = (await import('../../packages/backup/lock.js')).acquireWriter(home)
+    try {
+      return await (
+        await import('../daemon/device.js')
+      ).pair(
+        home,
+        new Client(url),
+        v.name ?? hostname(),
+        () => hidden(ru ? 'Одноразовый код' : 'One-time code'),
+        undefined,
+        v['replace-revoked'],
+      )
+    } finally {
+      release()
+    }
+  }
   if (cmd === 'devices' || cmd === 'projects' || (cmd === 'server' && action === 'pair')) {
     const owner = await new Client(url).login(await password())
     if (cmd === 'server') return owner.issuePairing()

@@ -1,8 +1,9 @@
 import { join } from 'node:path'
-import { readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, renameSync, unlinkSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { directory } from '../../packages/database/index.js'
-import { Client } from '../../packages/sdk/index.js'
+import { ApiError, Client } from '../../packages/sdk/index.js'
 
 type Keychain = { getPassword(): Promise<string | null>; setPassword(s: string): Promise<void> }
 async function keychain(url: string, id: string): Promise<Keychain> {
@@ -27,13 +28,20 @@ export async function pair(
   name: string,
   code: () => Promise<string>,
   store = keychain,
+  replaceRevoked = false,
 ) {
   directory(home)
   const prior = deviceConfig(home)
+  if (replaceRevoked && !prior) throw new RangeError('No previous pairing to replace')
   if (prior) {
     if (prior.url !== client.url) throw new RangeError('Device is already paired to another server')
-    await (await device(home, store)).capabilities()
-    return { ...prior, created: false }
+    try {
+      await (await device(home, store)).capabilities()
+      if (replaceRevoked) throw new RangeError('Previous pairing is still active')
+      return { ...prior, created: false }
+    } catch (error) {
+      if (!replaceRevoked || !(error instanceof ApiError) || error.statusCode !== 401) throw error
+    }
   }
   // Fail before redeeming a code if the OS store cannot be read.
   await (await store(client.url, 'probe')).getPassword()
@@ -42,6 +50,18 @@ export async function pair(
   await entry.setPassword(token)
   if ((await entry.getPassword()) !== token) throw new Error('Keychain verification failed')
   const settings = { id, url: client.url }
-  writeFileSync(join(home, 'device.json'), JSON.stringify(settings), { flag: 'wx', mode: 0o600 })
+  const path = join(home, 'device.json')
+  const target = prior ? join(home, '.device-' + randomUUID()) : path
+  writeFileSync(target, JSON.stringify(settings), { flag: 'wx', mode: 0o600, flush: true })
+  if (prior) {
+    try {
+      const current = deviceConfig(home)
+      if (current?.id !== prior.id || current.url !== prior.url) throw new Error('Pairing changed')
+      renameSync(target, path)
+    } catch (error) {
+      unlinkSync(target)
+      throw error
+    }
+  }
   return { ...settings, created: true }
 }

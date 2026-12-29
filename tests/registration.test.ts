@@ -29,7 +29,12 @@ const json = async (path: string) => JSON.parse(await readFile(path, 'utf8'))
 
 test('plans without writes and applies, repeats, and uninstalls only managed settings', async () => {
   const plan = await register('plan', options())
-  expect(plan.changes.map((change) => change.status)).toEqual(['add', 'add', 'add'])
+  const hookSupported = process.platform !== 'win32'
+  expect(plan.changes.map((change) => change.status)).toEqual([
+    'add',
+    hookSupported ? 'add' : 'unsupported',
+    'add',
+  ])
   expect(await readdir(base)).toEqual(['workspace'])
   await mkdir(profilePath)
   const config = join(profilePath, '.claude.json')
@@ -50,7 +55,9 @@ test('plans without writes and applies, repeats, and uninstalls only managed set
     '--home',
     options().home,
   ])
-  expect((await json(settings)).hooks.SessionStart[1].hooks[0].command).toContain("agent'\"'\"'s CLI.js")
+  const groups = (await json(settings)).hooks.SessionStart
+  if (hookSupported) expect(groups[1].hooks[0].command).toContain("agent'\"'\"'s CLI.js")
+  else expect(groups).toEqual([foreignGroup])
   expect(await register('apply', options())).toMatchObject({ changed: false, registered: true })
   expect(await json(join(applied.backup, '.claude.json'))).toEqual({
     hints: { one: true },
@@ -83,6 +90,15 @@ test('leaves conflicts and manually edited owned configuration untouched', async
   await rm(config)
   await register('apply', options())
   const settings = join(profilePath, 'settings.json')
+  if (process.platform === 'win32') {
+    await expect(readFile(settings)).rejects.toMatchObject({ code: 'ENOENT' })
+    const changed = await json(config)
+    changed.projects[root].mcpServers.memrova.command = 'manually changed'
+    await writeFile(config, JSON.stringify(changed))
+    await expect(register('uninstall', options())).rejects.toThrow('Owned MCP entry was edited')
+    expect(await json(config)).toEqual(changed)
+    return
+  }
   const changed = await json(settings)
   changed.hooks.SessionStart[0].hooks[0].command = 'manually changed'
   await writeFile(settings, JSON.stringify(changed))

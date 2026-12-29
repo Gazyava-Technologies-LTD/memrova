@@ -29,7 +29,9 @@ def indexed(path, device):
 
 def await_indexing(paths, url, password):
     endpoint = urlsplit(url)
-    assert endpoint.scheme == 'http' and endpoint.hostname == '127.0.0.1' and endpoint.port
+    # The normal device fixture configures SSL_CERT_FILE for its loopback
+    # certificate. Only the optional latency fixture uses plain HTTP.
+    assert endpoint.scheme in ('http', 'https') and endpoint.hostname == '127.0.0.1' and endpoint.port
     opener = build_opener(ProxyHandler({}))
 
     def api(route, body=None, token=None):

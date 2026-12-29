@@ -1,5 +1,5 @@
 import { it, expect, afterEach } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -76,6 +76,49 @@ it('pairs two devices over HTTP, negotiates protocol, expires codes and closes r
     expect(await (await device(dir, vault)).capabilities()).toMatchObject({ protocol: '1' })
     now += 900000
     await expect(admin.request('/v1/devices')).rejects.toMatchObject({ statusCode: 401 })
+  } finally {
+    await app.close()
+  }
+}, 15000)
+
+it('re-pairs a revoked device explicitly without replacing a working grant or its offline data', async () => {
+  await setup(home, password)
+  const { url, app } = await start({ home }, '127.0.0.1', 0)
+  try {
+    const client = new Client(url)
+    const owner = await client.login(password)
+    const dir = join(home, 'restored-device')
+    const store = new Map<string, string>()
+    const vault = async (_url: string, key: string) => ({
+      getPassword: async () => store.get(key) ?? null,
+      setPassword: async (s: string) => {
+        store.set(key, s)
+      },
+    })
+    let codes = 0
+    const issue = async () => {
+      codes++
+      return (await owner.issuePairing()).code
+    }
+    const prior = await pair(dir, client, 'B', issue, vault)
+    const settings = join(dir, 'device.json')
+    const previous = readFileSync(settings)
+    const data = join(dir, 'cache.db')
+    writeFileSync(data, 'offline data')
+    await expect(pair(dir, client, 'B', issue, vault, true)).rejects.toThrow('still active')
+    await owner.revokeDevice(prior.id)
+    await expect(pair(dir, client, 'B', issue, vault)).rejects.toMatchObject({ statusCode: 401 })
+    await expect(pair(dir, new Client('http://127.0.0.1:1'), 'B', issue, vault, true)).rejects.toThrow(
+      'another server',
+    )
+    expect(codes).toBe(1)
+    await expect(pair(dir, client, 'B', async () => 'invalid', vault, true)).rejects.toThrow()
+    expect(readFileSync(settings)).toEqual(previous)
+    const next = await pair(dir, client, 'B', issue, vault, true)
+    expect(next.id).not.toBe(prior.id)
+    expect(await (await device(dir, vault)).capabilities()).toMatchObject({ protocol: '1' })
+    expect(readFileSync(data, 'utf8')).toBe('offline data')
+    expect(readFileSync(settings, 'utf8')).not.toContain(store.get(next.id))
   } finally {
     await app.close()
   }
