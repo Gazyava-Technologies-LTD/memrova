@@ -282,6 +282,38 @@ it('rebuilds the canonical claim and purges dependent history after source remov
   }
 })
 
+it('preserves a rebuilt fact when a deleted dependency appears earlier in the restore journal', () => {
+  const [server, copy] = [database(), database()]
+  for (const db of [server, copy]) {
+    source(db, a)
+    source(db, b)
+    expect(applyOwner(db, stream, create('dependent', a, { body: 'A related decision' })).outcome).toBe(
+      'applied',
+    )
+    const linked = create('retained', a, {
+      edges: [{ relation: 'depends_on', target: 'dependent', evidence: a }],
+    })
+    expect(applyOwner(db, stream, linked).outcome).toBe('applied')
+    expect(
+      applyOwner(db, stream, {
+        ...create('retained', a, { evidence: [{ message_id: a }, { message_id: b }] }),
+        type: 'memory.update',
+        base_rev: 1,
+      }).outcome,
+    ).toBe('applied')
+  }
+
+  expect(deleteEntity(server, stream, a)).toMatchObject({
+    entity_ids: ['dependent', a],
+    rebuilt: ['retained'],
+  })
+  const journal = deletionJournal(server, stream)
+  expect(journal.ids).toEqual(['dependent', a])
+  reconcileRestore(copy, stream, journal)
+  expect(getMemory(copy, stream, 'retained', { branch })?.payload.evidence).toEqual([{ message_id: b }])
+  expect(deletionJournal(copy, stream)).toEqual(journal)
+})
+
 it('cascades canonical deletion to archived IDs and suppresses active copies on a pre-merge snapshot', async () => {
   const [server, copy, client] = [database(), database(), database()]
   oldDuplicates(server)

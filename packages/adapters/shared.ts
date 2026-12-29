@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { ledgerSql } from './ledger.js'
 import { openCodePrivate } from './opencode-policy.js'
 import { allowed, redact, type Policy } from './privacy.js'
-import { historySchema, slug, type HistoryMessage } from './schema.js'
+import { historySchema, reconcileHistoryMessage, slug, type HistoryMessage } from './schema.js'
 
 export type Accept = (message: HistoryMessage) => boolean | void
 export interface ImportOptions extends Policy {
@@ -32,6 +32,8 @@ export function hash(...values: unknown[]): string {
   return createHash('sha256').update(JSON.stringify(values)).digest('hex')
 }
 
+const projections = new WeakSet<DatabaseSync>()
+
 export function prepareCache(db: DatabaseSync, options: ImportOptions) {
   if (!slug.safeParse(options.profile).success || !options.project || !options.root) {
     throw new Error('Provide an explicit profile name, project and local root')
@@ -54,6 +56,11 @@ export function prepareCache(db: DatabaseSync, options: ImportOptions) {
       seq INTEGER NOT NULL, skip_partial INTEGER NOT NULL, context_pos INTEGER NOT NULL
     ) STRICT;
   `)
+  if (
+    !projections.has(db) &&
+    db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='messages'").get()
+  )
+    projections.add(db)
 }
 
 export function atomic(db: DatabaseSync, work: () => void) {
@@ -178,12 +185,31 @@ export function ingest(
   if (!result.from || result.from > value.occurred_at) result.from = value.occurred_at
   if (!result.to || result.to < value.occurred_at) result.to = value.occurred_at
   const digest = hash(value.role, value.redacted_text)
+  const projected = projections.has(db)
+  const observation = projected
+    ? 'v2:' + hash(digest, value.kind, value.branch, value.model, value.title, value.parent_id)
+    : digest
   const known = sql.all`SELECT digest, origin FROM import_seen WHERE project=${options.project} AND id=${id}`
-  const same = known.some((prev) => prev.digest === digest)
-  if (!same && accept(value) === false) return finish('excluded')
-  if (!same || !known.some((prev) => prev.origin === row.origin && prev.digest === digest))
-    sql.run`INSERT INTO import_seen VALUES (${options.project}, ${id}, ${digest}, ${row.origin})
+  const origin = known.find((prev) => prev.origin === row.origin)
+  const projection = projected
+    ? sql.get`SELECT payload FROM messages WHERE stream=${'project:' + options.project} AND id=${id}`
+    : undefined
+  const current: HistoryMessage | undefined = projection && JSON.parse(String(projection.payload))
+  const next = current ? reconcileHistoryMessage(current, value) : value
+  if (current && next === current && current.redacted_text !== value.redacted_text) return finish('excluded')
+  // Keep the last observation per origin so an unchanged conflict variant does
+  // not keep entering the outbox after the server returns the canonical value.
+  const observed = origin?.digest === observation
+  const matchesContent = (entry: (typeof known)[number]) =>
+    entry.digest === digest || entry.digest === observation
+  const sameWhenUnprojected = origin ? matchesContent(origin) : known.some(matchesContent)
+  const same = observed || (current ? next === current : sameWhenUnprojected)
+  if (!same && accept(next) === false) return finish('excluded')
+  // Existing content digests remain valid for unchanged rows. On a real change
+  // also record the metadata needed to distinguish a later, stable replay.
+  if (!observed && !(same && origin?.digest === digest))
+    sql.run`INSERT INTO import_seen VALUES (${options.project}, ${id}, ${observation}, ${row.origin})
       ON CONFLICT(project,id,origin) DO UPDATE SET digest=excluded.digest WHERE digest<>excluded.digest`
-  finish(same ? 'known' : known.length ? 'updated' : 'added')
+  finish(same ? 'known' : current || known.length ? 'updated' : 'added')
   return id
 }

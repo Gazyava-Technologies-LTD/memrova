@@ -108,53 +108,70 @@ export function pull(db: DatabaseSync, input: unknown) {
   })
 }
 
-export function previewDeletion(db: DatabaseSync, stream: string, id: string): string[] {
-  checked(streamSchema, stream)
-  checked(idSchema, id)
-  if (blocked(db, stream, id)) return []
-  // Include all affected entities, even if a clean revision can be rebuilt.
+function affectedEntities(db: DatabaseSync, stream: string, roots: ReadonlySet<string>) {
   const refs = db.prepare(
     'SELECT entity_id FROM sync_sources WHERE stream=? AND source_id=? ORDER BY entity_id',
   )
-  const ids = new Set([id])
+  const ids = new Set([...roots].filter((id) => !blocked(db, stream, id)))
   for (const source of ids) {
     for (const row of refs.all(stream, source)) ids.add(String(row.entity_id))
   }
-  return [...ids].reverse()
+  return ids
+}
+
+export function previewDeletion(db: DatabaseSync, stream: string, id: string): string[] {
+  checked(streamSchema, stream)
+  checked(idSchema, id)
+  // Include all affected entities, even if a clean revision can be rebuilt.
+  return [...affectedEntities(db, stream, new Set([id]))].reverse()
+}
+
+function applyDeletions(db: DatabaseSync, stream: string, roots: ReadonlySet<string>) {
+  const affected = affectedEntities(db, stream, roots)
+  const dependents = [...affected].reverse().filter((id) => !roots.has(id))
+  const rebuilt = dependents.flatMap((id) => {
+    const fact = survivingFact(db, stream, id, roots)
+    return fact ? [fact] : []
+  })
+  const retained = new Set(rebuilt.map((r) => r.entity_id))
+  const entity_ids = [
+    ...dependents.filter((id) => !retained.has(id)),
+    ...[...roots].filter((id) => affected.has(id)),
+  ]
+  for (const entity_id of entity_ids) {
+    materialize(db, stream, {
+      kind: 'deleted',
+      entity_id,
+      server_seq: sequence(db, stream),
+      deleted_at: new Date().toISOString(),
+    })
+  }
+  // A revision can quote deleted material even in a reason. Purge the complete history.
+  for (const fact of rebuilt) {
+    for (const table of ['sync_heads', 'sync_revisions', 'sync_conflicts', 'sync_sources'])
+      db.prepare('DELETE FROM ' + table + ' WHERE stream=? AND entity_id=?').run(stream, fact.entity_id)
+    materialize(db, stream, { ...fact, server_seq: sequence(db, stream) })
+  }
+  return { stream, deleted: entity_ids.length, entity_ids, rebuilt: [...retained] }
+}
+
+function resetEpoch(db: DatabaseSync, stream: string) {
+  const epoch = randomUUID()
+  db.prepare(
+    `INSERT INTO sync_streams(stream,epoch,cursor_key) VALUES(?,?,randomblob(32))
+    ON CONFLICT(stream) DO UPDATE SET epoch=excluded.epoch,cursor_key=excluded.cursor_key`,
+  ).run(stream, epoch)
+  return epoch
 }
 
 export function deleteEntity(db: DatabaseSync, stream: string, id: string, ownerId = 'owner') {
+  checked(streamSchema, stream)
+  checked(idSchema, id)
   checked(idSchema, ownerId)
   return atomic(db, () => {
-    const affected = previewDeletion(db, stream, id)
-    const rebuilt = affected.flatMap((entity) => {
-      const fact = survivingFact(db, stream, entity, id)
-      return fact ? [fact] : []
-    })
-    const retained = new Set(rebuilt.map((r) => r.entity_id))
-    const entity_ids = affected.filter((entity) => !retained.has(entity))
-    for (const entity_id of entity_ids) {
-      materialize(db, stream, {
-        kind: 'deleted',
-        entity_id,
-        server_seq: sequence(db, stream),
-        deleted_at: new Date().toISOString(),
-      })
-    }
-    if (rebuilt.length) {
-      // A revision can quote deleted material even in a reason. Purge the
-      // complete history, then force lagging clients to rebuild the projection.
-      for (const fact of rebuilt) {
-        for (const table of ['sync_heads', 'sync_revisions', 'sync_conflicts', 'sync_sources'])
-          db.prepare('DELETE FROM ' + table + ' WHERE stream=? AND entity_id=?').run(stream, fact.entity_id)
-        materialize(db, stream, { ...fact, server_seq: sequence(db, stream) })
-      }
-      db.prepare('UPDATE sync_streams SET epoch=?,cursor_key=randomblob(32) WHERE stream=?').run(
-        randomUUID(),
-        stream,
-      )
-    }
-    return { stream, deleted: entity_ids.length, entity_ids, rebuilt: [...retained] }
+    const result = applyDeletions(db, stream, new Set([id]))
+    if (result.rebuilt.length) resetEpoch(db, stream)
+    return result
   })
 }
 
@@ -174,12 +191,9 @@ export function reconcileRestore(db: DatabaseSync, stream: string, trustedJourna
   return atomic(db, () => {
     const ids = new Set(parsed.data.ids)
     if (deletionJournal(db, stream).ids.some((id) => !ids.has(id))) throw new SyncError(409, 'stale_journal')
-    for (const id of ids) deleteEntity(db, stream, id)
-    const epoch = randomUUID()
-    db.prepare(
-      `INSERT INTO sync_streams(stream,epoch,cursor_key) VALUES(?,?,randomblob(32))
-      ON CONFLICT(stream) DO UPDATE SET epoch=excluded.epoch,cursor_key=excluded.cursor_key`,
-    ).run(stream, epoch)
-    return epoch
+    // Rebuild from evidence that survives the whole journal. Replaying a
+    // dependent's tombstone alone can erase a fact before its source is handled.
+    applyDeletions(db, stream, ids)
+    return resetEpoch(db, stream)
   })
 }

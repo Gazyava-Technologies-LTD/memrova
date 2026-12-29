@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { DatabaseSync } from 'node:sqlite'
 import { Socket } from 'node:net'
 import { importLegacy, scanLog, type HistoryMessage, type LogOptions } from '../packages/adapters/index.js'
-import { enqueueMessage, initializeCache } from '../packages/sync/index.js'
-import { searchMessages } from '../packages/database/messages.js'
+import { enqueueMessage, initializeCache, pull, push, sync, syncSchema } from '../packages/sync/index.js'
+import { messageSchema, searchMessages } from '../packages/database/messages.js'
+import { sink } from '../apps/daemon/cache.js'
 
 let root: string, db: DatabaseSync, log: LogOptions
 const stream = 'project:example'
@@ -61,6 +63,61 @@ it('allows no network activity for local collection and keeps secrets out of FTS
   expect(network).not.toHaveBeenCalled()
   expect(http).not.toHaveBeenCalled()
 })
+
+it.each([false, true])(
+  'stores corrected native metadata without a text change (Local Only %s)',
+  async (local) => {
+    const store = sink(db, stream, local)
+    const original = { ...JSON.parse(input('one', 'Metadatafixture')), gitBranch: 'main' }
+    writeFileSync(log.path, JSON.stringify(original) + '\n')
+    expect(scanLog(db, log, store).added).toBe(1)
+    writeFileSync(log.path, JSON.stringify({ ...original, gitBranch: 'feature' }) + '\n')
+    expect(scanLog(db, { ...log, rescan: true }, store).updated).toBe(1)
+    expect(scanLog(db, { ...log, rescan: true }, store)).toMatchObject({ known: 1, updated: 0 })
+    expect(searchMessages(db, 'Metadatafixture', 5, stream, 'main')).toHaveLength(0)
+    expect(searchMessages(db, 'Metadatafixture', 5, stream, 'feature')).toHaveLength(1)
+    if (!local) {
+      const server = new DatabaseSync(':memory:')
+      try {
+        server.exec(messageSchema + syncSchema)
+        const link = {
+          pull: async (query: Parameters<typeof pull>[1]) => pull(server, query),
+          push: async (body: Parameters<typeof push>[2]) => push(server, 'device-a', body),
+        }
+        expect(await sync(db, stream, link)).toMatchObject({ applied: 2, conflicts: 0 })
+        expect(searchMessages(server, 'Metadatafixture', 5, stream, 'main')).toHaveLength(0)
+        expect(searchMessages(server, 'Metadatafixture', 5, stream, 'feature')).toHaveLength(1)
+        const current: HistoryMessage = JSON.parse(
+          String(server.prepare('SELECT payload FROM messages').get()!.payload),
+        )
+        const stale = {
+          type: 'message.put',
+          op_id: randomUUID(),
+          entity_id: current.id,
+          base_rev: null,
+          payload: { ...current, origin_type: 'export', branch: 'main', redacted_text: 'Oldfixture' },
+        }
+        const { epoch, barrier } = pull(server, { stream })
+        expect(
+          push(server, 'device-b', { stream, epoch, barrier, operations: [stale] }).results,
+        ).toMatchObject([{ outcome: 'duplicate', revision: 2 }])
+        expect(searchMessages(server, 'Metadatafixture', 5, stream, 'feature')).toHaveLength(1)
+        expect(searchMessages(server, 'Oldfixture', 5, stream)).toHaveLength(0)
+
+        const conflict = { ...original, gitBranch: 'feature', message: { content: 'Conflictfixture' } }
+        writeFileSync(log.path, JSON.stringify(conflict) + '\n')
+        expect(scanLog(db, { ...log, rescan: true }, store).updated).toBe(1)
+        expect(
+          await sync(db, stream, { ...link, push: async (body) => push(server, 'device-b', body) }),
+        ).toMatchObject({ applied: 0, conflicts: 1 })
+        expect(scanLog(db, { ...log, rescan: true }, store)).toMatchObject({ known: 1, updated: 0 })
+        expect(db.prepare('SELECT 1 FROM outbox').all()).toHaveLength(0)
+      } finally {
+        server.close()
+      }
+    }
+  },
+)
 
 it('survives a real cache insertion failure, retries on restart and respects a deletion barrier', () => {
   writeFileSync(log.path, input('a', 'checkpoint'))

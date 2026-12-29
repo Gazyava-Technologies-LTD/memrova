@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import type { HistoryMessage } from '../adapters/schema.js'
+import { reconcileHistoryMessage, type HistoryMessage } from '../adapters/schema.js'
 import { messageSchema } from '../database/messages.js'
 import { cacheSchema, syncSchema } from './schema.js'
 import {
@@ -52,10 +52,10 @@ export function enqueue(db: DatabaseSync, stream: string, operation: unknown): b
 export function enqueueMessage(db: DatabaseSync, stream: string, message: HistoryMessage): boolean {
   return atomic(db, () => {
     if (blocked(db, stream, message.id)) return false
-    const existing = db
-      .prepare('SELECT redacted_text FROM messages WHERE stream=? AND id=?')
-      .get(stream, message.id)
-    if (existing?.redacted_text === message.redacted_text) return true
+    const row = db.prepare('SELECT payload FROM messages WHERE stream=? AND id=?').get(stream, message.id)
+    const existing: HistoryMessage | undefined = row && JSON.parse(String(row.payload))
+    const next = existing ? reconcileHistoryMessage(existing, message) : message
+    if (next === existing) return true
     // Chain corrections captured before the first upload. If the server has a
     // different ancestor or author it preserves the variant as a conflict.
     const queued = db
@@ -71,7 +71,7 @@ export function enqueueMessage(db: DatabaseSync, stream: string, message: Histor
       entity_id: message.id,
       op_id: randomUUID(),
       base_rev: base ?? head(db, stream, message.id)?.revision ?? null,
-      payload: message,
+      payload: next,
     })
   })
 }

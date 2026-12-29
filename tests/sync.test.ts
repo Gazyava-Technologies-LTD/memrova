@@ -329,6 +329,33 @@ test('T06: one incompatible queued operation cannot block valid work', async () 
   expect(history(server).map((row) => row.entity_id)).toEqual([hash(2)])
 })
 
+test('T07: applies a tombstone before sending valid work even with an incompatible outbox', async () => {
+  const server = database(':memory:', true),
+    a = database()
+  enqueueMessage(a, stream, message())
+  await sync(a, stream, link(server))
+  enqueue(a, stream, memory(null))
+  const insert = a.prepare('INSERT INTO outbox(stream,op_id,entity_id,operation) VALUES(?,?,?,?)')
+  insert.run(stream, 'broken', 'broken', '{')
+  insert.run(stream, 'legacy', 'legacy', JSON.stringify({ type: 'legacy.unknown' }))
+  insert.run(
+    stream,
+    'legacy-derived',
+    'legacy-derived',
+    JSON.stringify({ ...memory(null), type: 'legacy.memory', op_id: 'legacy-derived' }),
+  )
+  enqueueMessage(a, stream, message(2))
+  deleteEntity(server, stream, hash(1))
+
+  expect(await sync(a, stream, link(server))).toEqual({ applied: 1, pending: 0, rejected: 2, conflicts: 0 })
+  expect(fts(a).map((row) => row.id)).toEqual([hash(2)])
+  expect(history(a)).toEqual(history(server))
+  expect(a.prepare('SELECT op_id,error_code FROM outbox ORDER BY op_id').all()).toEqual([
+    { op_id: 'broken', error_code: 'invalid_sync_data' },
+    { op_id: 'legacy', error_code: 'invalid_sync_data' },
+  ])
+})
+
 test('T09: a disputed archive identity is not evidence until the owner resolves it', () => {
   const server = database(':memory:', true)
   const source = messageOp()
@@ -354,4 +381,60 @@ test('T02: an original and its local correction are independent archive revision
   expect(await sync(a, stream, link(server))).toMatchObject({ applied: 2, conflicts: 0 })
   expect(fts(server).map((r) => r.redacted_text)).toEqual(['Corrected JSONL'])
   expect(history(a)).toHaveLength(2)
+})
+
+test('T06: delivers consecutive offline corrections as separate resolvable message variants', async () => {
+  const server = database(':memory:', true),
+    a = database(),
+    b = database()
+  const original = message()
+  expect(enqueueMessage(a, stream, original)).toBe(true)
+  await sync(a, stream, link(server))
+
+  const corrections = ['First offline JSONL correction', 'Second offline JSONL correction']
+  for (const redacted_text of [original.redacted_text, ...corrections]) {
+    expect(enqueueMessage(b, stream, { ...original, redacted_text })).toBe(true)
+  }
+  const transport = link(server, 'device-b')
+  await expect(
+    sync(b, stream, {
+      ...transport,
+      push: async (batch) => {
+        await transport.push(batch)
+        throw new Error('lost acknowledgement')
+      },
+    }),
+  ).rejects.toThrow('lost acknowledgement')
+  expect(await sync(b, stream, transport)).toEqual({ applied: 0, pending: 0, rejected: 0, conflicts: 2 })
+
+  const revisions = pull(server, { stream }).events.filter((event) => event.kind === 'message')
+  expect(revisions.map((revision) => revision.payload.redacted_text)).toEqual([
+    original.redacted_text,
+    ...corrections,
+  ])
+  expect(history(b)).toEqual(history(server))
+
+  const [canonical, first, second] = revisions
+  const proposal = (base_rev: number) => ({
+    ...messageOp(),
+    base_rev,
+    payload: { ...original, redacted_text: 'A separate proposal' },
+  })
+  expect(applyDevice(server, stream, proposal(first.revision), 'device-a').code).toBe('invalid_base')
+  expect(applyDevice(server, stream, proposal(second.revision + 1), 'device-b').code).toBe('invalid_base')
+
+  let base = canonical.revision
+  for (const variant of [first, second]) {
+    expect(variant.conflict_id).not.toBeNull()
+    const receipt = resolve(server, stream, variant.conflict_id!, {
+      op_id: randomUUID(),
+      base_rev: base,
+      payload: variant.payload,
+    })
+    expect(receipt.outcome).toBe('applied')
+    base = receipt.revision!
+  }
+  expect(applyDevice(server, stream, proposal(second.revision), 'device-b').code).toBe('invalid_base')
+  expect(await sync(b, stream, transport)).toMatchObject({ pending: 0, rejected: 0, conflicts: 0 })
+  expect(fts(b).map((row) => row.redacted_text)).toEqual([corrections[1]])
 })

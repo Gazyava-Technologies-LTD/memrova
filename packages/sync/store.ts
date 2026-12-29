@@ -1,7 +1,9 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { HistoryMessage } from '../adapters/schema.js'
-import { evidenceIds, type Handoff, type Memory } from '../memory/schema.js'
-import { type Event, type Revision, type Operation, SyncError } from './protocol.js'
+import { evidenceIds, handoffSchema, memorySchema, type Handoff, type Memory } from '../memory/schema.js'
+import { type Event, type Revision, SyncError } from './protocol.js'
+
+const derivedPayload = memorySchema.or(handoffSchema)
 
 export function atomic<T>(db: DatabaseSync, run: () => T): T {
   // A collector can include enqueue() in its own checkpoint transaction.
@@ -73,12 +75,15 @@ export function materialize(db: DatabaseSync, stream: string, event: Event, clie
       db.prepare('DELETE FROM outbox WHERE stream=? AND entity_id=?').run(stream, id)
       // A local, never-sent derived operation has no server tombstone of its own.
       const remove = db.prepare('DELETE FROM outbox WHERE stream=? AND op_id=?')
-      const pending = db.prepare(
-        "SELECT operation FROM outbox WHERE stream=? AND json_extract(operation,'$.type') != 'message.put'",
+      const derived = db.prepare(
+        `SELECT op_id,operation FROM outbox WHERE stream=?
+        AND CASE WHEN json_valid(operation) THEN json_extract(operation,'$.type') IS NOT 'message.put' END`,
       )
-      for (const row of pending.all(stream)) {
-        const op: Operation = JSON.parse(String(row.operation))
-        if (references(op.payload).includes(id)) remove.run(stream, op.op_id)
+      for (const row of derived.all(stream)) {
+        // A legacy operation can still carry a recognizable dependent payload.
+        const { payload } = JSON.parse(String(row.operation)) ?? {}
+        const parsed = derivedPayload.safeParse(payload)
+        if (parsed.success && references(parsed.data).includes(id)) remove.run(stream, row.op_id)
       }
     }
     return

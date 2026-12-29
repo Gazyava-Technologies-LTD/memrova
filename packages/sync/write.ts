@@ -2,6 +2,7 @@ import { consolidate, isConsolidatedArchive, type Fact } from './consolidate.js'
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
+import { reconcileHistoryMessage, sameHistoryIdentity } from '../adapters/schema.js'
 import { resolutionSchema } from '../core/http.js'
 import { evidenceIds, isRecursive, type Memory } from '../memory/schema.js'
 import {
@@ -27,7 +28,7 @@ export function sequence(db: DatabaseSync, stream: string): number {
   return Number(row!.sequence)
 }
 
-// Only merge disjoint fields from the actual common ancestor. A variant is never an ancestor.
+// Merge disjoint fields only from a shared canonical revision.
 function merge(base: Revision, current: Revision, op: Operation): Operation | undefined {
   const before = new Map(Object.entries(base.payload))
   const now = new Map(Object.entries(current.payload))
@@ -151,25 +152,17 @@ function attempt(
   if (current && !resolved) {
     const previous = current.payload
     if (op.type === 'message.put' && 'redacted_text' in previous) {
-      // A later snapshot may add metadata but must not silently reassign an archive identity.
-      const m = op.payload
-      if (
-        m.conversation_id !== previous.conversation_id ||
-        m.source !== previous.source ||
-        m.native_key !== previous.native_key ||
-        m.native_id !== previous.native_id ||
-        m.profile !== previous.profile ||
-        m.role !== previous.role
-      )
-        return reject('identity_mismatch')
+      if (!sameHistoryIdentity(previous, op.payload)) return reject('identity_mismatch')
+      const payload = reconcileHistoryMessage(previous, op.payload)
       if (!owner && author !== current.author) conflict = true
-      if (previous.redacted_text === m.redacted_text)
+      if (payload === previous)
         return {
           op_id,
           outcome: 'duplicate',
           revision: current.revision,
           server_seq: current.server_seq,
         }
+      change = { ...op, payload }
     }
     if (isDeepStrictEqual(previous, op.payload))
       return {
@@ -188,12 +181,17 @@ function attempt(
       conflict = true
     if (base_rev === null) conflict = true
     else if (current.revision !== base_rev) {
+      // A device can continue its open message variant without replacing the canonical revision.
       const row = db
         .prepare(
-          `SELECT * FROM sync_revisions WHERE stream=? AND entity_id=?
-        AND revision=? AND conflict_id IS NULL`,
+          `SELECT r.* FROM sync_revisions r
+        LEFT JOIN sync_conflicts c USING(stream,conflict_id)
+        WHERE r.stream=? AND r.entity_id=? AND r.revision=?
+        AND (r.conflict_id IS NULL OR (
+          r.kind='message' AND r.author=? AND c.variant_rev=r.revision AND c.resolved_rev IS NULL
+        ))`,
         )
-        .get(stream, id, base_rev)
+        .get(stream, id, base_rev, kind === 'message' ? author : null)
       if (!row) return reject('invalid_base')
       const combined = kind === 'message' ? undefined : merge(parseRow(row), current, op)
       if (combined && !policyError(db, stream, combined, owner)) change = combined

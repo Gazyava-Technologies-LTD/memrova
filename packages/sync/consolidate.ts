@@ -115,14 +115,14 @@ export function survivingFact(
   db: DatabaseSync,
   stream: string,
   entity: string,
-  removed: string,
+  removed: ReadonlySet<string>,
 ): Fact | undefined {
   const row = head(db, stream, entity)
   if (row?.kind !== 'memory' || !simple(row.payload) || !consistent(db, stream, entity)) return
   const p = row.payload
-  if (!p.evidence.some((e) => e.message_id === removed) || isRecursive(db, stream, p.body)) return
+  if (!p.evidence.some((e) => removed.has(e.message_id)) || isRecursive(db, stream, p.body)) return
   const evidence = p.evidence.filter(({ message_id: id }) => {
-    if (id === removed || !consistent(db, stream, id)) return false
+    if (removed.has(id) || !consistent(db, stream, id)) return false
     const proof = head(db, stream, id)
     return (
       proof?.kind === 'message' &&
