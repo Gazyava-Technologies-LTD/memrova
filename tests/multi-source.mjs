@@ -94,6 +94,7 @@ async function withDaemon(exercise, extra = [], collect = true) {
   child.stderr.setEncoding('utf8').on('data', (text) => {
     stderr += text
   })
+  let failure
   try {
     const state = await until('multi-source daemon', () => {
       assert.equal(child.exitCode, null, stderr)
@@ -105,13 +106,21 @@ async function withDaemon(exercise, extra = [], collect = true) {
     assert.equal(state.collecting, collect)
     assert.ok(existsSync(socket))
     await exercise()
+  } catch (error) {
+    failure = error
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
     const [exitCode, signal] = await ended
-    assert.equal(signal, null, stderr)
-    assert.equal(exitCode, 0, stderr)
-    assert.ok(!existsSync(socket))
+    try {
+      assert.equal(signal, null, stderr)
+      assert.equal(exitCode, 0, stderr)
+      assert.ok(!existsSync(socket))
+    } catch (cleanup) {
+      if (failure) throw new AggregateError([failure, cleanup], 'Collection and shutdown both failed')
+      throw cleanup
+    }
   }
+  if (failure) throw failure
 }
 
 function readCache(read) {

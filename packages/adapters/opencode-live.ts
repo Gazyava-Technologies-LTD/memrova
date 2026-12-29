@@ -123,13 +123,15 @@ function baseline(
 }
 
 function stamp(path: string) {
+  let liveWal = false
   const stats = [path, path + '-wal', path + '-shm', path + '-journal'].map((name, i) => {
     const stat = lstatSync(name, { bigint: true, throwIfNoEntry: false })
     if (!stat && i > 0) return ''
     if (!stat?.isFile() || realpathSync(name) !== name) throw Error('Choose a regular OpenCode database')
+    if (i === 1) liveWal = stat.size > 0n
     return i === 2 ? '' : fileStamp(stat)
   })
-  return stats.join(':')
+  return { files: stats.join(':'), liveWal }
 }
 
 function inRoot(root: string, directory: string) {
@@ -417,6 +419,31 @@ export function watchOpenCode(
   let stopped = false
   let refresh = 0
   let verified: { stamp: string; scopes: SessionScope[] } | undefined
+  let observer: { files: string; db: DatabaseSync; version: () => number } | undefined
+  // A WAL's final write can precede publication of the commit. Compare
+  // data_version on the same connection between polls. No read transaction
+  // or cursor stays active while waiting for the next poll.
+  function closeObserver() {
+    observer?.db.close()
+    observer = undefined
+  }
+  function sourceVersion() {
+    const { files, liveWal } = stamp(options.path)
+    if (!liveWal || files !== observer?.files) closeObserver()
+    if (!liveWal) return files
+    if (!observer) {
+      const source = new DatabaseSync(options.path, { readOnly: true, timeout: 0 })
+      try {
+        source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
+        const read = source.prepare('PRAGMA data_version')
+        observer = { files, db: source, version: () => Number(read.get()!.data_version) }
+      } catch (error) {
+        source.close()
+        throw error
+      }
+    }
+    return files + ':' + observer.version()
+  }
   let futureAt = Infinity
   let recentSince: number | undefined
   let active: ReturnType<typeof batches> | undefined
@@ -424,6 +451,7 @@ export function watchOpenCode(
   let requested = false
   function fail(error: unknown, added = 0, updated = 0) {
     active?.return()
+    closeObserver()
     active = undefined
     requested = false
     last = undefined
@@ -465,7 +493,7 @@ export function watchOpenCode(
     try {
       const permit = initial
       initial = undefined
-      const current = stamp(options.path)
+      const current = sourceVersion()
       const now = Date.now()
       const reconcile = needsReconciliation(current, now)
       if (current === last && !reconcile) return
@@ -542,6 +570,7 @@ export function watchOpenCode(
     clearImmediate(next)
     watcher?.close()
     active?.return()
+    closeObserver()
     active = undefined
   }
 }

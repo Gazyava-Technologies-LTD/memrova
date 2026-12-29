@@ -19,6 +19,7 @@ import { cache, sink } from '../apps/daemon/cache.js'
 import { searchMessages } from '../packages/database/messages.js'
 import { importExport } from '../packages/adapters/exports.js'
 import { scanOpenCode, watchOpenCode } from '../packages/adapters/opencode-live.js'
+import * as stamps from '../packages/adapters/file-stamp.js'
 import { hash, type Accept } from '../packages/adapters/shared.js'
 
 const clean: (() => void)[] = []
@@ -291,6 +292,29 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       expect(
         f.db().prepare('SELECT seq FROM messages WHERE redacted_text=?').get('LatestActivity')?.seq,
       ).toBe(modern ? 22 : 21)
+    })
+
+    it('observes WAL commits published after the last file stamp was seen', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      vi.setSystemTime(start)
+      const f = fixture(true)
+      // The writer can finish flushing frames before updating the WAL index.
+      // Neither the database nor WAL metadata must change at publication time.
+      const frozen = vi.spyOn(stamps, 'fileStamp').mockReturnValue('already-observed')
+      clean.push(() => frozen.mockRestore())
+      const reports: unknown[] = []
+      const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
+      clean.push(stop)
+      f.add(1, 'CommittedAfterFlush')
+      vi.advanceTimersByTime(500)
+      expect(f.rows()).toEqual(['CommittedAfterFlush'])
+      f.raw.exec("INSERT INTO migration VALUES('99999999999999_drift',1)")
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ blocked: 1 })
+      f.raw.exec("DELETE FROM migration WHERE id='99999999999999_drift'")
+      vi.advanceTimersByTime(500)
+      expect(reports.at(-1)).toMatchObject({ blocked: 0 })
+      expect(f.rows()).toEqual(['CommittedAfterFlush'])
     })
 
     it('does not replay a verified unchanged snapshot every minute', () => {
