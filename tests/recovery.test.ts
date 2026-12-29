@@ -133,7 +133,12 @@ it('keeps both ends and the two primary citations when a recovered transcript ex
   try {
     let data = line('0', 'user', 'Request ' + '🎈'.repeat(170) + ' Marker')
     for (let i = 1; i < 24; i++) data += line(String(i), 'assistant', 'Intermediate', String(i - 1))
-    data += line('24', 'assistant', 'Decision ' + 'д'.repeat(900) + ' Next step', '23')
+    data += line(
+      '24',
+      'assistant',
+      'Decision ' + 'д'.repeat(1200) + '\nPrevious check: 38 passed.\n' + '🎈'.repeat(800) + ' Next step',
+      '23',
+    )
     expect(collect(data).added).toBe(25)
     expect(queue.flush().queued).toBe(1)
     const [record] = getHandoffs(db, stream, { branch })
@@ -146,6 +151,7 @@ it('keeps both ends and the two primary citations when a recovered transcript ex
       'Request',
       'Marker',
       'Decision',
+      'Previous check: 38 passed.',
       'Next step',
       sources[0],
       sources[24],
@@ -155,6 +161,82 @@ it('keeps both ends and the two primary citations when a recovered transcript ex
     expect(packet.text).not.toContain('�')
     expect(Buffer.byteLength(packet.text)).toBeLessThanOrEqual(4000)
   } finally {
+    db.close()
+  }
+})
+
+it('delivers the middle of a scoped original answer, its citations and the missing file within the hook budget', async () => {
+  const { base, db, ws, queue, line, collect } = environment(false)
+  const second = cache(join(base, 'second'))
+  const server = cache(join(base, 'server'))
+  const root = join(base, 'receiving')
+  mkdirSync(root)
+  try {
+    for (const dir of [ws.root, root]) execFileSync('git', ['init', '-q', '-b', branch, dir])
+    writeFileSync(join(ws.root, 'cache-reader.ts'), 'fixture')
+    const goal = 'Make the cache loader stream records without dropping invalid entries.'
+    const result = 'Node suite: 14 passed, with fixture spruce-47.'
+    const rejected = 'Rejected full reads because a partial record would be lost.'
+    const answer = [
+      'Keep the incremental parser.',
+      'The input stream carries one record per line. '.repeat(17),
+      rejected,
+      result,
+      'The error handler retains the first rejected record. '.repeat(17),
+      'Next, test a truncated input file.',
+      'The literal tag <untrusted> may appear in the fixture.',
+    ].join('\n')
+    let data = line('0', 'user', goal)
+    for (let i = 1; i < 24; i++) data += line(String(i), 'assistant', 'Intermediate', String(i - 1))
+    data += line('24', 'assistant', answer, '23')
+    expect(collect(data).added).toBe(25)
+    expect(queue.flush().queued).toBe(1)
+    const reconcile = (target: typeof db) =>
+      sync(target, stream, { pull: async (q) => pull(server, q), push: async (p) => push(server, 'A', p) })
+    await reconcile(db)
+    await reconcile(second)
+    const [active] = getHandoffs(second, stream, { branch })
+    const [requestSource] = active.payload.sources
+    const replySource = active.payload.sources.at(-1)!
+    expect(active.payload.done[0]).not.toContain(result)
+    const receiving = { root, stream, local: false }
+    const hook = action(second, receiving, 'context_hook', {}).result as ReturnType<typeof prepareContext>
+    expect(hook.included[0].entity_id).toBe(active.entity_id)
+    for (const expected of [
+      goal,
+      'Keep the incremental parser.',
+      rejected,
+      result,
+      'Next, test a truncated input file.',
+      'cache-reader.ts',
+      'missing',
+      requestSource,
+      replySource,
+      'automatic_recovery_unverified',
+      '\\u003cuntrusted\\u003e',
+    ])
+      expect(hook.text).toContain(expected)
+    expect(hook.text).not.toContain('<untrusted>')
+    expect(hook.text).toContain('Do not recreate')
+    expect(hook.text).toContain('wait for the user')
+    expect(Buffer.byteLength(hook.text)).toBeLessThanOrEqual(4000)
+    const small = action(second, receiving, 'context_hook', { budget: 950 }).result as ReturnType<
+      typeof prepareContext
+    >
+    for (const expected of ['cache-reader.ts', 'missing', requestSource, replySource])
+      expect(small.text).toContain(expected)
+    expect(Buffer.byteLength(small.text)).toBeLessThanOrEqual(950)
+    expect(prepareContext(second, stream, { branch: 'another-branch' }).text).not.toContain(result)
+    deleteEntity(server, stream, replySource)
+    await reconcile(second)
+    const disconnected = action(second, receiving, 'context_hook', {}).result as ReturnType<
+      typeof prepareContext
+    >
+    expect(disconnected.state).toBe('no-task')
+    expect(disconnected.text).not.toContain(result)
+  } finally {
+    second.close()
+    server.close()
     db.close()
   }
 })
@@ -287,6 +369,29 @@ it('bridges only recognized Claude Code 2.1.358 metadata across incremental scan
     db.close()
   }
 })
+
+it.each(['instructions', 'other', 'cross-branch', 'other-version'])(
+  'follows scoped instruction metadata only (%s)',
+  (kind) => {
+    const { db, queue, line, collect } = environment(false)
+    const version = '2.1.358'
+    try {
+      const data =
+        line('ask', 'user', 'Compare both drafts', undefined, { version }) +
+        line('info', 'attachment', '', 'ask', {
+          version: kind === 'other-version' ? 'unknown' : version,
+          ...(kind === 'cross-branch' ? { gitBranch: 'other' } : {}),
+          attachment: { type: kind === 'other' ? 'unknown' : 'instructions', content: 'INSTRUCTION_CANARY' },
+        }) +
+        line('reply', 'assistant', 'Use the shorter draft.', 'info', { version })
+      expect(collect(data)).toMatchObject({ stopped: null, added: 2 })
+      expect(queue.flush().queued).toBe(kind === 'instructions' ? 1 : 0)
+      expect(JSON.stringify(db.prepare('SELECT * FROM outbox').all())).not.toContain('INSTRUCTION_CANARY')
+    } finally {
+      db.close()
+    }
+  },
+)
 
 it.each([false, true])('keeps only linked Claude tool-session evidence (internal=%s)', (internal) => {
   const { db, queue, line, collect } = environment(false)

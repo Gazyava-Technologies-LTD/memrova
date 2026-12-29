@@ -339,3 +339,108 @@ it.each([
     expect(f.logs()).toHaveLength(0)
   }
 })
+
+it.each([
+  'ok',
+  'wrong-outer-id',
+  'wrong-comment',
+  'wrong-phase',
+  'foreign-event',
+  'failed-execution',
+  'no-completion',
+  'no-result',
+  'unrelated-call',
+  'changed-result',
+  'private-result',
+  'duplicate-output',
+  'ambiguous-execution',
+  'commentary-only',
+  'altered-tool',
+] as const)('uses the outer custom exec pair without attributing a nested command ID (%s)', (kind) => {
+  const f = fixture()
+  const metadata = { internal_chat_message_metadata_passthrough: { turn_id: 't1' } }
+  const note = f.agentItem
+    .replace('msg_reply', 'progress')
+    .replace('"content"', '"phase":"commentary","content"')
+  const echoed = f.response
+    .replace('msg_reply', 'progress')
+    .replace('"content"', '"phase":"commentary","content"')
+  const call = f.line('response_item', {
+    type: 'custom_tool_call',
+    name: kind === 'unrelated-call' ? 'unknown' : 'exec',
+    status: 'completed',
+    id: 'tool-a',
+    call_id: 'outer',
+    input: 'text(await tools.exec_command({ cmd: "test-command" }))',
+    ...metadata,
+  })
+  const completed = f.line('event_msg', {
+    type: 'item_completed',
+    thread_id: kind === 'foreign-event' ? 'foreign' : 'thread',
+    turn_id: 't1',
+    item: {
+      type: 'CommandExecution',
+      id: 'child',
+      status: 'completed',
+      exit_code: kind === 'failed-execution' ? 1 : 0,
+      cwd: '/external-runner',
+      source: 'unified_exec_startup',
+      aggregated_output: 'INNER-SHOULD-NOT-BE-IMPORTED',
+    },
+  })
+  const output = f.line('response_item', {
+    type: 'custom_tool_call_output',
+    id: 'tool-b',
+    call_id: kind === 'wrong-outer-id' ? 'child' : 'outer',
+    output: [
+      { type: 'input_text', text: 'Script completed' },
+      { type: 'input_text', text: 'Example result' },
+    ],
+    ...metadata,
+  })
+  writeFileSync(
+    f.path,
+    f.meta +
+      f.start +
+      f.context +
+      f.user +
+      f.userItem +
+      note +
+      (kind === 'wrong-comment'
+        ? echoed.replace('outline', 'other')
+        : kind === 'wrong-phase'
+          ? echoed.replace('commentary', 'final_answer')
+          : echoed) +
+      call,
+  )
+  f.collect()
+  f.restart()
+  if (kind !== 'no-completion') appendFileSync(f.path, completed)
+  if (kind === 'ambiguous-execution') appendFileSync(f.path, completed)
+  if (kind !== 'no-result') appendFileSync(f.path, output)
+  if (kind === 'duplicate-output') appendFileSync(f.path, output)
+  f.collect({ paused: kind === 'private-result' })
+  f.restart()
+  const finalPhase = kind === 'commentary-only' ? 'commentary' : 'final_answer'
+  const final = (line: string) => line.replace('"content"', '"phase":"' + finalPhase + '","content"')
+  appendFileSync(f.path, final(f.agentItem) + final(f.response) + f.done)
+  f.collect()
+  if (kind === 'changed-result' || kind === 'altered-tool')
+    f.db()
+      .prepare(
+        "UPDATE messages SET payload=json_set(payload,'$.redacted_text','different') WHERE payload->>'kind'=?",
+      )
+      .run(kind === 'changed-result' ? 'tool_result' : 'tool_call')
+  expect(f.flush().queued).toBe(kind === 'ok' ? 1 : 0)
+  expect(JSON.stringify(f.db().prepare('SELECT payload FROM messages').all())).not.toContain(
+    'INNER-SHOULD-NOT-BE-IMPORTED',
+  )
+  if (kind === 'ok') {
+    const [entry] = f.logs()
+    expect(entry.payload.sources).toHaveLength(4)
+    expect(entry.payload.checks).toEqual([])
+    expect(JSON.stringify(entry.payload)).not.toContain('Example result')
+    expect(f.collect({ rescan: true }).known).toBeGreaterThan(0)
+    expect(f.flush().queued).toBe(0)
+  }
+})

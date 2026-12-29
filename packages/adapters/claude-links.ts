@@ -13,6 +13,7 @@ const metadata = new Set([
   'prompt_snapshot',
   'deferred_tools_delta',
   'mcp_instructions_delta',
+  'instructions',
   'credential_org',
   'remote_session_change',
   'deferred_tools_record',

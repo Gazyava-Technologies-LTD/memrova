@@ -15,8 +15,11 @@ type Dict = Record<string, unknown>
 type Progress = Partial<CodexTurn> & {
   session: string
   turn: string
-  phase: 'context' | 'question' | 'userItem' | 'agentItem' | 'command' | 'output' | 'reply' | 'complete'
+  phase: 'context' | 'question' | 'userItem' | 'agentItem' | 'command' | 'output' | 'custom' | 'customOutput' | 'reply' | 'complete'
   agentId?: string
+  agentPhase?: 'commentary' | 'final_answer'
+  commentary?: string[]
+  nestedIds?: string[]
   callIds: string[]
 }
 
@@ -156,12 +159,23 @@ export function codexTurns(
       if (
         state.phase === 'reply' &&
         row.role === 'assistant' &&
+        state.agentPhase === p.phase &&
         p.status === 'completed' &&
         hash(p.id) === state.agentId &&
         singleText(p.content, 'output_text') === row.text &&
         state.replyHash === contentHash(row.text)
-      )
+      ) {
+        if (state.agentPhase === 'commentary') {
+          // A progress update can never be the terminal answer. Match it
+          // exactly but keep its text out of the recovery record.
+          return {
+            ...state, phase: 'agentItem',
+            commentary: [...(state.commentary ?? []), state.agentId!],
+            agentId: undefined, agentPhase: undefined, replyHash: undefined,
+          }
+        }
         return { ...state, phase: 'complete', reply: accepted }
+      }
     }
     // Keep only source identifiers and redacted content digests. Never turn
     // a recorded exit code into an independently verified check.
@@ -169,6 +183,8 @@ export function codexTurns(
       line.type === 'response_item' &&
       accepted &&
       row &&
+      !row.skip &&
+      row.cwd === session.cwd &&
       typeof p.call_id === 'string' &&
       p.call_id &&
       typeof p.id === 'string' &&
@@ -178,15 +194,21 @@ export function codexTurns(
       const commands = [...(state.commands ?? []), { id: accepted, digest: hash(redact(row.text)) }]
       if (
         state.phase === 'agentItem' &&
-        p.type === 'function_call' &&
-        p.name === 'exec_command' &&
+        ((p.type === 'function_call' && p.name === 'exec_command') ||
+          (p.type === 'custom_tool_call' && p.name === 'exec' && typeof p.input === 'string' && p.input.trim())) &&
         p.status === 'completed' &&
         state.callIds.length < 8 &&
+        !state.nestedIds?.includes(call) &&
         !state.callIds.includes(call)
       ) {
-        return { ...state, commands, phase: 'command', callIds: [...state.callIds, call] }
+        return { ...state, commands, phase: p.type === 'custom_tool_call' ? 'custom' : 'command', callIds: [...state.callIds, call] }
       }
-      if (state.phase === 'output' && p.type === 'function_call_output' && state.callIds.at(-1) === call)
+      if (state.callIds.at(-1) === call && (
+        (state.phase === 'output' && p.type === 'function_call_output') ||
+        (state.phase === 'customOutput' && p.type === 'custom_tool_call_output' &&
+          Array.isArray(p.output) && p.output.length > 0 &&
+          p.output.every((part) => record(part).type === 'input_text' && typeof record(part).text === 'string'))
+      ))
         return { ...state, commands, phase: 'agentItem' }
     }
     if (event === 'item_completed' && matches && p.thread_id === session.id) {
@@ -206,9 +228,20 @@ export function codexTurns(
         item.exit_code === 0
       )
         return { ...state, phase: 'output' }
+      // Code mode reports an inner shell event under its own ID. Require
+      // the known successful event shape in the same thread and turn as a
+      // guard. Only the matching outer call and output can supply citations.
+      if (state.phase === 'custom' && item.type === 'CommandExecution' &&
+        item.source === 'unified_exec_startup' && item.status === 'completed' && item.exit_code === 0 &&
+        !state.callIds.includes(hash(item.id)) && !state.nestedIds?.includes(hash(item.id))) {
+        return { ...state, phase: 'customOutput', nestedIds: [...(state.nestedIds ?? []), hash(item.id)] }
+      }
       if (state.phase === 'agentItem' && item.type === 'AgentMessage') {
+        if (item.phase !== undefined && item.phase !== 'commentary' && item.phase !== 'final_answer') return
+        if (state.commentary?.includes(hash(item.id)) ||
+            (item.phase === 'commentary' && (state.commentary?.length ?? 0) >= 8)) return
         const replyHash = contentHash(singleText(item.content, 'Text'))
-        if (replyHash) return { ...state, phase: 'reply', agentId: hash(item.id), replyHash }
+        if (replyHash) return { ...state, phase: 'reply', agentId: hash(item.id), agentPhase: item.phase, replyHash }
       }
     }
     if (
