@@ -2,6 +2,9 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Run `pnpm demo` for a local panel with sample data. Follow the [English](README.md) or [Russian](README.ru.md) setup guide. Check repository links, commands and the blank credential template with `pnpm check:public`.
+- Connect a [dedicated Telegram bot](docs/telegram-relay.md) through a Linux relay and private socket. Check counts, initiate backups and request device sync without exposing the panel.
+
 - Recover additional Claude Code metadata chains and bounded Codex CLI tool sequences. Ask for the original missing file before editing. [Bidirectional acceptance evidence](docs/acceptance-recheck.md).
 - Reduce collector idle work and memory. Reconcile OpenCode commits that arrive after the final WAL notification. Create cache tables in a transaction and repair interrupted setup.
 - Rank exact identifiers and paths. Measure [61 bilingual search queries](docs/retrieval-quality.md) against labelled sources.

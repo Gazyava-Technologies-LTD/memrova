@@ -1,6 +1,6 @@
 # Watch multiple profiles with one daemon
 
-Run the [five-source benchmark](multi-source-scale.md) to check startup, indexing under contention and repeated idle scans. The [measured idle CPU and memory](validation-2026-12-29.md) exceed the target for that workload.
+Run the [five-source benchmark](multi-source-scale.md) to check startup, indexing under contention and repeated idle scans. The [600-second rerun](acceptance-recheck.md#t17-measurements) met the mean CPU and memory targets on Linux x64. Peak memory and the limits of the hardware test are reported separately.
 
 Use `--sources` to watch several approved profiles under the same Memrova home, project and canonical working directory. One daemon serves the local socket, maintains separate source cursors and shares the selected project's search index. Paired mode binds each named profile to that project and sends accepted messages through the same outbox. Local Only writes to a separate cache with no sync.
 

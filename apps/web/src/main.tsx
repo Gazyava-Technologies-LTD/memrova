@@ -154,9 +154,11 @@ export function Layer({ title, close, children }: { title: string; close: () => 
   )
 }
 
+const standaloneDemo = import.meta.env.MODE === 'demo'
+
 function App() {
   const [token, setToken] = useState('')
-  const [sample, setSample] = useState(false)
+  const [sample, setSample] = useState(standaloneDemo)
   const [view, setView] = useState<View>('overview')
   const [scope, setScope] = useState('global')
   const [branch, setBranch] = useState('main')
@@ -394,7 +396,7 @@ function App() {
               {t('English', 'Русский')} <small>{t('EN', 'RU')}</small>
             </span>
           </button>
-          {auth && (
+          {auth && !standaloneDemo && (
             <button
               className="nav-item"
               onClick={leave}
@@ -912,6 +914,6 @@ function Palette({
 }
 
 createRoot(document.getElementById('root')!).render(<App />)
-if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+if (import.meta.env.PROD && !standaloneDemo && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/memrova-sw.js').catch(() => undefined)
 }

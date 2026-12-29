@@ -7,7 +7,7 @@ npm install --prefix "$sandbox/tools" --cache "$sandbox/cache" --ignore-scripts 
 export PATH="$sandbox/tools/node_modules/.bin:$PATH"
 mkdir "$sandbox/source"
 tar --exclude=node_modules --exclude=dist --exclude='*.db*' --exclude='*.pem' --exclude='*.key' --exclude='.env*' -cf "$sandbox/src.tar" \
-  .node-version package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig*.json vitest.config.ts apps packages tests examples skills LICENSE README*.md docs SECURITY.md CHANGELOG.md ROADMAP.md
+  .node-version package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig*.json vitest.config.ts apps packages tests examples skills LICENSE README*.md docs SECURITY.md CHANGELOG.md ROADMAP.md CONTRIBUTING.md ARCHITECTURE.md site/memrova.svg
 cd "$sandbox/source"
 tar xf "$sandbox/src.tar"
 node -p "process.version+' '+process.release.lts+' ABI '+process.versions.modules"

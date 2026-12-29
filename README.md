@@ -1,72 +1,103 @@
-# Memrova
+<p align="center">
+  <img src="./site/memrova.svg" width="72" height="72" alt="">
+</p>
+<h1 align="center">Memrova</h1>
+<p align="center"><strong>One memory. Every agent.</strong></p>
+<p align="center">
+  <a href="./README.ru.md">Русский</a> ·
+  <a href="#try-the-demo">Try the demo</a> ·
+  <a href="#run-your-own-server">Self-host</a> ·
+  <a href="./docs/harness-checks.md">Compatibility</a> ·
+  <a href="./LICENSE">Apache 2.0</a>
+</p>
 
-**One memory. Every agent.**
+Memrova gives coding agents a shared, self-hosted project memory. Start a task in Claude Code, switch to Codex and ask it to continue. The next session can see the decision, the evidence behind it, the next check and which edits are missing from the checkout.
 
-Self-hosted AI agent memory by Gazyava Technologies LTD. Free under [Apache-2.0](LICENSE). [Русский](README.ru.md) · [Roadmap](ROADMAP.md) · [Acceptance report](docs/acceptance.md)
+> **Development alpha.** Both directions worked in a [live handoff test](docs/acceptance-recheck.md) with two isolated Linux profiles and a remote server. Use a disposable project first. Build from this repository. There is no official npm release yet.
 
-Move a task between machines with a checkpoint, source message IDs and a warning about missing changes. Memrova stores the archive, revisions and work state separately. You move the actual files through your normal Git workflow.
+![Memrova overview with an export checkpoint, its next test and the source inspector](docs/images/overview.png)
 
-This is an unpublished development alpha. In the [live acceptance rerun](docs/acceptance-recheck.md), Claude Code and Codex each resumed the other client's task from a single “продолжай” (“continue”) prompt. Both identified the missing file and cited the source. The clients ran under separate Linux accounts on one computer with a remote server. Other turn formats and separate physical clients still need testing. The [native transport test](docs/registration.md#native-client-transport-check) uses synthetic replies.
+## Try the demo
 
-![Memrova panel showing synthetic checkpoints and sources](docs/images/overview.png)
-
-## Start from source
-
-Use Node **24.22.3** LTS, pnpm **11.25.0** and OpenSSL for the TLS tests. Run these commands at the repository root. No AI account is needed.
+Use **Node.js 24.22.3** and **pnpm 11.25.0**. No account, API key, database or agent setup is required.
 
 ```sh
+git clone https://github.com/Gazyava-Technologies-LTD/memrova.git
+cd memrova
 pnpm install --frozen-lockfile
-pnpm check
+pnpm demo
+```
+
+Open the local address printed in the terminal. In **Analytics**, select **atlas** and open the source of a result. In **Knowledge graph**, select the JSONL export decision and follow its evidence back to the conversation. The demo uses synthetic data in the browser. Press Ctrl+C to stop it.
+
+## What travels with a task?
+
+Imagine an export feature halfway through implementation. Git contains the tests. The implementation is still on the other computer.
+
+| What the next agent needs | What Memrova can supply |
+| --- | --- |
+| The decision | Stream one JSON object per line so a single record can be restored independently. |
+| The rejected approach | Building the entire array in memory grows with the size of the archive. |
+| The evidence | The original messages and a report that two tests passed in the previous checkout. |
+| The next action | Check an empty project once the missing implementation arrives. |
+| The reason to pause | The current checkout lacks a file the previous session was using. |
+
+**Move the actual edits through Git.** Review the source and rerun checks before accepting a result. The [Context Inspector](docs/inspect-context.md) records what Memrova sent. Only the receiving client's behavior can show how it used the information.
+
+## Connect an agent
+
+| Client | Verified scope | Setup |
+| --- | --- | --- |
+| Claude Code 2.1.358 | Live handoff in both directions, transcript collection and SessionStart | [Register a profile](docs/registration.md) |
+| Codex CLI 0.172.0-alpha.2 | Live handoff in both directions, supported single-turn tool sequences and trusted SessionStart | [Supported turns](docs/codex-recovery.md) |
+| OpenCode 1.19.6 and 2.6.7 | SQLite collection and replay. Startup context tested with a local provider | [Collector](docs/opencode-live.md) · [Plugin](docs/opencode-context.md) |
+| Gemini CLI 0.74.1 | JSONL collection, rewind and optional startup context with a local provider | [Collector](docs/gemini-live.md) · [Registration](docs/gemini-registration.md) |
+| Other clients | Generic JSONL, selected web exports, MCP and the TypeScript SDK | [Import formats](docs/import-exports.md) · [SDK](docs/sdk.md) |
+
+Use the [version matrix](docs/harness-checks.md) for individual capabilities. Each agent and version needs its own verification. Live transfer has been demonstrated for the first two clients on one physical computer.
+
+## Run your own server
+
+Use Linux x64 or WSL2 for the full client path. From the checkout above, build the CLI and panel. The following example creates an **isolated test server** in a temporary directory. For long-term use, choose a private, persistent data directory and set up [verified backups](docs/operations.md).
+
+```sh
+pnpm build
+pnpm build:web
 export MEMROVA_HOME="$(mktemp -d)"
-pnpm memrova migrate first second --json
-pnpm memrova status --json
 pnpm memrova server setup
 pnpm memrova server start --web
 ```
 
-Open the loopback address printed by the server, port 3917 by default. Enter a new password of at least 12 characters in the setup terminal. The optional web panel offers English, Russian and an isolated synthetic demo. Stop the foreground server with Ctrl+C. For persistent use choose a private local directory on a persistent disk instead of the temporary directory above. Do not mount SQLite over the network.
+Create an owner password of at least 12 characters. Open [the local panel](http://127.0.0.1:3917/) and sign in. The default listener is loopback-only. For a remote server use a trusted HTTPS endpoint or a private tunnel. [Connection and recovery guide](docs/client.md)
 
-For a reproducible Linux x64 build run `sh tests/check-clean.sh`. It installs its own runtime, uses a fresh pnpm store, tests a source copy, packs locally, and runs the installed CLI. `pnpm build` builds TypeScript, `pnpm build:web` also builds and copies the UI. Use `pnpm memrova --help` for commands. Replace `memrova` in the guides with `pnpm memrova` when running from source.
-
-## Add a device
-
-Run the following on the owner machine in another terminal. Keep the one-time pairing code private. Repeat the pairing step for each device.
-
-```sh
-pnpm memrova projects add export
-pnpm memrova server pair
-```
-
-On a device with an unlocked OS keychain use a separate private data directory. On Linux this requires Secret Service. For a remote server add `--url https://your-server.example` to setup and owner commands. Start the server with `--host 0.0.0.0 --cert FILE --key FILE` and provision a trusted certificate. Trust a private CA through Node's supported CA configuration. HTTP is limited to loopback IPs.
+1. **Create a project and pair a device.** In another terminal at the repository root, run `pnpm memrova projects add atlas` and `pnpm memrova server pair`. Enter the owner password privately. The single-use code lasts five minutes.
+2. **Choose a separate client home.** An unlocked OS keychain is required. Linux uses Secret Service. Run the following in a fresh terminal at the repository root. Replace the example path with the absolute path to your test checkout.
 
 ```sh
 export MEMROVA_HOME="$(mktemp -d)"
+export PROJECT_ROOT="/absolute/path/to/atlas"
 pnpm memrova setup --name workstation
-pnpm memrova daemon --project export --root "$PWD" --branch main
+pnpm memrova daemon --project atlas --root "$PROJECT_ROOT"
 ```
 
-The foreground daemon serves one approved root per home. It checks the current Git branch on each action. The explicit branch is a fallback for non-Git directories. Read [registration](docs/registration.md) before applying changes to any profile. Use `integrations list` for conservative discovery. Automatic startup requires native hook support and trust. For a structured checkpoint use the client or `handoff save`. Use [inspect-context](docs/inspect-context.md) to check what the local daemon delivered to a hook. With explicit opt-in, the [Claude Code watcher](docs/registration.md#automatic-transcript-recovery) and the [Codex exec watcher](docs/codex-recovery.md) can recover a recent exchange and flag missing changes without a manual checkpoint. Codex CLI 0.172.0-alpha.2 supports a single request and final answer with a limited set of completed tool calls. There is no guarantee that a client will invoke the tools. The [T03 runbook](docs/sync-report.md) explains how to compare synchronized revisions on both devices and the server using `memrova sync-report compare server.json a.json b.json`.
+3. **Opt in to collection.** The command above starts a foreground daemon without a transcript watcher. Follow the [profile registration guide](docs/registration.md) to plan, apply and verify the integration. For automated transfer, restart the daemon with the chosen [source settings](docs/sources.md) and enable automatic checkpoints for a supported profile. Verify the exact hook before granting trust.
+4. **Check the handoff.** Match the project, Git remote and branch in both checkouts. Wait for the outgoing queue to drain, open a fresh session and compare the answer with the cited messages. [Step-by-step handoff check](docs/sync-report.md)
 
-## Control collection
+## Data and trust
 
-Collection is opt-in. The server can read synchronized data. This system does not provide end-to-end encryption. Restrict access to server storage, profiles and backups. Never test with real keys. Automatic masking is best effort. Use project exclusion for sensitive material.
+- **Local Only.** Use a separate home and `--local` on both import and daemon. Memrova keeps its own data on that device. The agent can still send context to its model provider. [Network trace](docs/local-only.md)
+- **Synced mode.** A local SQLite queue feeds a single-owner server. Paired devices share the owner's project streams. The server sees plaintext. Revoking a device blocks future access but leaves existing copies on that device.
+- **Collection.** Choose the profile and project explicitly. Keep the collector running while using `--private` or `--paused`. These switches skip observed records. They cannot erase previously collected history. Automatic masking can miss secrets.
+- **Optional services.** External AI billing, Telegram and third-party backup uploads are off by default. A [private Telegram relay](docs/telegram-relay.md) can report counts and request a backup without opening the panel to the internet.
 
-- For an offline-only workspace, use an independent home and `--local` on **both** import and daemon. This uses a separate database and requires no pairing. Agent programs can still make their own network requests.
-- To [watch several profiles together](docs/sources.md), start the daemon with `--sources /path/to/sources.json`. Check individual readers from the approved root with `memrova collectors --json`.
-- For automatic context, [OpenCode](docs/opencode-context.md) and [Gemini CLI](docs/gemini-registration.md#optional-startup-context) require separate opt-in. The selected agent can send this text to its configured model provider.
-- [Gemini CLI live collection](docs/gemini-live.md) watches new JSONL messages with `--source gemini-cli --profile NAME --path /path/to/.gemini --harness-version 0.74.1`.
-- [OpenCode live collection](docs/opencode-live.md) supports selected SQLite profiles on 1.19.6 and 2.6.7. Supply `--source opencode --profile NAME --path DB --harness-version VERSION` to the daemon.
-- To watch an authorized profile, add `--source codex` or `--source claude-code` plus `--path PROFILE_DIRECTORY --profile PROFILE_NAME` to the daemon. By default the collector skips old records. Use `--paused` or `--private` to suppress observed records and advance the cursor. Keep the collector active during private intervals. Neither option erases prior history.
-- For a one-time import use `import --source TYPE --path FILE --profile NAME --root DIR --project ID --consent`. Omit consent for a legacy SQLite preview. The legacy input is opened read-only. [File formats](docs/import-exports.md) · [Compatibility](docs/harness-checks.md).
-- `sync --project ID` runs one reconciliation. `queue --project ID` shows counts. A pending write is not a server receipt. Revocation blocks new server access and cannot erase a disconnected device.
-- No external AI billing, telemetry, Telegram polling or third-party backup transfer is enabled by default. [Security](SECURITY.md) · [Online backups, opt-in S3 transfer, recovery and export](docs/operations.md).
+## Under the hood
 
-[Consolidate existing duplicates](docs/consolidation.md) · [Web panel and themes](docs/panel.md) · [Request device sync](docs/device-sync.md) · [Telegram alerts](docs/telegram-notifications.md) · [Linux upgrade and rollback](docs/lifecycle.md)
+Agent profiles → local collector and SQLite queue → authenticated sync → per-project SQLite archives. The local daemon supplies scoped context over a POSIX socket to hooks, MCP and CLI clients. FTS5 handles text search. Optional sqlite-vec support adds a small local bilingual model. See [search measurements](docs/retrieval-quality.md) and the [HTTP API](docs/client.md).
 
-## Architecture and evidence
+| For operators | For contributors |
+| --- | --- |
+| [Panel](docs/panel.md) · [Device sync](docs/device-sync.md) · [Linux startup](docs/autostart.md) | [Build and test](CONTRIBUTING.md) · [Architecture](ARCHITECTURE.md) |
+| [Backups and recovery](docs/operations.md) · [Text attachments](docs/portable-attachments.md) | [Acceptance results](docs/acceptance-recheck.md) · [Roadmap](ROADMAP.md) · [Changes](CHANGELOG.md) |
+| [Security and reporting](SECURITY.md) | [Adapter example](examples/third-party-adapter.ts) · [SDK](docs/sdk.md) |
 
-Fastify provides authenticated HTTP sync and SSE. Global and project SQLite databases use FTS5 with an optional sqlite-vec index. A device maintains its own SQLite queue. The official MCP SDK talks over stdio to a local bridge and a user-restricted POSIX socket. A limited bilingual software vocabulary supplies local vectors. Memory search falls back to FTS without a model. The server supports an explicit indexing job. See [client API](docs/client.md) and [validation](docs/validation.md).
-
-Linux x64 is the primary development platform. Windows x64 passed the applicable tests and a package upgrade and rollback. See [retrieval quality](docs/retrieval-quality.md) and [opt-in transfer of project text attachments](docs/portable-attachments.md) for measured coverage and schema compatibility.
-
-The [Linux service planner](docs/autostart.md) can write and verify a chosen systemd user unit. Activation at login, Windows named pipes, other native service managers, automatic upgrades, live S3 providers, full attachment ingestion, other client integrations, live Telegram and real multi-host acceptance remain pending. The [modular specification](SPEC.md) describes the target product. Use [TASKS.md](TASKS.md) for implementation status.
+Maintained by Gazyava Technologies LTD. [Apache License 2.0](LICENSE).

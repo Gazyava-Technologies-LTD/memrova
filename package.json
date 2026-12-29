@@ -28,6 +28,10 @@
     "skills",
     "docs/*.md",
     "docs/images/overview.png",
+    "site/memrova.svg",
+    "CONTRIBUTING.md",
+    "ARCHITECTURE.md",
+    "examples/third-party-adapter.ts",
     "examples/systemd/telegram.env.example",
     "examples/systemd/telegram-bridge.conf",
     "examples/systemd/memrova-telegram.service",
@@ -36,6 +40,8 @@
     "ROADMAP.md"
   ],
   "scripts": {
+    "demo": "node apps/web/demo.mjs",
+    "check:public": "node tests/public-check.mjs",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -43,7 +49,7 @@
     "check": "pnpm typecheck && pnpm build && pnpm test && pnpm build:web && node tests/web-auth.mjs && node tests/web-modes.mjs && node tests/telegram-cli.mjs && node tests/online-backup.mjs && node tests/attachment-cli.mjs && node tests/autostart-cli.mjs && node tests/multi-source.mjs",
     "build:web": "pnpm --filter @memrova/web build && node -e \"const fs=require('node:fs');fs.rmSync('dist/apps/web/dist',{recursive:true,force:true});fs.cpSync('apps/web/dist','dist/apps/web/dist',{recursive:true})\"",
     "benchmark": "node tests/scale.mjs",
-    "test:browser": "node tests/web-panel.mjs && node tests/web-appearance.mjs && node tests/web-device-sync.mjs && node tests/web-storage.mjs && node tests/site.mjs",
+    "test:browser": "node tests/web-demo.mjs && node tests/web-panel.mjs && node tests/web-appearance.mjs && node tests/web-device-sync.mjs && node tests/web-storage.mjs && node tests/site.mjs",
     "check:pack": "node tests/pack.mjs"
   },
   "dependencies": {

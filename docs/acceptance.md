@@ -1,10 +1,18 @@
 # Development alpha acceptance report
 
-Start with the [acceptance rerun through 6f551f3](acceptance-recheck.md). The [first live run](validation-2026-12-29.md) and the table below record earlier results.
+See the [T01–T17 rerun](acceptance-recheck.md) for the latest live model results, operating systems and measured limits. The [first live run](validation-2026-12-29.md) and the historical table below predate that rerun.
 
-The current build is a private development alpha. It has no published release or paid service requirement. All measured scenarios used synthetic data. The [acceptance plan](testing.md) remains the reference for outstanding tests.
+The development alpha has no published release or paid service requirement. All measured scenarios used synthetic data. The [acceptance plan](testing.md) remains the reference for outstanding tests.
 
-## Verified paths and limits
+## Telegram relay and demo follow-up
+
+With Node 24.22.3 and pnpm 11.25.0, `pnpm check` passed on Linux x64 under WSL2 (357 passed, 3 skipped) and Windows x64 (332 passed, 28 skipped). The local package and SDK example passed on Linux. No additional live model calls were made.
+
+- **T12 remains partial.** Six Chromium suites passed on Windows. The separate `pnpm demo` preview served sample data on loopback. English and Russian source navigation worked without a Memrova backend. Browser checks observed no external traffic or API requests. A physical phone and other engines remain open.
+- **T13 remains partial.** The [relay](telegram-relay.md) was exercised with a simulated Telegram API and an actual Unix socket. The deployed server accepted a local socket check with the relay stopped. The server retained its private listener and both schema 4 databases. Live owner delivery and a real Telegram WebView remain open.
+- **T16 remains partial.** The bilingual setup commands match. A fresh synthetic home completed owner creation and panel startup. The archive includes a blank credential template. Platform and real login activation gaps in the rerun still apply.
+
+## Historical baseline before the live rerun
 
 | Tests | Evidence | Still open |
 | --- | --- | --- |
