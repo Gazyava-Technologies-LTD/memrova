@@ -6,7 +6,7 @@ import { expect, it } from 'vitest'
 import { setup } from '../apps/server/auth.js'
 import { createServer } from '../apps/server/index.js'
 import { graphEvidenceResult, graphNeighborhoodResult, graphResult } from '../packages/core/http.js'
-import { connect, file } from '../packages/database/index.js'
+import { connect, file, transaction } from '../packages/database/index.js'
 import type { Memory } from '../packages/memory/schema.js'
 import { applyOwner, deleteEntity } from '../packages/sync/index.js'
 
@@ -120,8 +120,10 @@ it('pages beyond 100 sourced nodes and follows current links without widening sc
     memory('old-reference', { edges: [] }, 1)
     memory('deleted-source-node', { evidence: [{ message_id: removedProof }] })
     deleteEntity(db, stream, removedProof)
-    for (let i = 0; i < 125; i++)
-      memory(`filler-${i}`, { body: `Independent filler ${i}. ${'Я'.repeat(1600)}` })
+    transaction(db, () => {
+      for (let i = 0; i < 125; i++)
+        memory(`filler-${i}`, { body: `Independent filler ${i}. ${'Я'.repeat(1600)}` })
+    })
     memory('anchor', { ...anchor, body: 'Main graph anchor updated.' }, 1)
     expect(message(conflictedProof, 'main', 'Updated proof.', 1).outcome).toBe('applied')
     expect(message(conflictedProof, 'main', 'Disputed proof.', 1).outcome).toBe('conflict')

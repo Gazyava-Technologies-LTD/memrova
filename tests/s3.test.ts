@@ -24,7 +24,7 @@ afterEach(async () => {
   rmSync(root, { force: true, recursive: true })
 })
 
-async function fixture() {
+async function endpoint() {
   const calls: string[] = []
   const bodies: Buffer[] = []
   const headers: Record<string, string | string[] | undefined>[] = []
@@ -68,6 +68,11 @@ async function fixture() {
     secretAccessKey: 'fixture-only',
   }
   writeFileSync(config, JSON.stringify(settings), { mode: 0o600 })
+  return { calls, bodies, headers, store, config, settings }
+}
+
+async function fixture() {
+  const service = await endpoint()
   const archive = join(root, 'snapshot.mrv')
   const target = join(root, 'copy.mrv')
   const key = randomBytes(32)
@@ -78,7 +83,7 @@ async function fixture() {
   createDeletionJournal(home, journal, key)
   const sealed = readFileSync(archive)
   const sha256 = digest(sealed)
-  return { calls, bodies, headers, store, config, settings, archive, key, journal, sealed, sha256, target }
+  return { ...service, archive, key, journal, sealed, sha256, target }
 }
 
 it('conditionally stores only the verified ciphertext, reads it back and restores a downloaded copy', async () => {
@@ -156,13 +161,18 @@ it('refuses success on denied writes, corrupted readbacks, wrong keys and oversi
 })
 
 it('cancels a remote read that stalls after returning headers', async () => {
-  const { config, key, target, store, sha256, sealed } = await fixture()
-  store.value = sealed
+  const { config, store, calls } = await endpoint()
+  const key = randomBytes(32)
+  const target = join(root, 'stalled.mrv')
+  store.value = Buffer.from('prefix followed by a missing suffix')
+  const sha256 = digest(store.value)
   store.stalled = true
   const limit = AbortSignal.timeout.bind(AbortSignal)
   const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => limit(ms === 120000 ? 200 : ms))
   try {
     await expect(downloadBackup(config, target, key, sha256)).rejects.toThrow()
+    expect(calls).toEqual(['GET /fixture/memrova/v1/' + sha256 + '.mrv'])
+    expect(timeout).toHaveBeenCalledWith(120000)
     expect(existsSync(target)).toBe(false)
   } finally {
     timeout.mockRestore()

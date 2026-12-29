@@ -75,7 +75,8 @@ it('separates executable candidates from earlier synthetic evidence and never ex
 })
 
 it('ignores empty and relative PATH entries', async () => {
-  temp = await mkdtemp(join(tmpdir(), 'memrova-discovery-'))
+  // Windows returns an absolute path for relative() across different drives.
+  temp = await mkdtemp(join(process.cwd(), 'memrova-discovery-'))
   const extension = process.platform === 'win32' ? '.cmd' : ''
   await writeFile(join(temp, 'claude' + extension), '', { mode: 0o700 })
   vi.stubEnv('PATH', ['', relative(process.cwd(), temp), '.'].join(delimiter))

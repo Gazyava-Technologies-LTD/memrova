@@ -15,7 +15,8 @@ import { prepareContext } from '../packages/memory/index.js'
 import { searchMessages } from '../packages/database/messages.js'
 
 it('transfers source-backed work and purges derivatives on two offline caches via authenticated HTTP', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'memrova-transfer-'))
+  // The live HTTP fixture exercises the production free-space reserve.
+  const root = mkdtempSync(join(process.env.MEMROVA_TRANSFER_TMP || tmpdir(), 'memrova-transfer-'))
   const home = join(root, 'server'),
     a = join(root, 'a'),
     b = join(root, 'b')
