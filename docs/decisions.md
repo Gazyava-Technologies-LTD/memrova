@@ -102,10 +102,10 @@
 
 ## Бренд
 
-- [Q81](../SPEC.md) — Memrova.
-- [Q82](../SPEC.md) — One memory. Every agent..
-- [Q83](../SPEC.md) — Позиционирование через смену агента.
-- [Q84](../SPEC.md) — Gazyava-Technologies-LTD/memrova.
+- [Q81](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SPEC.md) — Memrova.
+- [Q82](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SPEC.md) — One memory. Every agent.
+- [Q83](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SPEC.md) — Позиционирование через смену агента.
+- [Q84](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SPEC.md) — Gazyava-Technologies-LTD/memrova.
 - [Q85](release.md) — memrova и @memrova/sdk.
 - [Q86](release.md) — Статический сайт.
 - [Q87](release.md) — Синтетическое демо.
@@ -124,4 +124,4 @@
 - [Q97](testing.md) — Измеримые цели производительности.
 - [Q98](testing.md) — Набор автоматических и реальных тестов.
 - [Q99](testing.md) — Главный тест «продолжай».
-- [Q100](../SPEC.md) — Комплект документов и мастер-промпт.
+- [Q100](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SPEC.md) — Комплект документов и мастер-промпт.

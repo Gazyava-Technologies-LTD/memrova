@@ -41,6 +41,8 @@ simulateMissing.addEventListener('change', () => {
   if (!received.hidden) showHandoff();
 });
 resetButton.addEventListener('click', () => {
+  source.open = false;
+  if (location.hash === '#synthetic-source') history.replaceState(null, '', '#demo');
   simulateMissing.checked = true;
   received.hidden = true;
   notice.hidden = true;

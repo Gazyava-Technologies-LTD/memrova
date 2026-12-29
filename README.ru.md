@@ -100,6 +100,6 @@ pnpm memrova daemon --project atlas --root "$PROJECT_ROOT"
 | --- | --- |
 | [Панель](docs/panel.md) · [Синхронизация устройств](docs/device-sync.md) · [Автозапуск Linux](docs/autostart.md) | [Сборка и тесты](CONTRIBUTING.md) · [Архитектура](ARCHITECTURE.md) |
 | [Резервирование](docs/operations.md) · [Текстовые вложения](docs/portable-attachments.md) | [Приёмка](docs/acceptance-recheck.md) · [Дорожная карта](ROADMAP.md) · [Изменения](CHANGELOG.md) |
-| [Безопасность](SECURITY.md) | [Пример адаптера](examples/third-party-adapter.ts) · [SDK](docs/sdk.md) |
+| [Безопасность и закрытые сообщения об ошибках](SECURITY.md#report-a-security-issue) | [Пример адаптера](examples/third-party-adapter.ts) · [SDK](docs/sdk.md) |
 
 Проект Gazyava Technologies LTD. [Лицензия Apache 2.0](LICENSE).

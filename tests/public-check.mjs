@@ -1,7 +1,7 @@
 // Check the tracked checkout. Never read a profile directory or print a matched value.
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync } from 'node:fs'
-import { posix } from 'node:path'
+import { documentLinks } from './doc-links.mjs'
 import { strict as assert } from 'node:assert'
 
 const paths = new Set(
@@ -15,11 +15,15 @@ const secrets = [
   /\b(?:ghp_|github_pat_|sk-proj-)[\w-]{24,}/,
   /(?:^|\n)[ \t]*(?:export[ \t]+)?(?:\w+_)?(?:BOT_TOKEN|API_KEY|ACCESS_TOKEN|PRIVATE_KEY|SECRET_ACCESS_KEY)[ \t]*=[ \t]*['"]?[a-zA-Z0-9._:+/-]{16,}/,
 ]
+const template = 'examples/systemd/telegram.env.example'
 const blocked =
-  /(^|\/)(?:node_modules|\.memrova|\.env(?:\..*)?|telegram\.env|\.ssh|\.codex|\.claude)(?:\/|$)|\.(?:db(?:-wal|-shm)?|mrv|key|pem|sqlite3?|jsonl|zip|log|tgz|dpapi)$/i
+  /(^|\/)(?:node_modules|\.memrova|.*\.env(?:rc)?(?:\..*)?|\.ssh|\.codex|\.claude)(?:\/|$)|\.(?:(?:db|sqlite3?)(?:-wal|-shm|-journal)?|s3\.json|mrv|key|pem|jsonl|zip|log|tgz|dpapi)$/i
+const documents = new Map()
+const targets = new Map()
 let links = 0
+let sections = 0
 for (const path of paths) {
-  if (blocked.test(path) || !lstatSync(path).isFile()) {
+  if ((path !== template && blocked.test(path)) || !lstatSync(path, { throwIfNoEntry: false })?.isFile()) {
     problems.push(path + ' is a private, generated or unsupported file type')
     continue
   }
@@ -30,21 +34,39 @@ for (const path of paths) {
   if (secrets.some((pattern) => pattern.test(body))) problems.push(path + ' contains credential-like text')
   if (!path.endsWith('.md')) continue
   const prose = body.replace(/```[^]*?```/g, '')
-  for (const match of prose.matchAll(/\]\(([^)\s]+)\)|(?:href|src)="([^"]+)"/g)) {
-    const target = (match[1] ?? match[2]).split(/[#?]/)[0]
-    if (!target || /^(?:https?:|mailto:)/.test(target)) continue
-    const resolved = posix.normalize(posix.join(posix.dirname(path), decodeURIComponent(target)))
+  documents.set(path, prose)
+  // The docs use ATX headings. Keep Unicode letters and number repeated slugs in document order.
+  const ids = new Set()
+  for (const [, heading] of prose.matchAll(/^#{1,6}[ \t]+(.+)$/gm)) {
+    const slug = heading
+      .trim()
+      .toLowerCase()
+      .replace(/[^\p{L}\p{M}\p{N}_ -]/gu, '')
+      .replaceAll(' ', '-')
+    let id = slug
+    for (let n = 1; ids.has(id); n++) id = slug + '-' + n
+    ids.add(id)
+  }
+  targets.set(path, ids)
+}
+for (const [path, prose] of documents) {
+  for (const { resolved, fragment } of documentLinks(path, prose)) {
     if (
       !paths.has(resolved) &&
       ![...paths].some((item) => item.startsWith(resolved.replace(/\/$/, '') + '/'))
     )
       problems.push(path + ' points to an untracked or missing path ' + resolved)
+    if (fragment && targets.has(resolved)) {
+      if (!targets.get(resolved).has(decodeURIComponent(fragment)))
+        problems.push(path + ' points to a missing heading in ' + resolved + '#' + fragment)
+      sections++
+    }
     links++
   }
 }
-for (const path of ['README.md', 'README.ru.md', 'examples/systemd/telegram.env.example'])
+for (const path of ['README.md', 'README.ru.md', template])
   assert(paths.has(path) && lstatSync(path).isFile(), 'Expected a tracked regular file at ' + path)
-const example = readFileSync('examples/systemd/telegram.env.example', 'utf8')
+const example = readFileSync(template, 'utf8')
 assert(
   example
     .split(/\r?\n/)
@@ -74,5 +96,7 @@ if (problems.length) {
       paths.size +
       ' tracked files, ' +
       links +
-      ' local links, the blank credential template and matching bilingual setup commands.',
+      ' local links including ' +
+      sections +
+      ' section links, the blank credential template and matching bilingual setup commands.',
   )

@@ -10,4 +10,4 @@ Operating system, architecture, Memrova build, Node version and harness version.
 Use an empty home and synthetic inputs. Include the command, exit code, expected behavior and observed result.
 
 ## Privacy check
-Remove tokens, usernames, profile data and conversation contents. Report suspected security issues privately.
+Remove tokens, usernames, profile data and conversation contents. For security concerns, use the [private reporting instructions](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SECURITY.md) instead of submitting this issue.

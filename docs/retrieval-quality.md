@@ -1,6 +1,6 @@
 # T14 retrieval quality
 
-[Corpus 2.0.0](../tests/fixtures/retrieval-v2.ts) contains 61 distinct information needs written and labelled by hand. There are 53 answerable queries, eight deliberately unanswerable queries, 26 Russian queries and 35 English queries. Seventy synthetic notes describe two similar projects. The benchmark stores a separate archived message for each note and uses production writes to stage a superseded revision, an unresolved sync conflict, a deletion and a source correction.
+[Corpus 2.0.0](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/tests/fixtures/retrieval-v2.ts) contains 61 distinct information needs written and labelled by hand. There are 53 answerable queries, eight deliberately unanswerable queries, 26 Russian queries and 35 English queries. Seventy synthetic notes describe two similar projects. The benchmark stores a separate archived message for each note and uses production writes to stage a superseded revision, an unresolved sync conflict, a deletion and a source correction.
 
 The fixture includes sibling branches, worktrees, device scopes, an expired note and a note scoped through its original evidence. The test indexes the closed areas under their permitted profiles before querying from the selected project, branch, worktree and device. It counts every returned result from a closed area or the wrong revision and checks that every returned citation resolves to the expected archived message. Additional assertions confirm that the closed records are retrievable under their matching scopes.
 

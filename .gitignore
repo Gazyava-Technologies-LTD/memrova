@@ -1,9 +1,9 @@
 node_modules/
 dist/
 .env*
-telegram.env
-*.env.local
-*.env.bak
+*.env
+*.env.*
+!examples/systemd/telegram.env.example
 *.db*
 *.pem
 *.key

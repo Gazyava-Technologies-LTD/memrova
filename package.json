@@ -41,7 +41,7 @@
   ],
   "scripts": {
     "demo": "node apps/web/demo.mjs",
-    "check:public": "node tests/public-check.mjs",
+    "check:public": "node --test tests/public-check-cases.mjs && node tests/public-check.mjs",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

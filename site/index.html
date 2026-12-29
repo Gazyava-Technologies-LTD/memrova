@@ -78,29 +78,35 @@
           <noscript><p>Enable JavaScript to run the handoff example.</p></noscript>
         </article>
       </div>
-      <p class="note"><span lang="en">Memrova carries task context. Use Git or your own file transfer to move code and uncommitted changes. Automatic handoff between live agents is still unverified.</span><span lang="ru">Memrova передаёт контекст задачи. Код и незакоммиченные правки переносите через Git или другим способом. Автоматический перенос между реальными агентами пока не подтверждён.</span></p>
+      <p class="note">
+        <span lang="en">Use Git to move code. Memrova carries the context. In a separate live test, Claude Code and Codex resumed work in both directions using two isolated profiles on one computer and a remote server.</span>
+        <span lang="ru">Передавайте код через Git. Memrova переносит контекст. В отдельной проверке Claude Code и Codex продолжили работу в обе стороны с двумя изолированными профилями на одном компьютере и удалённым сервером.</span>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/acceptance-recheck.md#live-task-transfer"><span lang="en">Live handoff results</span><span lang="ru">Результаты проверки</span></a>
+      </p>
     </section>
     <section class="frame section" id="docs" aria-labelledby="docs-title">
       <p class="eyebrow"><span lang="en">PROJECT RESOURCES</span><span lang="ru">МАТЕРИАЛЫ ПРОЕКТА</span></p>
       <h2 id="docs-title"><span lang="en">Documentation</span><span lang="ru">Документация</span></h2>
       <div class="links">
-        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/ARCHITECTURE.md"><strong><span lang="en">Architecture</span><span lang="ru">Архитектура</span></strong><span class="link-note" lang="en">Storage and data flow</span><span class="link-note" lang="ru">Хранилище и потоки данных</span></a>
-        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/registration.md"><strong><span lang="en">Integrations</span><span lang="ru">Интеграции</span></strong><span class="link-note" lang="en">Version checks and registration</span><span class="link-note" lang="ru">Проверки версий и регистрация</span></a>
-        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/ROADMAP.md"><strong><span lang="en">Roadmap</span><span lang="ru">Дорожная карта</span></strong><span class="link-note" lang="en">Milestones and acceptance criteria</span><span class="link-note" lang="ru">Этапы и критерии приёмки</span></a>
-        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/security.md"><strong><span lang="en">Security</span><span lang="ru">Безопасность</span></strong><span class="link-note" lang="en">Trust and privacy boundaries</span><span class="link-note" lang="ru">Границы доверия и приватности</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/overview.md#architecture"><strong><span lang="en">Architecture</span><span lang="ru">Архитектура</span></strong><span class="link-note" lang="en">Storage and data flow</span><span class="link-note" lang="ru">Хранилище и потоки данных</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/harness-checks.md"><strong><span lang="en">Integrations</span><span lang="ru">Интеграции</span></strong><span class="link-note" lang="en">Tested clients and limits</span><span class="link-note" lang="ru">Клиенты и ограничения</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/docs/overview.md#roadmap"><strong><span lang="en">Roadmap</span><span lang="ru">Дорожная карта</span></strong><span class="link-note" lang="en">Open acceptance tests</span><span class="link-note" lang="ru">Оставшиеся проверки</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/SECURITY.md"><strong><span lang="en">Security</span><span lang="ru">Безопасность</span></strong><span class="link-note" lang="en">Privacy and private reporting</span><span class="link-note" lang="ru">Приватность и обратная связь</span></a>
         <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/CHANGELOG.md"><strong><span lang="en">Changelog</span><span lang="ru">Список изменений</span></strong><span class="link-note" lang="en">Alpha changes</span><span class="link-note" lang="ru">Изменения в альфа-версии</span></a>
+        <a href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/CONTRIBUTING.md"><strong><span lang="en">Contributing</span><span lang="ru">Участие в проекте</span></strong><span class="link-note" lang="en">Build and test a change</span><span class="link-note" lang="ru">Сборка и тестирование</span></a>
       </div>
     </section>
     <section class="frame section install" id="install" aria-labelledby="install-title">
       <div>
         <p class="eyebrow"><span lang="en">INSTALLATION</span><span lang="ru">УСТАНОВКА</span></p>
-        <h2 id="install-title"><span lang="en">Build the alpha.</span><span lang="ru">Соберите альфа-версию.</span></h2>
-        <p><span lang="en">From a local copy of the repository, use Node.js 24.22.3 and pnpm 11.25.0. The shell example checks status with a temporary storage directory.</span><span lang="ru">В локальной копии репозитория используйте Node.js 24.22.3 и pnpm 11.25.0. Пример для командной оболочки проверяет статус во временном каталоге.</span></p>
-        <p class="note"><span lang="en">Start with synthetic data. Full platform coverage, live automatic handoff, and Antigravity support remain open.</span><span lang="ru">Начните с синтетических данных. Полная матрица платформ, автоматический перенос между реальными агентами и поддержка Antigravity пока не готовы.</span></p>
+        <h2 id="install-title"><span lang="en">Try the panel.</span><span lang="ru">Откройте панель.</span></h2>
+        <p><span lang="en">Use Node.js 24.22.3 and pnpm 11.25.0. Open the address printed in your terminal to explore sample projects, sources and decisions. No account or API key is required.</span><span lang="ru">Используйте Node.js 24.22.3 и pnpm 11.25.0. Откройте адрес из терминала, чтобы изучить учебные проекты, источники и решения. Аккаунт и ключ API не нужны.</span></p>
+        <p class="note"><a lang="en" href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/README.md#run-your-own-server">Run your own server</a><a lang="ru" href="https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/README.ru.md#свой-сервер">Запустить свой сервер</a></p>
       </div>
-      <pre><code>pnpm install --frozen-lockfile
-pnpm build
-pnpm memrova status --home "$(mktemp -d)"</code></pre>
+      <pre><code>git clone https://github.com/Gazyava-Technologies-LTD/memrova.git
+cd memrova
+pnpm install --frozen-lockfile
+pnpm demo</code></pre>
     </section>
   </main>
   <footer class="frame footer">

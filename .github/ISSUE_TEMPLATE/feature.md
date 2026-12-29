@@ -4,6 +4,7 @@ about: Propose a workflow or improvement
 ---
 
 ## Workflow
+Describe the task with synthetic data. Keep real conversation and account details private.
 
 ## Expected outcome
 

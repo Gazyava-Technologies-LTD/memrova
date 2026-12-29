@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
+import { documentLinks } from './doc-links.mjs'
 const destination = mkdtempSync(join(tmpdir(), 'memrova-pack-'))
 try {
   const [archive] = JSON.parse(
@@ -44,11 +45,22 @@ try {
     'dist/apps/web/dist/index.html',
   ])
     assert(files.includes(required), required)
+  let localLinks = 0
+  const missing = new Set()
+  for (const path of files.filter((file) => file.endsWith('.md'))) {
+    const prose = readFileSync(path, 'utf8').replace(/```[^]*?```/g, '')
+    for (const { resolved } of documentLinks(path, prose, true)) {
+      if (!files.includes(resolved)) missing.add(path + ' -> ' + resolved)
+      localLinks++
+    }
+  }
+  assert.deepEqual([...missing], [], 'Missing local links in the npm archive')
   const bytes = readFileSync(join(destination, archive.filename))
   console.log(
     JSON.stringify({
       name: archive.filename,
       files: files.length,
+      localLinks,
       size: bytes.length,
       sha256: createHash('sha256').update(bytes).digest('hex'),
     }),

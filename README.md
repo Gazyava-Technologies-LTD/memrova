@@ -98,8 +98,8 @@ Agent profiles → local collector and SQLite queue → authenticated sync → p
 
 | For operators | For contributors |
 | --- | --- |
-| [Panel](docs/panel.md) · [Device sync](docs/device-sync.md) · [Linux startup](docs/autostart.md) | [Build and test](CONTRIBUTING.md) · [Architecture](ARCHITECTURE.md) |
-| [Backups and recovery](docs/operations.md) · [Text attachments](docs/portable-attachments.md) | [Acceptance results](docs/acceptance-recheck.md) · [Roadmap](ROADMAP.md) · [Changes](CHANGELOG.md) |
+| [Panel](docs/panel.md) · [Device sync](docs/device-sync.md) · [Linux startup](docs/autostart.md) | [Build and test](CONTRIBUTING.md) · [Architecture](docs/overview.md#architecture) |
+| [Backups and recovery](docs/operations.md) · [Text attachments](docs/portable-attachments.md) | [Acceptance results](docs/acceptance-recheck.md) · [Roadmap](docs/overview.md#roadmap) · [Changes](CHANGELOG.md) |
 | [Security and reporting](SECURITY.md) | [Adapter example](examples/third-party-adapter.ts) · [SDK](docs/sdk.md) |
 
 Maintained by Gazyava Technologies LTD. [Apache License 2.0](LICENSE).

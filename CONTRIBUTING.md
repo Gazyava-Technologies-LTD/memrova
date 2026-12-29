@@ -1,6 +1,6 @@
 # Contributing to Memrova
 
-Use a separate checkout with synthetic projects, transcripts and account settings. Read the [architecture](ARCHITECTURE.md), the repository instructions in `AGENTS.md` and the relevant contract in `docs/`. The Russian project notes in `SPEC.md`, `SESSION.md` and `TASKS.md` track requirements and evidence. Write code, comments and user documentation in English. Keep the two README setup examples in sync.
+Use a separate checkout with synthetic projects, transcripts and account settings. Read the [architecture overview](docs/overview.md#architecture), the repository instructions in `AGENTS.md` and the relevant contract in `docs/`. The Russian project notes in `SPEC.md`, `SESSION.md` and `TASKS.md` track requirements and evidence. Write code, comments and user documentation in English. Keep the two README setup examples in sync.
 
 ## Reproduce a change
 
@@ -19,7 +19,9 @@ pnpm check:public
 npm run check:pack
 ```
 
-`pnpm check` builds the CLI and web panel, runs unit tests and exercises compiled commands. `pnpm check:public` inspects tracked paths and local documentation links, compares README commands and flags selected credential formats. Review the actual diff and any new files as well. The packaging check inspects a local npm archive without publishing it.
+`pnpm check` builds the CLI and web panel, runs unit tests and exercises compiled commands. `pnpm check:public` checks tracked paths, local Markdown links and headings, the blank bot template and matching README commands. It flags selected private file types and credential formats. It does not check remote URLs or the full Git history. Review the actual diff and new files as well. The packaging check inspects a local npm archive without publishing it.
+
+Local Markdown links should work in the installed package too. Link to repository-only test files using the full GitHub `blob/HEAD/` URL. The checkout check resolves those references against tracked files. The archive check verifies that local links in packaged Markdown files resolve within the package.
 
 ## Exercise the UI
 
