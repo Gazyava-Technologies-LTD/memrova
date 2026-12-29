@@ -1,5 +1,9 @@
 # A checkpoint from a Codex exec session
 
+On 2026-12-29 a subscribed Codex CLI 0.172.0-alpha.2 session with a single text answer produced a checkpoint. A fresh Claude Code 2.1.358 session identified the source, a dialogue-only marker, the missing file and the next step before editing. Both checkouts ran under separate Linux users on one computer. See [the acceptance evidence](validation-2026-12-29.md) for scope.
+
+This version can emit a developer `additional_tools` inventory before `turn_context`. The collector permits that specific prefix without a turn ID and never archives it as evidence. A later inventory, a mismatched turn or a user-supplied inventory breaks recovery. Another observed turn used commentary followed by a custom `exec` call. Its call ID differed from the execution event ID. The collector kept that history without creating a checkpoint. Keep the distinction between command support and plain text recovery when selecting a client.
+
 Start the collector before the first turn you want to recover. Give the profile an explicit name and select its Codex home. Use an approved project and Git checkout.
 
 ```sh

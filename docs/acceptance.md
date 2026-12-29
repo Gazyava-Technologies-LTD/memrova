@@ -1,5 +1,7 @@
 # Development alpha acceptance report
 
+Read the [2026-12-29 follow-up](validation-2026-12-29.md) for updated live model, collector, Windows and Linux results. The table below records the previous baseline.
+
 The current build is a private development alpha. It has no published release or paid service requirement. All measured scenarios used synthetic data. The [acceptance plan](testing.md) remains the reference for outstanding tests.
 
 ## Verified paths and limits

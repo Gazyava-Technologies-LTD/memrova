@@ -6,7 +6,7 @@ Self-hosted AI agent memory by Gazyava Technologies LTD. Free under [Apache-2.0]
 
 Move a task between machines with a checkpoint, source message IDs and a warning about missing changes. Memrova stores the archive, revisions and work state separately. You move the actual files through your normal Git workflow.
 
-This is an unpublished development alpha. On Linux, Claude Code wrote a transcript and a trusted Codex startup hook delivered both source IDs and a missing-file warning when the user typed only “продолжай”. The [native client test](docs/registration.md#native-client-transport-check) uses local synthetic model replies. T03 still requires two machines and real model behavior. MCP registration alone does not establish automatic context delivery.
+This is an unpublished development alpha. In a [live two-profile test](docs/validation-2026-12-29.md) a fresh Claude Code session cited the source and reported a missing file after a text-only Codex turn. Codex also received Claude Code context but missed part of the prior work. Two independent client computers and additional turn formats still need verification. The separate [native transport test](docs/registration.md#native-client-transport-check) uses local synthetic replies.
 
 ![Memrova panel showing synthetic checkpoints and sources](docs/images/overview.png)
 

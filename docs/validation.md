@@ -1,5 +1,7 @@
 # Reproduction guide
 
+See [2026-12-29 acceptance evidence](validation-2026-12-29.md) for the latest Linux, Windows, browser, multi-source and live transfer measurements.
+
 Use the pinned Node and pnpm versions. All tests must use synthetic inputs and dedicated homes. A passing test here does not certify external clients, operating systems or a release.
 
 | Command from the repository root | Scope |
@@ -106,7 +108,7 @@ A separate `node tests/large-backup.mjs` run verified and restored an online 606
 
 ## Hybrid search with 100,000 vectors
 
-Build the candidate, then run the test with two permitted logical CPUs on Linux. For a control, copy the same test file into a built checkout of `384bcb3` and use the same command with `timeout 40s` and a temporary directory. A timeout can leave the synthetic database in the chosen temporary directory.
+Build the candidate, then run the test with two permitted logical CPUs on Linux. For a control, copy the same test file into a built checkout of `59e2ac1` and use the same command with `timeout 40s` and a temporary directory. A timeout can leave the synthetic database in the chosen temporary directory.
 
 ```sh
 pnpm build
@@ -129,7 +131,7 @@ A separate `taskset --cpu-list 0` run on the same host also completed with exit 
 
 ## OpenCode reconciliation and daemon responsiveness
 
-Build with the pinned tools. Choose permitted logical CPUs on Linux x64. To reproduce the control, copy the same test into a built checkout of `42bd02f`.
+Build with the pinned tools. Choose permitted logical CPUs on Linux x64. To reproduce the control, copy the same test into a built checkout of `1faec70`.
 
 ```sh
 pnpm build
@@ -143,14 +145,14 @@ The test reports time from launch to socket creation separately from the first r
 
 | Build and CPU affinity | Socket | First request | Warmup | Timed samples | p95 | Maximum |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `42bd02f`, 0 and 1 | 133.47 | Timeout | N/A | 0 | N/A | N/A |
-| `6152ffe`, 0 and 1 | 559.41 | 61.05 | 27.20 | 225 | 5.14 | 97.70 |
-| `6152ffe`, 0 | 176.95 | 79.14 | 64.69 | 235 | 10.15 | 84.30 |
+| `1faec70`, 0 and 1 | 133.47 | Timeout | N/A | 0 | N/A | N/A |
+| `8e093a7`, 0 and 1 | 559.41 | 61.05 | 27.20 | 225 | 5.14 | 97.70 |
+| `8e093a7`, 0 | 176.95 | 79.14 | 64.69 | 235 | 10.15 | 84.30 |
 
 | Build and CPU affinity | Initial pass | Next WAL message | Total replies | Timeouts | Exit code |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `42bd02f`, 0 and 1 | 7190.91 | 120.10 | 7 | 1 | 1 |
-| `6152ffe`, 0 and 1 | 3689.98 | 103.65 | 244 | 0 | 0 |
-| `6152ffe`, 0 | 4268.90 | 28.01 | 248 | 0 | 0 |
+| `1faec70`, 0 and 1 | 7190.91 | 120.10 | 7 | 1 | 1 |
+| `8e093a7`, 0 and 1 | 3689.98 | 103.65 | 244 | 0 | 0 |
+| `8e093a7`, 0 | 4268.90 | 28.01 | 248 | 0 | 0 |
 
 Linux 6.18.64 x64, AMD EPYC 9V45, Node 24.22.3, SQLite 3.54.1. Socket creation is a single observation per run on a shared host. The control failed the timeout assertion. Both batched runs passed. Each batch commits before returning control to the event loop. The per-connection SQL statement cache reuses plans and evaluates visibility on every read. These numbers cover local reconciliation with short prompts and a prefilled ledger. Initial bulk indexing, concurrent collectors, sustained write traffic and constrained VPS resources require separate measurements.

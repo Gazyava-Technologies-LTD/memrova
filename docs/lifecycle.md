@@ -20,7 +20,7 @@ If `/usr/bin/gnome-keyring-daemon` is available, the rehearsal starts it on a fr
 Use this check with a candidate that supports [multiple profiles](sources.md) and a base that can query the same Local Only schema. Both packages must be able to read a source-linked Claude Code checkpoint.
 
 ```sh
-LIFECYCLE_COLLECTORS=1 sh tests/lifecycle-linux.sh 8caee6f 6152ffe
+LIFECYCLE_COLLECTORS=1 sh tests/lifecycle-linux.sh f392118 8e093a7
 ```
 
 The candidate collects nine messages across four synthetic profiles and opens a private interval. The base runs without any collectors. It reads the saved messages and checkpoint while the test appends a private turn to each source. npm removal must preserve the Local Only database as well as both server databases and the paired device cache. After reinstall the candidate must exclude the intervening private turns, accept one new message per profile and keep exactly thirteen message revisions with an empty outbox.
@@ -33,8 +33,8 @@ Debian 13.7 x64, glibc 2.41, Node 24.22.3, pnpm 11.25.0, npm 11.19.1 and GNOME K
 
 | Revision                                   | Local archive SHA-256                                              |
 | ------------------------------------------ | ------------------------------------------------------------------ |
-| `041240e661d6fc9124318bebac39dac7ac5bdf2b` | `7a0861e5b233372058420066a6d619e9ebaa0b75ee1dc5268e83da8b91814fc3` |
-| `6ee506de3f783fe58bee0a5d9afe182708db68e9` | `99cdde184ac04738214624859bb3716ff2acff049bd47b19895b0b5b74b59c37` |
+| `c03a780fc9cd7a6a28da08a2c5a0ad28cb523388` | `7a0861e5b233372058420066a6d619e9ebaa0b75ee1dc5268e83da8b91814fc3` |
+| `535ed9771fa9d1edebca66d2d725cd0b28d2c0d4` | `99cdde184ac04738214624859bb3716ff2acff049bd47b19895b0b5b74b59c37` |
 
 Search returned one record at baseline and two after upgrade, rollback and reinstall. The isolated Secret Service returned the original grant at every step. An unsupported protocol returned HTTP 409 in all four phases. Both builds exited with code 1 when asked to migrate the disposable schema 5 copy, which retained its checksum. Package removal preserved the checksums of all three database files.
 

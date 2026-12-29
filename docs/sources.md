@@ -1,5 +1,7 @@
 # Watch multiple profiles with one daemon
 
+Run the [five-source benchmark](multi-source-scale.md) to check startup, indexing under contention and repeated idle scans. The [measured idle CPU and memory](validation-2026-12-29.md) exceed the target for that workload.
+
 Use `--sources` to watch several approved profiles under the same Memrova home, project and canonical working directory. One daemon serves the local socket, maintains separate source cursors and shares the selected project's search index. Paired mode binds each named profile to that project and sends accepted messages through the same outbox. Local Only writes to a separate cache with no sync.
 
 Create a private UTF-8 JSON file outside shared repositories. Replace every example path with the canonical absolute path on this device. Choose stable profile names, even for multiple installations of the same agent.

@@ -23,7 +23,7 @@ The positive control makes one synthetic IPv4 connection attempt to the document
 
 ## Recorded run and limits
 
-Linux x64, kernel 6.18.64, Node 24.22.3 and strace 6.13. The build of `0ac9e29cac0d8fb8faec2954861302b0287ac4bf` ran in a separate temporary checkout. The IPv4 control was detected. The 20 traced Memrova invocations, including three foreground daemon starts, showed only `AF_UNIX` and zero nonlocal socket calls. Two messages, one evidence-backed memory, source-linked context and an empty Local Only outbox were verified.
+Linux x64, kernel 6.18.64, Node 24.22.3 and strace 6.13. The build of `71cb28253ed08a783e10c4b9093c29539439ba50` ran in a separate temporary checkout. The IPv4 control was detected. The 20 traced Memrova invocations, including three foreground daemon starts, showed only `AF_UNIX` and zero nonlocal socket calls. Two messages, one evidence-backed memory, source-linked context and an empty Local Only outbox were verified.
 
 The run with OpenCode `2.6.7` and Gemini CLI `0.74.1` traced 52 Memrova invocations, including nine foreground daemon starts. The IPv4 control was detected and the Memrova traces contained only `AF_UNIX`, with zero nonlocal socket calls. The Local Only cache had eight indexed messages and no outbox rows. The preexisting linked cache stayed byte-for-byte unchanged.
 

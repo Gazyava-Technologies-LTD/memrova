@@ -1,6 +1,6 @@
 # T17 Linux idle process measurement
 
-The two foreground device services and their server ran for ten minutes after indexing. The scenario uses disposable credentials, an independent D-Bus session, GNOME Keyring Secret Service, loopback HTTP, and two synthetic checkouts. The source during the measured run was `6ee506de3f783fe58bee0a5d9afe182708db68e9` with the idle test scripts overlaid.
+The two foreground device services and their server ran for ten minutes after indexing. The scenario uses disposable credentials, an independent D-Bus session, GNOME Keyring Secret Service, loopback HTTP, and two synthetic checkouts. The source during the measured run was `535ed9771fa9d1edebca66d2d725cd0b28d2c0d4` with the idle test scripts overlaid.
 
 ## Reproduction
 
@@ -40,7 +40,7 @@ The same isolated build also passed the ordinary device harness with both `MEMRO
 
 ## Repeat after reducing idle work
 
-The second run used the daemon sources from `ec99005`, staged in a separate checkout built with the same frozen dependencies. Its event listener reconciles immediately when a stream connects or drops. An open, greeted stream uses a ten-second fallback poll. The transcript watcher avoids rewriting a fully consumed, unchanged checkpoint. Both devices still performed the same initial transfer and indexing steps. The cache for A was 176,128 bytes. The message and vector counts and the other database file sizes were unchanged.
+The second run used the daemon sources from `a8ee81c`, staged in a separate checkout built with the same frozen dependencies. Its event listener reconciles immediately when a stream connects or drops. An open, greeted stream uses a ten-second fallback poll. The transcript watcher avoids rewriting a fully consumed, unchanged checkpoint. Both devices still performed the same initial transfer and indexing steps. The cache for A was 176,128 bytes. The message and vector counts and the other database file sizes were unchanged.
 
 The repeat started at 22:06 UTC on December 26, 2026 with the same command, host, small corpus and sampling method. The harness exited with code 0 after 600.006 seconds and 601 samples. Unrelated development tasks were active on this shared host.
 

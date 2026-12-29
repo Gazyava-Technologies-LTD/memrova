@@ -1,5 +1,7 @@
 # Local history compatibility
 
+The [2026-12-29 run](validation-2026-12-29.md) adds live Claude Code and Codex subscription trials. Codex text recovery was observed on 0.172.0-alpha.2. A custom execution turn remained history-only. See the [turn requirements](codex-recovery.md). The table below describes the earlier isolated checks.
+
 Checked on 2026-12-26 and 2026-12-27 with Linux x64 and Node 24.22.3. Only synthetic sessions were used. No account, model request, subscription, chat database migration or live registration was needed.
 
 | Component | Evidence | Limit |
