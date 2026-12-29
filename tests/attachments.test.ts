@@ -226,28 +226,35 @@ test('keeps the original revision and refuses portable export once the current s
   )
 })
 
-test('refuses a conflicted source without discarding its prior attachment', () => {
-  const first = addAttachment(home, options())
-  withDatabase(
-    home,
-    project,
-    (db) => {
-      const { payload } = db
-        .prepare('SELECT payload FROM messages WHERE stream=? AND id=?')
-        .get(stream, message)!
-      expect(
-        applyOwner(db, stream, {
-          type: 'message.put',
-          entity_id: message,
-          op_id: 'conflict',
-          base_rev: null,
-          payload: { ...JSON.parse(String(payload)), redacted_text: 'A different account of the same turn' },
-        }).outcome,
-      ).toBe('conflict')
-      expect(() => portableAttachments(db, project)).toThrow(/conflicted/i)
-      expect(db.prepare('SELECT id FROM attachments').get()!.id).toBe(first.id)
-    },
-    false,
-  )
-  expect(() => addAttachment(home, options())).toThrow(/conflicted/i)
-})
+test(
+  'refuses a conflicted source without discarding its prior attachment',
+  () => {
+    const first = addAttachment(home, options())
+    withDatabase(
+      home,
+      project,
+      (db) => {
+        const { payload } = db
+          .prepare('SELECT payload FROM messages WHERE stream=? AND id=?')
+          .get(stream, message)!
+        expect(
+          applyOwner(db, stream, {
+            type: 'message.put',
+            entity_id: message,
+            op_id: 'conflict',
+            base_rev: null,
+            payload: {
+              ...JSON.parse(String(payload)),
+              redacted_text: 'A different account of the same turn',
+            },
+          }).outcome,
+        ).toBe('conflict')
+        expect(() => portableAttachments(db, project)).toThrow(/conflicted/i)
+        expect(db.prepare('SELECT id FROM attachments').get()!.id).toBe(first.id)
+      },
+      false,
+    )
+    expect(() => addAttachment(home, options())).toThrow(/conflicted/i)
+  },
+  process.platform === 'win32' ? 15_000 : 5_000,
+)

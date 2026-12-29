@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, mkdtempSync, rmSync } from 'node:fs'
+import { readFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 import { documentLinks } from './doc-links.mjs'
-const destination = mkdtempSync(join(tmpdir(), 'memrova-pack-'))
+const destination = mkdtempSync(join(realpathSync.native(tmpdir()), 'memrova-pack-'))
 try {
   const [archive] = JSON.parse(
     execFileSync(
