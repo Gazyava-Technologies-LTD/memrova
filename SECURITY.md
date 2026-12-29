@@ -2,7 +2,9 @@
 
 ## Report a security issue
 
-Email [kuroleesov@proton.me](mailto:kuroleesov@proton.me) privately with the subject **Memrova security report**. Please keep the details out of public issues, discussions and pull requests.
+[Report a vulnerability privately on GitHub](https://github.com/Gazyava-Technologies-LTD/memrova/security/advisories/new). Sign in to GitHub to open the form. If you cannot use GitHub, email [kuroleesov@proton.me](mailto:kuroleesov@proton.me) with the subject **Memrova security report**.
+
+Keep the details out of public issues, discussions and pull requests.
 
 Include the affected version or commit, operating system, affected component and potential impact. Describe how to reproduce the behavior using a disposable profile and synthetic data. If a safe example is difficult to produce, send a short description first. Never send real transcripts, raw logs, databases, screenshots containing personal information, pairing codes, recovery keys or tokens.
 
