@@ -10,7 +10,23 @@ With Node 24.22.3 and pnpm 11.25.0, `pnpm check` passed on Linux x64 under WSL2 
 
 - **T12 remains partial.** Seven Chromium suites, five Firefox suites and two WebKit suites passed on Windows. The standalone demo served English and Russian data on loopback. WebKit exercised the demo and [recovery from a missing session](panel.md#browser-checks). On Ubuntu 24.04 x64, WebKit 26.0 completed password and local recovery link sign-in over trusted HTTPS. Reuse was refused in a fresh context. An installed PWA on a physical phone and a full accessibility review remain open.
 - **T13 remains partial.** The owner confirmed `/status`, `/settings` and the sign-in counter from the [private relay](telegram-relay.md) in Telegram. The relay uses a local Unix socket. The main server stayed on loopback throughout the relay update. Live sign-in via a one-use link or a Mini App requires a separate trusted HTTPS setup.
-- **T16 remains partial.** The bilingual setup commands match. A fresh synthetic home completed owner creation and panel startup. The archive includes a blank credential template. [Linux x64 and ARM64](https://github.com/Gazyava-Technologies-LTD/memrova/actions/runs/52557572330) each passed 359 tests with three skips and produced identical local archives at `4f8ecce`. Both installed and reinstalled the CLI offline after the first dependency download. The x64 job also passed the browser suites and the offline Docker check. Windows and Intel macOS reported path differences in temporary fixtures on that run. Real login activation and the rest of the platform matrix need independent evidence.
+- **T16 remains partial.** The [five-platform build](#package-installation) and [Linux user manager activation](autostart.md#user-manager-activation) passed. Desktop sign-in, service integration on Windows and macOS, and upgrades across schema changes still need separate checks.
+
+## Package installation
+
+[GitHub Actions for `018068f`](https://github.com/Gazyava-Technologies-LTD/memrova/actions/runs/52560242315) used Node.js 24.22.3 and pnpm 11.25.0. All rows cover installation of the local npm archive, CLI startup, FTS5, sqlite-vec, loading the keyring module, refusal of a newer schema and offline reinstall with unchanged databases. Test totals are per platform and exclude skipped cases.
+
+| Runner | CPU | Passed | Skipped |
+| --- | --- | ---: | ---: |
+| Ubuntu 24.04 | x64 | 359 | 3 |
+| Ubuntu 24.04 | ARM64 | 359 | 3 |
+| Windows Server 2025 | x64 | 334 | 28 |
+| macOS 15 | Intel | 345 | 17 |
+| macOS 15 | Apple silicon | 345 | 17 |
+
+An earlier run failed when temporary paths contained 8.3 aliases on Windows or the `/var` symlink on macOS. Resolving the test root before creating fixtures preserved application path checks. The Apple silicon job passed on retry after runner availability interrupted the first attempt.
+
+At `018068f`, Windows line endings produced a different package digest. Two local builds of the same source reproduced both hashes. Of 302 files, 109 differed only by line endings and the generated panel HTML had one extra blank line. The checkout now pins LF for text. CI compares the SHA-256 digests of all five installed archives and fails if a platform is missing or differs.
 
 ## Historical baseline before the live rerun
 
@@ -41,6 +57,6 @@ pnpm test:browser
 pnpm benchmark
 ```
 
-The [CI workflow](https://github.com/Gazyava-Technologies-LTD/memrova/actions/workflows/ci.yml) runs the build and local archive installation independently on Linux x64 and ARM64, Windows x64, and both Intel and Apple silicon macOS. Ubuntu 24.04 x64 also runs Chromium, Firefox, WebKit and the offline container check. Each run records the architecture and archive checksum. A passing package check covers the local CLI and synthetic database lifecycle. Desktop sign-in, service activation and access to a real keyring need separate checks.
+The [CI workflow](https://github.com/Gazyava-Technologies-LTD/memrova/actions/workflows/ci.yml) runs the build and local archive installation independently on Linux x64 and ARM64, Windows x64, and both Intel and Apple silicon macOS. Ubuntu 24.04 x64 also runs Chromium, Firefox, WebKit and the offline container check. Each run records the architecture and archive checksum. A passing package check covers the local CLI and synthetic database lifecycle. The user manager test runs separately in a disposable Linux environment.
 
 [Validation commands](validation.md) document Chromium, GNOME Secret Service and the isolated container check. Native application checks require the separate version-pinned harnesses documented above. Running the hosted cross-platform workflow and publishing packages are separate operations.

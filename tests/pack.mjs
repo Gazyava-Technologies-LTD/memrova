@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, readFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -57,18 +57,23 @@ try {
   assert.deepEqual([...missing], [], 'Missing local links in the npm archive')
   const path = join(destination, archive.filename)
   const bytes = readFileSync(path)
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
   console.log(
     JSON.stringify({
       name: archive.filename,
       files: files.length,
       localLinks,
       size: bytes.length,
-      sha256: createHash('sha256').update(bytes).digest('hex'),
+      sha256,
     }),
   )
   if (process.argv.includes('--install')) {
     const { verifyInstall } = await import('./installed-package.mjs')
     verifyInstall(destination, path, createHash('sha512').update(bytes).digest('base64'))
+    if (process.argv.includes('--report-digest')) {
+      assert(process.env.GITHUB_OUTPUT, 'Expected a GitHub Actions step output file')
+      appendFileSync(process.env.GITHUB_OUTPUT, `${process.platform}_${process.arch}=${sha256}\n`)
+    }
   }
 } finally {
   rmSync(destination, { recursive: true, force: true, maxRetries: 3 })

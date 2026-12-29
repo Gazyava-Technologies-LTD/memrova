@@ -1,3 +1,3 @@
-# Files executed on Linux must also work in a Windows checkout mounted in WSL.
-*.sh text eol=lf
-examples/systemd/* text eol=lf
+# Package sources and generated web assets must be identical across checkouts.
+* text=auto eol=lf
+*.png binary

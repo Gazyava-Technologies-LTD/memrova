@@ -19,7 +19,7 @@ This is a development alpha. [Live trials](acceptance-recheck.md#live-task-trans
 | --- | --- |
 | Panel | A physical phone, installed PWA and a full accessibility review. [Trusted HTTPS in WebKit](panel.md#browser-checks) passed on Linux. |
 | Telegram | Sign in through a real Mini App and a one-use link over trusted HTTPS. Private chat commands and a sign-in alert have already been received. |
-| Installation | Native Windows service transport, activation at login and cross-platform upgrades and rollbacks. |
+| Installation | Desktop login, Windows and macOS background services, and cross-platform upgrades and rollbacks. [Package installation](acceptance.md#package-installation) passed on five configurations. |
 | Performance | A minimum-spec host including the OS, client-side vector transfer and wide-area network measurements. |
 
 See the [acceptance matrix](acceptance-recheck.md#matrix), [development guide](../CONTRIBUTING.md) and [change log](../CHANGELOG.md). The [original architecture](../ARCHITECTURE.md) and [milestones](../ROADMAP.md) are design documents in Russian. Their target features can extend beyond the current build.

@@ -33,7 +33,7 @@ These trials exercised the adapter and hook fixes during development. Subsequent
 | T13 | Partial | Password, one-use links and signed Mini App fixtures, wrong owner, replay, expiry and recovery without a bot. The owner confirmed live private chat replies and a sign-in alert. Real link and WebView sign-in remain open. |
 | T14 | Passed on labelled corpus | [61 RU/EN queries](retrieval-quality.md), constrained context and repeated consolidation. Hybrid Hit@5 and Recall@5 reached 94.34%, MRR@5 0.7327, zero closed results or broken citations. Four of eight unanswerable queries still produced candidates. |
 | T15 | Passed on controlled adapters | Concurrent reservations, cancellation, timeout, exhaustion and absent credentials. No paid provider used. |
-| T16 | Partial | Linux and Windows x64 package lifecycle and offline container passed. [Linux ARM64](acceptance.md) passed installation and offline reinstall. Real activation at login, other platform checks and native Windows daemon transport remain open. |
+| T16 | Partial | [Local package installation](acceptance.md#package-installation) passed on five platform and CPU combinations. [Linux user manager activation](autostart.md#user-manager-activation) passed across fresh sessions. Desktop login, Windows and macOS background services, and schema-changing upgrades remain open. |
 | T17 | Partial | Local search and installed CLI targets passed. One logical CPU and a 512 MiB process group limit were tested. Large-database CLI timing varies. A complete minimum-spec host, remote vector exchange and WAN latency remain open. |
 
 ## Rerun conditions

@@ -2,7 +2,10 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
-- Add a [private reporting contact](SECURITY.md#report-a-security-issue), an [English project overview](docs/overview.md) and checks for broken section links and accidentally tracked private files.
+- Enable [private reports on GitHub](SECURITY.md#report-a-security-issue) and keep the email fallback.
+- Test [installation on five platforms](docs/acceptance.md#package-installation), compare archive digests and normalize text line endings across checkouts.
+- Exercise [Linux user manager activation](docs/autostart.md#user-manager-activation) and [WebKit sign-in over trusted HTTPS](docs/panel.md#browser-checks) with disposable profiles.
+- Add an [English project overview](docs/overview.md) and checks for broken section links and accidentally tracked private files.
 - Align the bilingual demo with the [live handoff results](docs/acceptance-recheck.md#live-task-transfer). Reset the source view and its navigation link together.
 - Rank search keys before reading eligible revisions. [One-core measurements](docs/acceptance-recheck.md#windows-process-limits) include the initial failure and the repeat runs.
 
