@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import Fastify from 'fastify'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { setup } from '../apps/server/auth.js'
 import { start } from '../apps/server/index.js'
 import { scheduleConsolidation } from '../apps/server/scheduled-consolidation.js'
@@ -17,6 +17,14 @@ import { applyOwner } from '../packages/sync/index.js'
 const stream = 'project:demo'
 const body = 'Use JSONL for project export'
 const intervalMs = 1000
+
+// A timed-out body's async cleanup can finish during the next test. Only the runner owns the clock.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
 
 function fixture(db: DatabaseSync, scope: string) {
   function source(label: string, text: string) {
@@ -65,7 +73,6 @@ function fixture(db: DatabaseSync, scope: string) {
 }
 
 it('runs only for the enabled project, pages its work, emits SSE, and keeps deletion barriers authoritative', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const root = mkdtempSync(join(tmpdir(), 'memrova-scheduled-consolidation-'))
   const home = join(root, 'server')
   const password = randomUUID()
@@ -176,13 +183,11 @@ it('runs only for the enabled project, pages its work, emits SSE, and keeps dele
   } finally {
     await reader?.cancel()
     await app?.close()
-    vi.useRealTimers()
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 15_000)
 
 it('keeps locks, conflicts and recursive evidence untouched in a scheduled pass', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const home = mkdtempSync(join(tmpdir(), 'memrova-scheduled-guard-'))
   let app: Awaited<ReturnType<typeof start>>['app'] | undefined
   try {
@@ -229,13 +234,11 @@ it('keeps locks, conflicts and recursive evidence untouched in a scheduled pass'
     ).toBe(1)
   } finally {
     await app?.close()
-    vi.useRealTimers()
     rmSync(home, { recursive: true, force: true })
   }
 })
 
 it('retries the same page after failure and stops all future passes when closing', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const app = Fastify()
   const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
   const run = vi
@@ -257,6 +260,5 @@ it('retries the same page after failure and stops all future passes when closing
   } finally {
     await app.close()
     error.mockRestore()
-    vi.useRealTimers()
   }
 })

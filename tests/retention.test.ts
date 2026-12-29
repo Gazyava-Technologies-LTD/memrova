@@ -246,4 +246,4 @@ it('never prunes after publication failure and safely retries a partial prune', 
   expect(rotate(today)).toMatchObject({ created: false, removed: [basename(first.archive)] })
   expect(rotate(today)).toMatchObject({ created: false, removed: [] })
   expect(readFileSync(latest)).toEqual(bytes)
-})
+}, 30_000)

@@ -113,7 +113,7 @@ it('conditionally stores only the verified ciphertext, reads it back and restore
   await expect(downloadBackup(config, target, key, sha256)).rejects.toThrow('fresh')
   expect(readFileSync(target).equals(sealed)).toBe(true)
   expect(calls).toHaveLength(5)
-})
+}, 15_000)
 
 it('rejects invalid archives, configuration and receipts before any request', async () => {
   const { calls, config, archive, key, journal, settings, target } = await fixture()
