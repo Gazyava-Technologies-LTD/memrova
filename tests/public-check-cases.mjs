@@ -6,6 +6,22 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { documentLinks } from './doc-links.mjs'
+import { checkCompiledFiles } from './compiled-files.mjs'
+
+test('packing rejects leftover compiler output while allowing hashed browser assets', () => {
+  const present = (path) => path === 'packages/adapters/current.ts'
+  const prefix = 'dist/packages/adapters/'
+  checkCompiledFiles(
+    [prefix + 'current.js', prefix + 'current.d.ts', 'dist/apps/web/dist/assets/index-a.js'],
+    present,
+  )
+  for (const extension of ['js', 'd.ts']) {
+    assert.throws(
+      () => checkCompiledFiles([prefix + 'removed.' + extension], present),
+      /Missing TypeScript source/,
+    )
+  }
+})
 
 test('links to repository-only sources are checked in Git and excluded from package requirements', () => {
   const prose =
@@ -21,7 +37,10 @@ test('README chart links include both the mobile source and the default image', 
   const picture = '<source media="(max-width: 720px)" srcset="./compact.svg"><img src="./wide.svg">'
   for (const packaged of [true, false]) {
     const links = [...documentLinks('README.md', picture, packaged)]
-    assert.deepEqual(links.map((link) => link.resolved), ['compact.svg', 'wide.svg'])
+    assert.deepEqual(
+      links.map((link) => link.resolved),
+      ['compact.svg', 'wide.svg'],
+    )
   }
 })
 

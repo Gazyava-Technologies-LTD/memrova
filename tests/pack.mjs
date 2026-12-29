@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 import { documentLinks } from './doc-links.mjs'
+import { checkCompiledFiles } from './compiled-files.mjs'
 const index = process.argv.indexOf('--schema4')
 if (index !== -1) {
   assert(
@@ -23,6 +24,7 @@ try {
     ),
   )
   const files = archive.files.map((file) => file.path)
+  checkCompiledFiles(files)
   assert.equal(
     files.filter((path) => /^dist\/apps\/web\/dist\/assets\/index-.*\.js$/.test(path)).length,
     1,

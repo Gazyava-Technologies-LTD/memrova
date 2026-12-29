@@ -42,6 +42,7 @@
   ],
   "scripts": {
     "demo": "node apps/web/demo.mjs",
+    "prepack": "node tests/compiled-files.mjs",
     "check:public": "node --test tests/public-check-cases.mjs && node tests/public-check.mjs && node tests/resume-benchmark/charts.mjs",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",

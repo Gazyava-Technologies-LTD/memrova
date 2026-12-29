@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Reject JavaScript and declarations left behind by removed TypeScript modules before [packing a release](docs/acceptance.md#package-installation).
+
 - Refresh the [offline panel](docs/panel.md#updating-the-offline-panel) on each changed build. Keep the last working interface through an interrupted update.
 
 - Verify [rollback after an attachment upgrade](docs/lifecycle.md#rollback-after-a-project-schema-change) using two installed packages, both encrypted snapshots and a later deletion journal.
