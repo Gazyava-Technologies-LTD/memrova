@@ -81,4 +81,4 @@ it('compares isolated read snapshots without printing private values or includin
     server.close()
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 15_000)

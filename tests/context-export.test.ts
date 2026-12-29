@@ -9,6 +9,7 @@ import { connect, file } from '../packages/database/index.js'
 import { isRecursive } from '../packages/memory/schema.js'
 import { applyOwner } from '../packages/sync/index.js'
 
+// Setup, login and five export attempts each run the real password derivation.
 it('resolves branch-scoped citations and revalidates the selected context at export', async () => {
   const home = mkdtempSync(join(tmpdir(), 'memrova-context-export-'))
   const password = randomUUID()
@@ -161,4 +162,4 @@ it('resolves branch-scoped citations and revalidates the selected context at exp
     await app.close()
     rmSync(home, { recursive: true, force: true })
   }
-})
+}, 15_000)

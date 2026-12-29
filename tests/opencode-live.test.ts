@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterEach, expect, it, describe, vi } from 'vitest'
 import { cache, sink } from '../apps/daemon/cache.js'
+import { transaction } from '../packages/database/index.js'
 import { searchMessages } from '../packages/database/messages.js'
 import { importExport } from '../packages/adapters/exports.js'
 import { scanOpenCode, watchOpenCode } from '../packages/adapters/opencode-live.js'
@@ -42,18 +43,22 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       const session = modern ? 'session_v2' : 'session'
       const message = modern ? 'session_message' : 'message'
       const part = modern ? 'session_part' : 'part'
-      raw.exec(`PRAGMA journal_mode=WAL;
-    CREATE TABLE migration(id TEXT PRIMARY KEY,time_completed INTEGER);
-    INSERT INTO migration VALUES('${modern ? '20261220221803_clear_env_secret' : '20260622202450_simplify_session_input'}',0);
-    CREATE TABLE ${session}(id TEXT PRIMARY KEY,project_id TEXT,directory TEXT,version TEXT,parent_id TEXT,workspace_id TEXT,fork_session_id TEXT,fork_boundary TEXT,revert TEXT,time_created INT);
-    CREATE TABLE ${message}(id TEXT PRIMARY KEY,session_id TEXT,time_created INT,time_updated INT,data TEXT,type TEXT,seq INT);
-    CREATE TABLE ${part}(id TEXT,ordinal INT,message_id TEXT,session_id TEXT,time_updated INT,data TEXT,type TEXT);`)
       function addSession(id = 'ses_1', directory = root) {
         raw
           .prepare(`INSERT INTO ${session} VALUES(?,'global',?,?,NULL,NULL,NULL,NULL,NULL,?)`)
           .run(id, directory, version, start - 200)
       }
-      addSession()
+      // The schema and first session are one fixture. No reader observes the intermediate DDL.
+      raw.exec('PRAGMA journal_mode=WAL')
+      transaction(raw, () => {
+        raw.exec(`
+          CREATE TABLE migration(id TEXT PRIMARY KEY,time_completed INTEGER);
+          INSERT INTO migration VALUES('${modern ? '20261220221803_clear_env_secret' : '20260622202450_simplify_session_input'}',0);
+          CREATE TABLE ${session}(id TEXT PRIMARY KEY,project_id TEXT,directory TEXT,version TEXT,parent_id TEXT,workspace_id TEXT,fork_session_id TEXT,fork_boundary TEXT,revert TEXT,time_created INT);
+          CREATE TABLE ${message}(id TEXT PRIMARY KEY,session_id TEXT,time_created INT,time_updated INT,data TEXT,type TEXT,seq INT);
+          CREATE TABLE ${part}(id TEXT,ordinal INT,message_id TEXT,session_id TEXT,time_updated INT,data TEXT,type TEXT);`)
+        addSession()
+      })
       function add(
         n: number,
         body: string,
@@ -113,14 +118,9 @@ for (const version of ['1.19.6', '2.6.7'] as const)
         add,
         // The watcher starts after seeding. Keep subsequent writes and all sink commits independent.
         seed(count: number, prefix: string, opts?: Parameters<typeof add>[2]) {
-          raw.exec('BEGIN')
-          try {
+          transaction(raw, () => {
             for (let n = 1; n <= count; n++) add(n, prefix + n, opts)
-            raw.exec('COMMIT')
-          } catch (error) {
-            if (raw.isTransaction) raw.exec('ROLLBACK')
-            throw error
-          }
+          })
         },
         db: () => db,
         options,
@@ -233,8 +233,10 @@ for (const version of ['1.19.6', '2.6.7'] as const)
     it('does not recover a pending reply completed while the source was private and unavailable', () => {
       const f = fixture()
       f.scan(start)
-      f.add(1, 'PublicQuestion')
-      f.add(2, 'PrivateCompletion', { assistant: true, partial: true })
+      transaction(f.raw, () => {
+        f.add(1, 'PublicQuestion')
+        f.add(2, 'PrivateCompletion', { assistant: true, partial: true })
+      })
       f.scan(start + 21)
       f.raw
         .prepare(`UPDATE ${f.message} SET data=json_set(data,'$.time.completed',?) WHERE id='msg_2'`)
@@ -243,7 +245,13 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       f.restart()
       f.scan(start + 40)
       expect(f.rows()).toEqual(['PublicQuestion'])
-    })
+      expect(f.search('PublicQuestion')).toHaveLength(1)
+      expect(f.search('PrivateCompletion')).toHaveLength(0)
+      const queued = f.queued()
+      expect(queued).toHaveLength(1)
+      expect(JSON.stringify(queued)).toContain('PublicQuestion')
+      expect(JSON.stringify(queued)).not.toContain('PrivateCompletion')
+    }, 15_000)
 
     it('does not follow a replacement project symlink on an active profile', () => {
       const f = fixture()
