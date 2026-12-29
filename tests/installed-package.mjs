@@ -4,9 +4,10 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { verifyTransition } from './installed-rollback.mjs'
 
 // Use a disposable consumer outside the checkout. npm run exercises the generated CLI shim on each OS.
-export function verifyInstall(work, archive, sha512) {
+export function verifyInstall(work, archive, sha512, previous) {
   const cwd = join(work, 'consumer')
   const home = join(work, 'profile')
   mkdirSync(cwd)
@@ -27,10 +28,10 @@ export function verifyInstall(work, archive, sha512) {
   const command = (root, ...args) => [npm, 'run', '--silent', 'cli', '--', ...args, '--home', root, '--json']
   const cli = (...args) => JSON.parse(run(...command(home, ...args)))
   const bin = join(cwd, 'node_modules', '.bin', process.platform === 'win32' ? 'memrova.cmd' : 'memrova')
-  function install(...flags) {
-    change('install', '--save-exact', '--include=optional', archive, ...flags)
+  function install(tarball, expected, ...flags) {
+    change('install', '--save-exact', '--include=optional', tarball, ...flags)
     const lock = JSON.parse(readFileSync(join(cwd, 'package-lock.json'), 'utf8'))
-    assert.equal(lock.packages['node_modules/memrova'].integrity, 'sha512-' + sha512)
+    assert.equal(lock.packages['node_modules/memrova'].integrity, 'sha512-' + expected)
     assert(existsSync(bin))
     // Load native modules in a child so Windows can remove the library after the check.
     run(
@@ -38,7 +39,7 @@ export function verifyInstall(work, archive, sha512) {
       "require('node:assert/strict').equal(typeof require('@napi-rs/keyring').AsyncEntry, 'function')",
     )
   }
-  install()
+  install(archive, sha512)
   const first = cli('migrate', 'atlas', 'bravo')
   assert.equal(first.initialized, true)
   assert.equal(first.fts5, true)
@@ -62,7 +63,8 @@ export function verifyInstall(work, archive, sha512) {
   assert(!existsSync(bin))
   assert(!existsSync(join(cwd, 'node_modules', 'memrova')))
   assert.deepEqual(files.map(hash), before)
-  install('--offline')
+  const installCandidate = () => install(archive, sha512, '--offline')
+  installCandidate()
   assert.deepEqual(files.map(hash), before)
   const status = cli('status')
   assert.deepEqual(
@@ -98,4 +100,10 @@ export function verifyInstall(work, archive, sha512) {
     process.arch,
     'install, offline reinstall, isolated search and schema refusal passed',
   )
+  if (previous) {
+    const priorIntegrity = createHash('sha512').update(readFileSync(previous)).digest('base64')
+    assert.notEqual(priorIntegrity, sha512, 'Use a distinct schema 4 package')
+    const installBase = () => install(previous, priorIntegrity, '--offline')
+    verifyTransition({ work, options, run, command, installBase, installCandidate })
+  }
 }

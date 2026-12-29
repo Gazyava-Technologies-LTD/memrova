@@ -2,6 +2,9 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Verify [rollback after an attachment upgrade](docs/lifecycle.md#rollback-after-a-project-schema-change) using two installed packages, both encrypted snapshots and a later deletion journal.
+- Add [reproducible search and checkout comparisons](docs/resume-benchmark.md) in both READMEs.
+
 - Enable [private reports on GitHub](SECURITY.md#report-a-security-issue) and keep the email fallback.
 - Test [installation on five platforms](docs/acceptance.md#package-installation), compare archive digests and normalize text line endings across checkouts.
 - Exercise [Linux user manager activation](docs/autostart.md#user-manager-activation) and [WebKit sign-in over trusted HTTPS](docs/panel.md#browser-checks) with disposable profiles.

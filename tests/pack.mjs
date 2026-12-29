@@ -1,10 +1,18 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, readFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { strict as assert } from 'node:assert'
 import { documentLinks } from './doc-links.mjs'
+const index = process.argv.indexOf('--schema4')
+if (index !== -1) {
+  assert(
+    process.argv.includes('--install') && process.argv[index + 1]?.endsWith('.tgz'),
+    'Expected --install --schema4 PREVIOUS.tgz',
+  )
+}
+const previous = index < 0 ? undefined : resolve(process.argv[index + 1])
 const destination = mkdtempSync(join(realpathSync.native(tmpdir()), 'memrova-pack-'))
 try {
   const [archive] = JSON.parse(
@@ -74,7 +82,7 @@ try {
   )
   if (process.argv.includes('--install')) {
     const { verifyInstall } = await import('./installed-package.mjs')
-    verifyInstall(destination, path, createHash('sha512').update(bytes).digest('base64'))
+    verifyInstall(destination, path, createHash('sha512').update(bytes).digest('base64'), previous)
     if (process.argv.includes('--report-digest')) {
       assert(process.env.GITHUB_OUTPUT, 'Expected a GitHub Actions step output file')
       appendFileSync(process.env.GITHUB_OUTPUT, `${process.platform}_${process.arch}=${sha256}\n`)

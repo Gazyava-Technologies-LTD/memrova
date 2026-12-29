@@ -39,3 +39,22 @@ Debian 13.7 x64, glibc 2.41, Node 24.22.3, pnpm 11.25.0, npm 11.19.1 and GNOME K
 Search returned one record at baseline and two after upgrade, rollback and reinstall. The isolated Secret Service returned the original grant at every step. An unsupported protocol returned HTTP 409 in all four phases. Both builds exited with code 1 when asked to migrate the disposable schema 5 copy, which retained its checksum. Package removal preserved the checksums of all three database files.
 
 The rehearsal covers foreground startup from local npm archives and same-schema package rollback. A rollback across a schema change needs a verified pre-upgrade snapshot and a recovery plan for writes made after the snapshot. Installer-driven upgrades, OS service autostart, other operating systems and other architectures require separate acceptance. [Backup and recovery](operations.md) · [T16](testing.md)
+
+## Rollback after a project schema change
+
+The [installation matrix](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/.github/workflows/ci.yml) also builds revision `013a9e581f00c5e93ccdc4ed160deb1400e3a92b`, the last version before project attachments. To repeat the test, build that revision in a separate checkout with its frozen lockfile, run `pnpm build` and `pnpm build:web` there, then run `npm pack --ignore-scripts`. From the candidate checkout with dependencies installed, run the commands below. Use a trusted local archive you built yourself. Both builds have the same version string, so the test checks npm's SHA-512 integrity for each installation.
+
+```sh
+pnpm build
+pnpm build:web
+npm run check:install -- --schema4 /path/to/previous/memrova-0.1.0-alpha.0.tgz
+```
+
+The first candidate install populates a disposable npm cache. The [transition test](https://github.com/Gazyava-Technologies-LTD/memrova/blob/HEAD/tests/installed-rollback.mjs) makes all subsequent package changes in offline mode in the same consumer directory.
+
+1. The earlier package initializes a catalogue and two projects at schema 4. It writes two synthetic messages and creates and verifies an encrypted snapshot.
+2. Installing the candidate leaves all three databases on schema 4. Attaching two approved files upgrades only the selected project. After a second verified snapshot, the fixture deletes one message and writes an independent deletion journal.
+3. Reinstalling the earlier package must reject migration of the upgraded project and verification and restoration of the mixed snapshot. All three original database files must retain their checksums. The earlier package restores the pre-upgrade snapshot to a fresh directory with the current journal.
+4. Reinstalling the candidate restores the mixed snapshot to a second fresh directory. Both recoveries must pass SQLite integrity checks, retain the surviving message in full-text search and exclude the deleted message. Only the newer snapshot contains the retained attachment.
+
+For an actual rollback, stop writers first. Preserve the upgraded storage and the latest verified snapshot separately. The current deletion journal keeps deleted records from reappearing. It cannot reconstruct new records in an older snapshot. Reconcile later writes before reopening the service. See [attachment compatibility](portable-attachments.md#attach-a-reviewed-file) and [recovery procedures](operations.md).

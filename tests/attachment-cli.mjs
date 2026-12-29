@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -16,6 +16,7 @@ import { onlineBackup } from '../dist/packages/backup/online.js'
 import { acquireWriter } from '../dist/packages/backup/lock.js'
 import { connect, file, migrate } from '../dist/packages/database/index.js'
 import { applyOwner, deleteEntity } from '../dist/packages/sync/index.js'
+import { digest, seed } from './attachment-fixture.mjs'
 
 const cli = resolve('dist/apps/cli/index.js')
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'memrova-attachment-')))
@@ -27,7 +28,6 @@ const key = randomBytes(32)
 const keyFile = join(root, 'recovery.key')
 const project = 'notes'
 const stream = 'project:' + project
-const digest = (value) => createHash('sha256').update(value).digest('hex')
 const path = join(root, 'review.txt')
 const marker = 'Synthetic attachment. Проверка переноса.\n'
 const message = digest('purge')
@@ -49,44 +49,11 @@ function run(args, success = true, executable = cli) {
   return JSON.parse(result.stdout)
 }
 
-function seed() {
-  const { db } = connect(file(home, project))
-  try {
-    for (const [seq, label] of ['retain', 'purge'].entries()) {
-      const id = digest(label)
-      const result = applyOwner(db, stream, {
-        type: 'message.put',
-        entity_id: id,
-        op_id: label,
-        base_rev: null,
-        payload: {
-          id,
-          conversation_id: digest('session'),
-          native_key: id,
-          native_id: id,
-          source: 'codex',
-          profile: 'fixture',
-          branch: 'main',
-          seq: seq + 1,
-          role: 'user',
-          kind: 'text',
-          origin_type: 'log',
-          occurred_at: new Date().toISOString(),
-          redacted_text: label,
-        },
-      })
-      assert.equal(result.outcome, 'applied')
-    }
-  } finally {
-    db.close()
-  }
-}
-
 try {
   mkdirSync(directory, { mode: 0o700 })
   writeFileSync(keyFile, key.toString('hex'), { mode: 0o600 })
   migrate(home, [project])
-  seed()
+  seed(home, project, { connect, file }, { applyOwner })
   const attach = [
     'attachment',
     'add',
