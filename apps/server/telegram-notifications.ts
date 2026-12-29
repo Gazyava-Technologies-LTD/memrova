@@ -63,9 +63,9 @@ export function securityNotifications(send: (text: string) => Promise<unknown>) 
   }
 
   return {
-    notify(event: SecurityEvent) {
+    notify(event: SecurityEvent, count = 1) {
       if (stopped) return
-      pending[event]++
+      pending[event] += count
       schedule(groupMs)
     },
     observe(next: OperationalHealth) {

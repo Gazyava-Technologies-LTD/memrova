@@ -1,5 +1,7 @@
 # Telegram notifications
 
+For a loopback-only server with a private panel, follow the [separate Telegram relay guide](telegram-relay.md). The HTTPS requirements below apply to the integrated sign-in bot.
+
 Notifications are off by default, including on servers that already use a Telegram bot for sign-in. Verify the owner's numeric Telegram ID before enabling them. Start the server with its existing HTTPS and web settings and add `--telegram-notifications`. Enter the bot token at the hidden prompt.
 
 ```sh

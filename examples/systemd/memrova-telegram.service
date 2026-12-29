@@ -1,0 +1,41 @@
+[Unit]
+Description=Memrova Telegram relay
+After=memrova.service
+Requisite=memrova.service
+PartOf=memrova.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=memrova-telegram
+SupplementaryGroups=memrova
+WorkingDirectory=/opt/memrova/app
+LoadCredential=telegram.env:/etc/memrova/telegram.env
+ExecCondition=/opt/memrova/bin/node /opt/memrova/app/dist/apps/cli/index.js telegram check --telegram-file %d/telegram.env --telegram-bridge /run/memrova-bridge
+ExecStart=/opt/memrova/bin/node /opt/memrova/app/dist/apps/cli/index.js telegram run --telegram-file %d/telegram.env --telegram-bridge /run/memrova-bridge
+Restart=on-failure
+RestartSec=45s
+TimeoutStopSec=15s
+CPUQuota=15%
+MemoryMax=160M
+MemorySwapMax=0
+TasksMax=32
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=/var/lib/memrova /etc/memrova
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+UMask=0077

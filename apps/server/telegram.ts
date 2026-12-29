@@ -52,6 +52,13 @@ const update = z.object({
     date: z.int(),
   }),
 })
+export function ownerCommand(owner: number, input: unknown, now: number) {
+  const parsed = update.safeParse(input)
+  if (!parsed.success) return
+  const { message: m } = parsed.data
+  if (m.chat.id !== owner || m.from.id !== owner || Math.abs(m.date * 1000 - now) > 60000) return
+  return m.text
+}
 export function replyTo(
   db: DatabaseSync,
   config: BotConfig,
@@ -60,20 +67,28 @@ export function replyTo(
   backup?: () => string,
   sync?: (request: boolean) => string,
 ) {
-  const parsed = update.safeParse(input)
-  if (!parsed.success) return
-  const { message: m } = parsed.data
-  if (m.chat.id !== config.owner || m.from.id !== config.owner || Math.abs(m.date * 1000 - now) > 60000)
-    return
-  switch (m.text) {
+  const command = ownerCommand(config.owner, input, now)
+  if (!command) return
+  switch (command) {
     case '/login':
       if (config.mode === 'mini') return 'Open the Memrova Mini App.'
       return config.url + '/#login=' + ticket(db, now, config)
     case '/mini':
       return config.mode === 'link' ? 'Use /login for a sign-in link.' : 'Open the Memrova Mini App.'
+    default:
+      return operation(db, command, backup, sync)
+  }
+}
+export function operation(
+  db: DatabaseSync,
+  command: string,
+  backup?: () => string,
+  sync?: (request: boolean) => string,
+) {
+  switch (command) {
     case '/sync':
     case '/sync_status':
-      return sync?.(m.text === '/sync') ?? 'Sync unavailable. Check the server.'
+      return sync?.(command === '/sync') ?? 'Sync unavailable. Check the server.'
     case '/backup':
       return backup?.() ?? 'Backup unavailable. Check the server.'
     case '/settings':
@@ -102,33 +117,52 @@ export function bot(
   sync?: (request: boolean) => string,
   home?: string,
 ) {
+  const transport = telegramTransport(config, send)
+  const alerts = config.notifications === true ? securityNotifications(transport.sendMessage) : undefined
+  const stopHealth = alerts && home ? monitorTelegramHealth(home, db, alerts.observe) : undefined
+  transport.start((entry) => replyTo(db, config, entry, Date.now(), backup, sync))
+  return {
+    notify: alerts?.notify,
+    stop() {
+      stopHealth?.()
+      alerts?.stop()
+      transport.stop()
+    },
+  }
+}
+
+export function telegramTransport(config: { token: string; owner: number; url?: string }, send = fetch) {
   const controller = new AbortController()
   let timer: NodeJS.Timeout | undefined,
     offset = 0
   async function post(method: string, body: unknown) {
-    const response = await send('https://api.telegram.org/bot' + config.token + '/' + method, {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
-    })
-    if (!response.ok) throw Error()
-    return z.object({ ok: z.literal(true), result: z.unknown() }).parse(await response.json()).result
+    try {
+      const response = await send('https://api.telegram.org/bot' + config.token + '/' + method, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]),
+      })
+      if (!response.ok) throw Error()
+      return z.object({ ok: z.literal(true), result: z.unknown() }).parse(await response.json()).result
+    } catch {
+      // Fetch errors can include the bot URL. Never propagate the underlying error.
+      throw new Error('Telegram API request failed')
+    }
   }
   function sendMessage(text: string, miniApp = false) {
     return post('sendMessage', {
       chat_id: config.owner,
       text,
       link_preview_options: { is_disabled: true },
-      ...(miniApp
+      ...(miniApp && config.url
         ? { reply_markup: { inline_keyboard: [[{ text: 'Memrova', web_app: { url: config.url } }]] } }
         : {}),
     })
   }
-  const alerts = config.notifications === true ? securityNotifications(sendMessage) : undefined
-  const stopHealth = alerts && home ? monitorTelegramHealth(home, db, alerts.observe) : undefined
-  async function poll() {
+  type Reply = (entry: unknown) => string | undefined | Promise<string | undefined>
+  async function poll(reply: Reply) {
     let wait = 500
     try {
       const updates = z
@@ -136,21 +170,31 @@ export function bot(
         .parse(await post('getUpdates', { offset, timeout: 20, allowed_updates: ['message'] }))
       for (const entry of updates) {
         if (controller.signal.aborted) return
+        if (entry.update_id < offset) continue
         offset = entry.update_id + 1
-        const text = replyTo(db, config, entry, Date.now(), backup, sync)
-        if (text) await sendMessage(text, text === 'Open the Memrova Mini App.')
+        const text = await reply(entry)
+        if (text && !controller.signal.aborted) await sendMessage(text, text === 'Open the Memrova Mini App.')
       }
     } catch {
       wait = 30000
     }
-    if (!controller.signal.aborted) timer = setTimeout(poll, wait)
+    if (!controller.signal.aborted) timer = setTimeout(() => void poll(reply), wait)
   }
-  void poll()
   return {
-    notify: alerts?.notify,
+    async check() {
+      const me = z
+        .object({ is_bot: z.literal(true), id: z.int().positive() })
+        .safeParse(await post('getMe', {}))
+      if (!me.success || String(me.data.id) !== config.token.split(':')[0])
+        throw Error('Telegram API identity mismatch')
+      const webhook = z.object({ url: z.literal('') }).safeParse(await post('getWebhookInfo', {}))
+      if (!webhook.success) throw Error('Telegram webhook already configured or unavailable')
+    },
+    sendMessage,
+    start(reply: Reply) {
+      void poll(reply)
+    },
     stop() {
-      stopHealth?.()
-      alerts?.stop()
       controller.abort()
       clearTimeout(timer)
     },

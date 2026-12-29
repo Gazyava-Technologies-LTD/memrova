@@ -67,6 +67,8 @@ async function main() {
       sha256: str,
       'key-file': str,
       'telegram-owner': str,
+      'telegram-bridge': str,
+      'telegram-file': str,
       'telegram-notifications': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       lang: str,
@@ -94,6 +96,7 @@ async function main() {
         'server setup | server start [--web] [--cert FILE --key FILE] [--journal FILE --key-file FILE [--backup-dir DIR]] | server pair',
         'server start --consolidate-project ID [--home DIR]',
         'server start --web --cert FILE --key FILE --url HTTPS_URL --telegram-owner ID [--telegram-notifications]',
+        'server start --telegram-bridge DIR | telegram check [--telegram-file FILE] [--telegram-bridge DIR] | telegram run --telegram-file FILE --telegram-bridge DIR',
         'admin backup start|status [--url URL]',
         'setup [--url URL] [--name NAME] [--replace-revoked]',
         'projects [add ID] | devices [sync|sync-status|revoke ID] | admin login-link [--offline] | admin web mode password|link|mini',
@@ -441,7 +444,43 @@ async function main() {
     const account = await (await import('../server/auth.js')).setup(home, await password())
     return { ...account, checks, next: 'server start --web', login_link: 'admin login-link' }
   }
+  if (cmd === 'telegram') {
+    const path = v['telegram-file']
+    const bridge = v['telegram-bridge']
+    if (
+      v.local ||
+      (!path && !(action === 'check' && bridge)) ||
+      args.length !== 1 ||
+      !['check', 'run'].includes(action) ||
+      v['telegram-owner'] ||
+      v['telegram-notifications']
+    )
+      throw new RangeError('Use telegram check|run --telegram-file FILE outside Local Only mode')
+    const { readRelayFile, runRelay } = await import('../server/telegram-relay.js')
+    const config = path ? readRelayFile(path) : undefined
+    if (action === 'check') {
+      if (bridge) {
+        const { bridgeRequest } = await import('../server/telegram-bridge.js')
+        if ((await bridgeRequest(bridge, '/status')) !== 'Memrova online') throw Error()
+      }
+      return {
+        configured: config ? true : undefined,
+        notifications: config?.notifications,
+        bridge: bridge ? 'ready' : undefined,
+      }
+    }
+    if (!config || !bridge) throw new RangeError('Provide --telegram-bridge DIR and --telegram-file FILE')
+    const relay = await runRelay(config, bridge)
+    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => relay.stop())
+    return { telegram: 'polling', notifications: config.notifications }
+  }
   if (cmd === 'server' && action === 'start') {
+    const telegramBridge = v['telegram-bridge'] ?? process.env.MEMROVA_TELEGRAM_BRIDGE
+    if (
+      v['telegram-file'] !== undefined ||
+      (telegramBridge !== undefined && (!telegramBridge || v.local || v['telegram-owner'] !== undefined))
+    )
+      throw new RangeError('Use a separate Telegram relay outside Local Only mode')
     const consolidation =
       v['consolidate-project'] === undefined ? undefined : { project: v['consolidate-project'] }
     if (!!v.key !== !!v.cert) throw new RangeError('Provide both --cert and --key')
@@ -482,7 +521,7 @@ async function main() {
     const running = await (
       await import('../server/index.js')
     ).start(
-      { home, tls, web: v.web, telegram, journal, backupDirectory, consolidation },
+      { home, tls, web: v.web, telegram, telegramBridge, journal, backupDirectory, consolidation },
       v.host,
       Number(v.port ?? 3917),
     )

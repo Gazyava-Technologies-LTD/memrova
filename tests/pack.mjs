@@ -19,12 +19,20 @@ try {
     1,
     'Stale web assets',
   )
-  for (const path of files)
+  const systemd = [
+    'examples/systemd/telegram.env.example',
+    'examples/systemd/telegram-bridge.conf',
+    'examples/systemd/memrova-telegram.service',
+  ]
+  for (const path of files) {
+    if (systemd.includes(path)) continue
     assert.match(
       path,
       /^(?:package\.json|LICENSE|(?:SECURITY|CHANGELOG|ROADMAP)\.md|docs\/(?:[\w-]+\.md|images\/overview\.png)|README(?:\.ru)?\.md|skills\/memrova\/SKILL\.md|dist\/(?:apps|packages)\/[\w./-]+\.(?:js|ts|svg|html|css|webmanifest))$/,
     )
+  }
   for (const required of [
+    ...systemd,
     'LICENSE',
     'skills/memrova/SKILL.md',
     'dist/apps/cli/index.js',

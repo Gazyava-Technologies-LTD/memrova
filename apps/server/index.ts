@@ -5,6 +5,7 @@ import { onlineDirectory } from '../../packages/backup/online.js'
 import { mirrorJournal, type JournalMirror } from '../../packages/backup/mirror.js'
 import { panel } from './web.js'
 import { bot, validateMiniApp, type BotConfig } from './telegram.js'
+import { serveBridge } from './telegram-bridge.js'
 import { webMode, recordProof } from './access.js'
 import { consumeTicket, ticket } from './tickets.js'
 import { acquireWriter } from '../../packages/backup/lock.js'
@@ -30,6 +31,7 @@ type Options = {
   journal?: JournalMirror
   backupDirectory?: string
   telegram?: BotConfig
+  telegramBridge?: string
   web?: boolean
   clock?: () => number
   tls?: { key: string; cert: string }
@@ -52,6 +54,7 @@ function build({
   backupDirectory,
   web,
   telegram: botConfig,
+  telegramBridge,
   clock = Date.now,
   tls,
   consolidation,
@@ -75,6 +78,7 @@ function build({
       )
         throw new RangeError('Invalid consolidation interval')
     }
+    if (telegram && telegramBridge) throw new RangeError('Choose one Telegram transport')
     if (telegram && (!web || !tls)) throw new RangeError('Telegram requires HTTPS and web')
     if (telegram && (!Number.isSafeInteger(telegram.owner) || telegram.owner < 1))
       throw new RangeError('A positive integer Telegram owner ID is required')
@@ -108,7 +112,7 @@ function build({
   drainPreconnections(app)
   const paths = web ? panel(app) : new Set<string>()
   const browsers = new Map<string, { csrf: string; expires: number }>()
-  let telegramBot: ReturnType<typeof bot> | undefined
+  let telegramBot: ReturnType<typeof bot> | Awaited<ReturnType<typeof serveBridge>> | undefined
   function sessionKey(req: FastifyRequest) {
     const cookie = req.headers.cookie?.split(/;\s*/).find((pair) => pair.startsWith('__Host-memrova='))
     return digest(cookie?.split('=')[1] ?? '')
@@ -330,7 +334,18 @@ function build({
       streams.delete(res)
     })
   })
-  if (telegram) {
+  if (telegramBridge) {
+    app.addHook('onReady', async () => {
+      try {
+        telegramBot = await serveBridge(telegramBridge, home, db, requestBackup, commands.telegram)
+      } catch {
+        console.error('Telegram bridge unavailable. Check the private runtime directory.')
+      }
+    })
+    app.addHook('preClose', async () => {
+      await telegramBot?.stop()
+    })
+  } else if (telegram) {
     app.addHook('onListen', async () => {
       telegramBot = bot(db, { ...telegram, mode }, fetch, requestBackup, commands.telegram, home)
     })

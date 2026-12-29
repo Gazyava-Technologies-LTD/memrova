@@ -1,6 +1,9 @@
 node_modules/
 dist/
 .env*
+telegram.env
+*.env.local
+*.env.bak
 *.db*
 *.pem
 *.key
