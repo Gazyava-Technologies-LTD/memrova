@@ -3,10 +3,10 @@ import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { DatabaseSync } from 'node:sqlite'
-import { connect, databaseVersion, file, validProject } from '../database/index.js'
+import { attachmentVersion, connect, file, storageVersion, validProject } from '../database/index.js'
 import { deletionJournal, reconcileRestore } from '../sync/index.js'
 import { idSchema } from '../sync/protocol.js'
-import { json, publish, read } from './files.js'
+import { digest, json, publish, read } from './files.js'
 
 export const projectSchema = z.string().regex(validProject)
 export const hashSchema = z.string().regex(/^[a-f0-9]{64}$/)
@@ -61,8 +61,7 @@ export function projectList(home: string) {
 }
 
 export function measure(db: DatabaseSync, project: string | null): Boundary {
-  if (db.prepare('PRAGMA user_version').get()!.user_version !== databaseVersion)
-    throw new Error('Unsupported database schema')
+  storageVersion(db, project !== null)
   const rows = db.prepare('SELECT stream,epoch,sequence FROM sync_streams').all()
   if (rows.length === 0) return { project, epoch: null, sequence: 0 }
   if (rows.length !== 1 || rows[0].stream !== streamName(project))
@@ -105,7 +104,14 @@ export function checkDatabase(db: DatabaseSync, project: string | null) {
     WHERE NOT EXISTS(SELECT 1 FROM sync_heads h WHERE h.stream=s.stream AND h.entity_id=s.source_id)
       OR NOT EXISTS(SELECT 1 FROM sync_heads h WHERE h.stream=s.stream AND h.entity_id=s.entity_id) LIMIT 1`)
   if (dangling.get()) throw new Error('Database contains unresolved revision links')
-  return { ...result, schema: databaseVersion }
+  const schema = storageVersion(db, project !== null)
+  if (schema === attachmentVersion) {
+    for (const row of db.prepare('SELECT stream, sha256, content FROM attachments').iterate()) {
+      if (row.stream !== stream || !(row.content instanceof Uint8Array) || digest(row.content) !== row.sha256)
+        throw new Error('Attachment integrity check failed')
+    }
+  }
+  return { ...result, schema }
 }
 
 export function supportedStorage(home: string) {

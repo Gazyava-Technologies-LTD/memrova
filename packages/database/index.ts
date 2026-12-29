@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { syncSchema } from '../sync/schema.js'
 import { memoryTables } from '../search/schema.js'
 import { messageSchema } from './messages.js'
+import { attachmentSchema, isAttachmentDatabase } from './attachments.js'
 
 export const validProject = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const catalogue = `
@@ -71,14 +72,43 @@ const migrations = [
       ? 'CREATE TABLE login_tickets(digest TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT;'
       : 'SELECT 1;',
   (global: boolean) => (global ? workerSchema : 'SELECT 1;'),
-]
+] as const
+export const databaseVersion = migrations.length
+export const attachmentVersion = 5
+
+// Schema 5 is opt-in per project. Opening older storage, including a
+// restored v4 snapshot, must not silently change its rollback boundary.
+export function storageVersion(
+  db: DatabaseSync,
+  isProject: boolean,
+): typeof databaseVersion | typeof attachmentVersion {
+  const version = db.prepare('PRAGMA user_version').get()!.user_version
+  if (version === attachmentVersion && isProject && isAttachmentDatabase(db)) return attachmentVersion
+  if (
+    version === databaseVersion &&
+    !db.prepare("SELECT 1 FROM sqlite_schema WHERE name='attachments'").get()
+  )
+    return databaseVersion
+  throw new Error('Unsupported database schema')
+}
+
+export function enableAttachments(db: DatabaseSync) {
+  if (!db.isTransaction || db.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('projects','owner')").get())
+    throw new Error('An exclusive project transaction is required')
+  if (storageVersion(db, true) === attachmentVersion) return
+  db.exec(attachmentSchema)
+  db.exec('PRAGMA user_version=' + attachmentVersion)
+}
+
 export function migrateFile(home: string, id?: string) {
   const path = file(home, id)
   const existing = existsSync(path)
   const { db } = connect(path)
   try {
     const version = Number(db.prepare('PRAGMA user_version').get()!.user_version)
-    if (version > migrations.length) throw new Error('Newer schema')
+    if (version > migrations.length && !(version === attachmentVersion && id && isAttachmentDatabase(db)))
+      throw new Error('Newer schema')
+    if (version === databaseVersion) storageVersion(db, id !== undefined)
     if (existing && version < migrations.length) {
       const backup = join(directory(join(home, 'backups')), randomUUID() + '.db')
       db.prepare('VACUUM INTO ?').run(backup)
@@ -157,4 +187,3 @@ export function status(home: string) {
     db.close()
   }
 }
-export const databaseVersion = migrations.length

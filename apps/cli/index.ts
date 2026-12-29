@@ -43,6 +43,8 @@ async function main() {
       key: str,
       home: str,
       branch: str,
+      message: str,
+      'include-attachments': { type: 'boolean' },
       after: str,
       confirmation: str,
       root: str,
@@ -110,6 +112,8 @@ async function main() {
         'inspect-context [ID] [--root DIR] [--local]',
         'backup upload|download --path FILE --key-file FILE --s3-config FILE [--sha256 DIGEST]',
         'backup keygen|create|verify|journal|rotate | restore | export | data import',
+        'attachment add --home DIR --project ID --branch NAME --message ID --root DIR --path FILE --consent',
+        'export --target DIR [--include-attachments] | data import --path DIR --target DIR --journal FILE --key-file FILE [--include-attachments]',
         'export markdown --home DIR --target FRESH_DIR',
       ],
     }
@@ -145,6 +149,35 @@ async function main() {
       contextModel: v['context-model'],
     })
   }
+  if (v['include-attachments'] && !(cmd === 'export' && !action) && !(cmd === 'data' && action === 'import'))
+    throw new RangeError('--include-attachments is only available for portable export and import')
+  if (cmd === 'attachment') {
+    if (
+      args.length !== 1 ||
+      action !== 'add' ||
+      !v.home ||
+      !v.root ||
+      !v.project ||
+      !v.branch ||
+      !v.message ||
+      !v.path ||
+      !v.consent ||
+      v.local ||
+      v.private ||
+      v.paused
+    )
+      throw new RangeError(
+        'Choose an offline server project, branch, message and approved text file with explicit --consent',
+      )
+    return (await import('../../packages/backup/attachments.js')).addAttachment(home, {
+      project: v.project,
+      root: resolve(v.root),
+      branch: v.branch,
+      message: v.message,
+      path: resolve(v.path),
+      consent: true,
+    })
+  }
   if (cmd === 'export' && action === 'markdown') {
     if (!v.home || !v.target || args.length !== 1)
       throw new RangeError('Usage: memrova export markdown --home DIR --target FRESH_DIR')
@@ -155,7 +188,7 @@ async function main() {
     const path = v.path,
       target = v.target,
       keyFile = v['key-file']
-    if (cmd === 'export' && target) return api.exportData(home, target)
+    if (cmd === 'export' && target && !action) return api.exportData(home, target, v['include-attachments'])
     if (!keyFile) throw new RangeError('Provide --key-file outside the storage directory')
     if (action === 'keygen' && cmd === 'backup') {
       writeFileSync(keyFile, randomBytes(32).toString('hex'), { flag: 'wx', mode: 0o600 })
@@ -181,7 +214,8 @@ async function main() {
     }
     if (v.journal && target) {
       if (cmd === 'restore') return api.restoreBackup(path, target, key, v.journal)
-      if (cmd === 'data' && action === 'import') return api.importData(path, target, { path: v.journal, key })
+      if (cmd === 'data' && action === 'import')
+        return api.importData(path, target, { path: v.journal, key }, v['include-attachments'])
     }
     throw new RangeError('Check operation, --target and --journal')
   }

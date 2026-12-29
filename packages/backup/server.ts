@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { databaseVersion, file, migrate, transaction } from '../database/index.js'
+import { attachmentVersion, databaseVersion, file, migrate, transaction } from '../database/index.js'
 import { openSealed, seal } from './crypto.js'
 import { freshDirectory, json, publish, publishFile, separate, write } from './files.js'
 import {
@@ -38,7 +38,7 @@ const manifestSchema = z.strictObject({
   databases: z
     .array(
       boundary.extend({
-        schema: z.literal(databaseVersion),
+        schema: z.literal([databaseVersion, attachmentVersion]),
         sha256: hashSchema,
         bytes: z.int().positive().max(snapshotLimit),
       }),
@@ -77,12 +77,12 @@ function extract(fd: number, size: number, home: string) {
   }
   mkdirSync(join(home, 'projects'), { mode: 0o700 })
   let offset = split + 1
-  for (const { project, bytes, sha256, epoch, sequence } of manifest.databases) {
+  for (const { project, bytes, sha256, epoch, sequence, schema } of manifest.databases) {
     if (offset + bytes > size) throw new Error('Truncated database')
     extractDatabase(fd, offset, bytes, sha256, file(home, project ?? undefined))
     offset += bytes
     const checked = withDatabase(home, project, (db) => checkDatabase(db, project))
-    if (checked.epoch !== epoch || checked.sequence !== sequence)
+    if (checked.schema !== schema || checked.epoch !== epoch || checked.sequence !== sequence)
       throw new Error('Archive stream boundaries differ')
   }
   if (
