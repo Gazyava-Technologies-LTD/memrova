@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import { launchBrowser } from './browser.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setup } from '../dist/apps/server/auth.js'
@@ -9,7 +9,6 @@ import { start } from '../dist/apps/server/index.js'
 import { migrate, file } from '../dist/packages/database/index.js'
 import { Client } from '../dist/packages/sdk/index.js'
 
-const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const home = await mkdtemp(join(tmpdir(), 'memrova-storage-ui-'))
 const password = randomUUID()
 const stream = 'project:storage-fixture'
@@ -69,10 +68,7 @@ try {
   today = Date.parse('2026-03-04T12:00:00Z')
   const server = await start(config, '127.0.0.1', 0)
   app = server.app
-  browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
-    args: ['--no-sandbox'],
-  })
+  browser = await launchBrowser()
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -124,7 +120,7 @@ try {
   await chart.getByRole('columnheader', { name: 'Размер (байты)' }).waitFor()
   assert.equal(await chart.getByRole('cell', { name: 'Нет данных' }).count(), 28)
   assert.deepEqual(errors, [])
-  console.log('Database storage history passed in Chromium across scopes, languages and viewport sizes.')
+  console.log('Database storage history passed across scopes, languages and viewport sizes.')
 } finally {
   await browser?.close()
   await app?.close()

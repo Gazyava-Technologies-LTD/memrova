@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Check the browser session before loading owner data. Show a recovery message when the browser omits the secure cookie. Add Firefox and WebKit coverage.
+
 - Support systemd credentials protected by a service ACL. Distinguish Telegram polling and reply failures without logging commands or message contents. [Deployment check](docs/telegram-relay.md#confirm-delivery).
 
 - Run `pnpm demo` for a local panel with sample data. Follow the [English](README.md) or [Russian](README.ru.md) setup guide. Check repository links, commands and the blank credential template with `pnpm check:public`.

@@ -70,6 +70,8 @@ pnpm memrova server start --web
 
 Create an owner password of at least 12 characters. Open [the local panel](http://127.0.0.1:3917/) and sign in. The default listener is loopback-only. For a remote server use a trusted HTTPS endpoint or a private tunnel. [Connection and recovery guide](docs/client.md)
 
+If the panel cannot keep you signed in, allow cookies and use trusted HTTPS. See [browser compatibility](docs/panel.md#browser-checks).
+
 1. **Create a project and pair a device.** In another terminal at the repository root, run `pnpm memrova projects add atlas` and `pnpm memrova server pair`. Enter the owner password privately. The single-use code lasts five minutes.
 2. **Choose a separate client home.** An unlocked OS keychain is required. Linux uses Secret Service. Run the following in a fresh terminal at the repository root. Replace the example path with the absolute path to your test checkout.
 

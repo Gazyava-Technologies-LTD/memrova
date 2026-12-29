@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import { launchBrowser } from './browser.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setup } from '../dist/apps/server/auth.js'
@@ -10,7 +10,6 @@ import { cache } from '../dist/apps/daemon/cache.js'
 import { syncWithRequests } from '../dist/apps/daemon/requested-sync.js'
 import { Client } from '../dist/packages/sdk/index.js'
 
-const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const home = await mkdtemp(join(tmpdir(), 'memrova-device-ui-'))
 const password = randomUUID()
 let now = Date.now()
@@ -26,10 +25,7 @@ try {
   const device = new Client(server.url, grant.token)
   await owner.createProject('sample')
   await device.bindProject({ project_id: 'sample', profile: 'fixture', root_hash: '1'.repeat(64) })
-  browser = await chromium.launch({
-    executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
-    args: ['--no-sandbox'],
-  })
+  browser = await launchBrowser()
   const errors = []
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   page.on('pageerror', (error) => errors.push(error.message))
@@ -63,7 +59,7 @@ try {
   await page.setViewportSize({ width: 360, height: 800 })
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   assert.deepEqual(errors, [])
-  console.log('Device requests, acknowledgement, RU/EN and expiry passed in Chromium.')
+  console.log('Device requests, acknowledgement, RU/EN and expiry passed.')
 } finally {
   await browser?.close()
   await app?.close()

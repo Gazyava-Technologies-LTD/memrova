@@ -2,6 +2,8 @@
 
 Start the server with `memrova server start --web`, open the printed address, and sign in with the owner password. The sign-in screen also opens a synthetic demo. The owner’s appearance follows them across signed-in panels. Demo edits stay in the current browser.
 
+The panel first verifies that the browser returns its Secure, HttpOnly cookie together with the CSRF header. If it cannot establish a session, allow cookies and use trusted HTTPS. On Windows we observed that WebKit 26.0 stored the Secure cookie but omitted it on both loopback HTTP hostnames. Chromium and Firefox returned it. A correct password alone can trigger a sign-in notification even when the browser cannot continue.
+
 ## Share appearance across devices
 
 Choose a language, theme, accent, density, interface font and text size in **Settings**. The first signed-in edit saves the full appearance. Inter uses a system fallback if unavailable. No fonts are downloaded. Reset preserves the language. The panel loads the latest version at sign-in, on focus, when connectivity returns and every 30 seconds while visible. A closed tab cannot send pending changes. Wait for **Synced across devices** before leaving. The local browser keeps the last displayed settings for the next sign-in screen.
@@ -62,4 +64,4 @@ The **Backups** page shows the current job and the most recent verified archive 
 
 Run `pnpm build && pnpm build:web && node tests/web-panel.mjs` with Chromium available. Set `CHROMIUM_PATH` to override the default binary. The suite uses a temporary server and synthetic fixtures. It covers owner sign-in and sign-out, revision comparison across pages and date boundaries, source navigation, clipboard and download with password confirmation, empty and over-budget results, loading and retry, forbidden responses, browser offline state, focus restoration, English and Russian, theme and accent contrast on common surfaces, and narrow layouts. Theme checks cover local file import, malformed and low-contrast palettes, keyboard focus, reload and reset, and absence of requests during import and preview. Run `pnpm exec vitest run tests/context-export.test.ts` for direct API checks of the export and citation rules.
 
-These checks cover representative panel routes in Chromium. A full screen-reader and WCAG audit, device testing on actual phones, and the complete T12 acceptance checklist remain separate.
+Run `pnpm --filter @memrova/web exec playwright install firefox webkit` and `pnpm test:engines` for additional coverage. Both engines exercise the demo, missing-cookie recovery guidance and a real second sign-in attempt on loopback. Firefox also runs the device sync, storage and two-context appearance suites. The WebKit test accepts an explicit refusal on HTTP only when the server rejects the protected probe and the UI stays signed out. A real WebKit session over trusted HTTPS, device testing on actual phones and a full screen-reader audit remain open.

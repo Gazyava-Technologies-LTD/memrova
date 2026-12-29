@@ -58,6 +58,10 @@ export function ErrorState({ error, t, retry }: { error: unknown; t: Translate; 
   const code = error instanceof ApiError ? error.code : 'network'
   const known: Record<string, string> = {
     unauthorized: t('Access expired or the password is incorrect.', 'Доступ истёк или пароль неверен.'),
+    session_unavailable: t(
+      'The browser could not establish a secure session. Allow cookies and open the panel over trusted HTTPS.',
+      'Браузер не смог открыть защищённую сессию. Разрешите файлы cookie и откройте панель по HTTPS с доверенным сертификатом.',
+    ),
     web_entry_rejected: t(
       'This sign-in attempt was declined. Open a fresh panel link from Telegram.',
       'Вход не выполнен. Откройте новую ссылку на панель из Telegram.',
@@ -782,6 +786,19 @@ function Login({
     try {
       const { csrf } = await request<{ csrf: string }>('', '/v1/web/login', 'POST', entry ?? { password })
       setPassword('')
+      // Some engines store Secure cookies on loopback HTTP but omit them on the next request.
+      // Check the protected endpoint before mounting any owner views or requesting project data.
+      if (entry) setCredentials({ ticket: null, initData: null })
+      try {
+        await request(csrf, '/v1/capabilities')
+      } catch (error) {
+        setError(
+          error instanceof ApiError && error.status === 401
+            ? new ApiError(401, 'session_unavailable')
+            : error,
+        )
+        return
+      }
       login(csrf)
     } catch (error) {
       const declined = error instanceof ApiError && error.status === 401
@@ -809,6 +826,7 @@ function Login({
           {t('Checking sign-in mode…', 'Проверяем способ входа…')}
         </div>
       )}
+      {error !== undefined && <ErrorState t={t} error={error} />}
       {(entry || passwordEntry) && (
         <form onSubmit={submit}>
           {passwordEntry && (
@@ -824,7 +842,6 @@ function Login({
               />
             </label>
           )}
-          {error !== undefined && <ErrorState t={t} error={error} />}
           <button className="button primary w-full" disabled={busy}>
             {busy
               ? t('Signing in…', 'Вход…')

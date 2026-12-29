@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
+import { launchBrowser } from './browser.mjs'
 import { previewDemo } from '../apps/web/demo.mjs'
 
-const { chromium } = createRequire(new URL('../apps/web/package.json', import.meta.url))('playwright')
 const preview = await previewDemo(0)
 let browser
 try {
   assert.equal(new URL(preview.url).hostname, '127.0.0.1')
-  browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium' })
+  browser = await launchBrowser()
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
     deviceScaleFactor: process.env.DEMO_OVERVIEW ? 1.5 : 1,
@@ -50,7 +49,7 @@ try {
   assert.equal((await fetch(new URL('/v1/web/mode', preview.url))).status, 404)
   assert.equal((await fetch(new URL('/health', preview.url))).status, 404)
   console.log(
-    'Standalone demo opened in Chromium, navigated to evidence in two views, switched languages and made no API requests.',
+    'Standalone demo opened in the browser, navigated to evidence in two views, switched languages and made no API requests.',
   )
 } finally {
   await browser?.close()

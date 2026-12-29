@@ -31,7 +31,7 @@ export CHROMIUM_PATH="$(cd apps/web && node -p "require('playwright').chromium.e
 pnpm test:browser
 ```
 
-For the isolated Linux package installation and recovery tests, see [acceptance](docs/acceptance.md). For optional bot work, use the [local relay tests](docs/telegram-relay.md) with a simulated Telegram API.
+For Firefox and WebKit, see the [additional browser checks](docs/panel.md#browser-checks). For the isolated Linux package installation and recovery tests, see [acceptance](docs/acceptance.md). For optional bot work, use the [local relay tests](docs/telegram-relay.md) with a simulated Telegram API.
 
 ## Share evidence
 
