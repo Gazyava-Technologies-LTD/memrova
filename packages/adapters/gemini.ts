@@ -8,6 +8,7 @@ import { object } from './records.js'
 import type { Report } from './shared.js'
 
 type Row = ReturnType<typeof object>
+const replayBatch = 128
 const projectHash = (root: string) => createHash('sha256').update(root).digest('hex')
 const nativeSessionContext = /^<session_context>\r?\nThis is the Gemini CLI\./
 const workspaceHeading = '- **Workspace Directories:**'
@@ -29,17 +30,14 @@ function addWorkspaceDirectories(directories: Set<string>, content: unknown) {
   }
 }
 
-function addMessages(messages: Map<string, Row>, input: unknown, directories: Set<string>) {
-  for (const raw of array(input)) {
-    const message = object(raw)
-    if (!['user', 'gemini', 'info', 'warning', 'error'].includes(required(message.type)))
-      throw new Error('Unknown Gemini message role')
-    if (message.type === 'user') addWorkspaceDirectories(directories, message.content)
-    messages.set(required(message.id), message)
-  }
+function addMessage(messages: Map<string, Row>, message: Row, directories: Set<string>) {
+  if (!['user', 'gemini', 'info', 'warning', 'error'].includes(required(message.type)))
+    throw new Error('Unknown Gemini message role')
+  if (message.type === 'user') addWorkspaceDirectories(directories, message.content)
+  messages.set(required(message.id), message)
 }
 
-function applyPatch(messages: Map<string, Row>, raw: unknown, directories: Set<string>) {
+function* applyPatch(messages: Map<string, Row>, raw: unknown, directories: Set<string>) {
   const patch = object(raw)
   const update = (row: Row) => {
     const message = messages.get(required(row.id))
@@ -49,18 +47,28 @@ function applyPatch(messages: Map<string, Row>, raw: unknown, directories: Set<s
       delete message.displayContent
     }
   }
-  const updates = patch.updates === undefined ? [] : array(patch.updates).map(object)
-  for (const row of updates) {
-    if (Object.keys(row).some((key) => !['id', 'content', 'toolCalls'].includes(key)))
-      throw new Error('Unexpected Gemini message update')
-  }
   if (patch.id !== undefined) update(patch)
   else if (patch.content !== undefined || patch.toolCalls !== undefined) throw new Error('Missing patch ID')
-  for (const row of updates) update(row)
-  if (patch.removeIds !== undefined) for (const key of array(patch.removeIds)) messages.delete(required(key))
+  let processed = 0
+  for (const item of patch.updates === undefined ? [] : array(patch.updates)) {
+    const row = object(item)
+    if (Object.keys(row).some((key) => !['id', 'content', 'toolCalls'].includes(key)))
+      throw new Error('Unexpected Gemini message update')
+    update(row)
+    if (++processed % replayBatch === 0) yield
+  }
+  if (patch.removeIds !== undefined)
+    for (const key of array(patch.removeIds)) {
+      messages.delete(required(key))
+      if (++processed % replayBatch === 0) yield
+    }
   if (patch.orderIds !== undefined) {
-    const ids = new Set(array(patch.orderIds).map(required))
-    for (const key of ids) {
+    const seen = new Set<string>()
+    for (const rawId of array(patch.orderIds)) {
+      if (++processed % replayBatch === 0) yield
+      const key = required(rawId)
+      if (seen.has(key)) continue
+      seen.add(key)
       const message = messages.get(key)
       if (!message) continue
       messages.delete(key)
@@ -74,7 +82,7 @@ function applyPatch(messages: Map<string, Row>, raw: unknown, directories: Set<s
   }
 }
 
-function readSession(data: Buffer, path: string) {
+function* readSession(data: Buffer, path: string) {
   const extension = extname(path).toLowerCase()
   if (extension !== '.json' && extension !== '.jsonl') throw new Error('Unknown Gemini session file')
   const input = extension === '.jsonl' ? jsonLines(data, true) : [JSON.parse(decoder.decode(data))].values()
@@ -86,7 +94,7 @@ function readSession(data: Buffer, path: string) {
   const messages = new Map<string, Row>()
   const directories = new Set<string>()
   let subagent = false
-  const setMetadata = (metadata: Row) => {
+  function* setMetadata(metadata: Row) {
     if (
       (metadata.sessionId !== undefined && metadata.sessionId !== conversation) ||
       (metadata.projectHash !== undefined && metadata.projectHash !== hash) ||
@@ -107,18 +115,26 @@ function readSession(data: Buffer, path: string) {
     if (Object.keys(metadata).some((key) => !fields.includes(key)))
       throw new Error('Unknown Gemini session metadata field')
     subagent ||= metadata.kind === 'subagent'
+    let processed = 0
     if (metadata.directories !== undefined) {
-      for (const raw of array(metadata.directories)) directories.add(required(raw))
+      for (const raw of array(metadata.directories)) {
+        directories.add(required(raw))
+        if (++processed % replayBatch === 0) yield
+      }
     }
     if (metadata.messages !== undefined) {
       messages.clear()
-      addMessages(messages, metadata.messages, directories)
+      for (const raw of array(metadata.messages)) {
+        addMessage(messages, object(raw), directories)
+        if (++processed % replayBatch === 0) yield
+      }
     }
   }
   if (extension === '.json' && header.messages === undefined) throw new Error('Missing Gemini messages')
-  setMetadata(header)
+  yield* setMetadata(header)
 
   // Replay the complete file before exposing records. The last line can remove any earlier turn.
+  let processed = 0
   for (const raw of input) {
     const row = object(raw)
     if (Object.hasOwn(row, '$rewindTo')) {
@@ -130,17 +146,19 @@ function readSession(data: Buffer, path: string) {
         for (const id of messages.keys()) {
           removing ||= id === key
           if (removing) messages.delete(id)
+          if (++processed % replayBatch === 0) yield
         }
       }
     } else if (Object.hasOwn(row, '$patch')) {
       if (Object.keys(row).length !== 1) throw new Error('Unexpected Gemini patch record')
-      applyPatch(messages, row.$patch, directories)
+      yield* applyPatch(messages, row.$patch, directories)
     } else if (Object.hasOwn(row, '$set')) {
       if (Object.keys(row).length !== 1) throw new Error('Unexpected Gemini metadata record')
-      setMetadata(object(row.$set))
+      yield* setMetadata(object(row.$set))
     } else {
-      addMessages(messages, [row], directories)
+      addMessage(messages, row, directories)
     }
+    if (++processed % replayBatch === 0) yield
   }
   return { conversation, hash, directories, messages, subagent }
 }
@@ -186,13 +204,24 @@ function visibleText(content: unknown, user: boolean, result: Report) {
   return visible.join('\n')
 }
 
-export function* gemini(data: Buffer, options: ExportOptions, result: Report): Generator<ExportRecord> {
-  const { conversation, hash, directories, messages, subagent } = readSession(data, options.path)
-  const inProject = hash === projectHash(options.root) || hash === projectHash(realpathSync(options.root))
-  const allowedScope =
-    inProject && [...directories].every((directory) => allowed(options, directory, conversation))
+export function* replayGemini(
+  data: Buffer,
+  options: ExportOptions,
+  result: Report,
+): Generator<ExportRecord | undefined, { conversation: string; directories: ReadonlySet<string> }> {
+  const { conversation, hash, directories, messages, subagent } = yield* readSession(data, options.path)
+  let allowedScope = hash === projectHash(options.root) || hash === projectHash(realpathSync(options.root))
+  let processed = 0
+  for (const directory of directories) {
+    if (!allowedScope || !allowed(options, directory, conversation)) {
+      allowedScope = false
+      break
+    }
+    if (++processed % replayBatch === 0) yield
+  }
   let seq = 0
   for (const [key, message] of messages) {
+    if (++processed % replayBatch === 0) yield
     const { type } = message
     if (type === 'info' || type === 'warning' || type === 'error') continue
     const user = type === 'user'
@@ -207,4 +236,9 @@ export function* gemini(data: Buffer, options: ExportOptions, result: Report): G
       skip: subagent,
     }
   }
+  return { conversation, directories }
+}
+
+export function* gemini(data: Buffer, options: ExportOptions, result: Report): Generator<ExportRecord> {
+  for (const row of replayGemini(data, options, result)) if (row) yield row
 }

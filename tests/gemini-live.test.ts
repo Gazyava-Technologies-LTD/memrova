@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { sink } from '../apps/daemon/cache.js'
 import { importExport } from '../packages/adapters/exports.js'
 import { scanGeminiProfile, watchGeminiProfile } from '../packages/adapters/gemini-live.js'
 import type { Accept, ImportOptions } from '../packages/adapters/shared.js'
@@ -122,6 +123,107 @@ it('skips first-activation and copied history, then uses the same durable identi
   writeFileSync(legacy, JSON.stringify({ ...header(), messages: [user, assistant] }))
   expect(history(legacy)).toMatchObject({ added: 0, known: 2 })
   expect(queued()).toHaveLength(2)
+})
+
+it.each([false, true])(
+  'resumes the current live text even if an export already has it (Local Only %s)',
+  (local) => {
+    const record = sink(db, stream, local)
+    const collect = () => scanGeminiProfile(db, options, record)
+    expect(collect().added).toBe(0)
+    next()
+    const original = 'Originalfixture'
+    const revised = 'Revisedfixture'
+    const user = message('one', original)
+    writeFileSync(transcript, jsonl(header(), user))
+    expect(collect().added).toBe(1)
+    expect(
+      importExport(db, { ...options, path: transcript, source: 'gemini-cli', importExisting: true }, record),
+    ).toMatchObject({ added: 0, known: 1 })
+
+    appendFileSync(transcript, line({ $patch: { id: 'one', content: revised } }))
+    expect(collect().updated).toBe(1)
+    expect(find(revised)).toHaveLength(1)
+    appendFileSync(transcript, line({ $patch: { id: 'one', content: original } }))
+    expect(collect().updated).toBe(1)
+    expect(collect()).toMatchObject({ known: 1, updated: 0 })
+    expect(find(revised)).toHaveLength(0)
+    expect(find(original)).toHaveLength(1)
+    expect(queued()).toHaveLength(local ? 0 : 3)
+  },
+)
+
+it('keeps new live text when an older snapshot is first imported', () => {
+  expect(scan().added).toBe(0)
+  next()
+  const old = message('one', 'Olderfixture')
+  const copy = join(temp, 'old.jsonl')
+  writeFileSync(copy, jsonl(header(), old))
+  writeFileSync(transcript, jsonl(header(), { ...old, content: 'Newerfixture' }))
+  expect(scan().added).toBe(1)
+  expect(history(copy)).toMatchObject({ excluded: 1, updated: 0 })
+  expect(find('Olderfixture')).toHaveLength(0)
+  expect(find('Newerfixture')).toHaveLength(1)
+  expect(queued()).toHaveLength(1)
+})
+
+it('keeps the event loop responsive during transcript replay and committed batches', async () => {
+  expect(scan().added).toBe(0)
+  next()
+  const count = 300
+  const messages = Array.from({ length: count }, (_, index) => message('row-' + index, 'visiblefixture'))
+  const draft = message('draft', 'discardedfixture')
+  writeFileSync(transcript, jsonl(header(), ...messages, draft, { $rewindTo: draft.id }))
+
+  const reports: unknown[] = []
+  const initial = Promise.withResolvers<{ accepted: number; inTransaction: boolean }>()
+  const complete = Promise.withResolvers<void>()
+  let accepted = 0
+  const stop = watchGeminiProfile(
+    db,
+    options,
+    (row) => {
+      if (accepted++ === 0)
+        setImmediate(() => initial.resolve({ accepted, inTransaction: db.isOpen && db.isTransaction }))
+      return accept(row)
+    },
+    (result) => {
+      reports.push(result)
+      if ('added' in result && result.added === count) complete.resolve()
+    },
+  )
+  try {
+    expect(reports).toEqual([{ scanning: true }])
+    expect(accepted).toBe(0)
+    const intermediate = await initial.promise
+    expect(intermediate.accepted).toBeGreaterThan(0)
+    expect(intermediate.accepted).toBeLessThan(count)
+    expect(intermediate.inTransaction).toBe(false)
+    await complete.promise
+    expect(queued()).toHaveLength(count)
+    expect(find('discardedfixture')).toHaveLength(0)
+    expect(reports.at(-1)).toMatchObject({ added: count, failed: 0, blocked: 0 })
+  } finally {
+    stop()
+  }
+})
+
+it('keeps completed batches, rolls back a failed batch and retries without duplicate revisions', () => {
+  expect(scan().added).toBe(0)
+  next()
+  const count = 150
+  const messages = Array.from({ length: count }, (_, index) => message('row-' + index, 'visiblefixture'))
+  writeFileSync(transcript, jsonl(header(), ...messages))
+  let attempts = 0
+  const result = scanGeminiProfile(db, options, (row) => {
+    const accepted = accept(row)
+    if (++attempts === 80) throw new Error('Synthetic cache write failure')
+    return accepted
+  })
+  expect(result).toMatchObject({ added: 64, failed: 1 })
+  expect(queued()).toHaveLength(64)
+  expect(scan()).toMatchObject({ added: count - 64, known: 64, updated: 0, failed: 0 })
+  expect(queued()).toHaveLength(count)
 })
 
 it.each(['privateMode', 'paused'] as const)(
