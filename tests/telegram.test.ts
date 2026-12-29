@@ -1,11 +1,37 @@
-import { it, expect } from 'vitest'
+import { it, expect, vi } from 'vitest'
 import { randomUUID, createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { migrate, file, connect } from '../packages/database/index.js'
-import { replyTo, bot, validateMiniApp } from '../apps/server/telegram.js'
+import { replyTo, bot, telegramTransport, validateMiniApp } from '../apps/server/telegram.js'
 import { redeem } from '../apps/server/tickets.js'
+
+it('distinguishes poll and reply failures, reports recovery once and never exposes API inputs', async () => {
+  const states: string[] = []
+  const token = randomUUID()
+  let polls = 0
+  const send: typeof fetch = async (url) => {
+    if (String(url).endsWith('/getUpdates')) {
+      polls++
+      if (polls < 3) throw Error(token)
+      return Response.json({ ok: true, result: [{ update_id: polls }] })
+    }
+    if (polls === 3) throw Error(token)
+    return Response.json({ ok: true, result: true })
+  }
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const transport = telegramTransport({ token, owner: 321 }, send, (state) => states.push(state))
+  try {
+    transport.start(() => 'synthetic message')
+    await vi.advanceTimersByTimeAsync(90501)
+    expect(polls).toBe(5)
+    expect(states).toEqual(['poll_failed', 'poll_ok', 'reply_failed', 'reply_ok'])
+  } finally {
+    transport.stop()
+    vi.useRealTimers()
+  }
+})
 
 it('accepts fresh owner messages and Mini App data only once, without network access', async () => {
   const home = mkdtempSync(join(tmpdir(), 'memrova-bot-'))

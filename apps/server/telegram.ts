@@ -131,8 +131,19 @@ export function bot(
   }
 }
 
-export function telegramTransport(config: { token: string; owner: number; url?: string }, send = fetch) {
+type Channel = 'poll' | 'reply'
+export function telegramTransport(
+  config: { token: string; owner: number; url?: string },
+  send = fetch,
+  report?: (state: `${Channel}_${'ok' | 'failed'}`) => void,
+) {
   const controller = new AbortController()
+  const states: Partial<Record<Channel, boolean>> = {}
+  function transition(channel: Channel, ok: boolean) {
+    if (controller.signal.aborted || states[channel] === ok) return
+    states[channel] = ok
+    report?.(`${channel}_${ok ? 'ok' : 'failed'}`)
+  }
   let timer: NodeJS.Timeout | undefined,
     offset = 0
   async function post(method: string, body: unknown) {
@@ -164,18 +175,25 @@ export function telegramTransport(config: { token: string; owner: number; url?: 
   type Reply = (entry: unknown) => string | undefined | Promise<string | undefined>
   async function poll(reply: Reply) {
     let wait = 500
+    let channel: Channel = 'poll'
     try {
       const updates = z
         .array(z.object({ update_id: z.int() }).loose())
         .parse(await post('getUpdates', { offset, timeout: 20, allowed_updates: ['message'] }))
+      transition('poll', true)
+      channel = 'reply'
       for (const entry of updates) {
         if (controller.signal.aborted) return
         if (entry.update_id < offset) continue
         offset = entry.update_id + 1
         const text = await reply(entry)
-        if (text && !controller.signal.aborted) await sendMessage(text, text === 'Open the Memrova Mini App.')
+        if (text && !controller.signal.aborted) {
+          await sendMessage(text, text === 'Open the Memrova Mini App.')
+          transition('reply', true)
+        }
       }
     } catch {
+      transition(channel, false)
       wait = 30000
     }
     if (!controller.signal.aborted) timer = setTimeout(() => void poll(reply), wait)

@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.0 (unreleased)
 
+- Support systemd credentials protected by a service ACL. Distinguish Telegram polling and reply failures without logging commands or message contents. [Deployment check](docs/telegram-relay.md#confirm-delivery).
+
 - Run `pnpm demo` for a local panel with sample data. Follow the [English](README.md) or [Russian](README.ru.md) setup guide. Check repository links, commands and the blank credential template with `pnpm check:public`.
 - Connect a [dedicated Telegram bot](docs/telegram-relay.md) through a Linux relay and private socket. Check counts, initiate backups and request device sync without exposing the panel.
 

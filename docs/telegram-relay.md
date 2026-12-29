@@ -21,7 +21,9 @@ MEMROVA_TELEGRAM_OWNER_ID=
 MEMROVA_TELEGRAM_NOTIFICATIONS=false
 ```
 
-`memrova telegram check --telegram-file /etc/memrova/telegram.env` validates the private file offline and prints only configuration status. The file must have a single link, be owned by the reader and have no group or other permissions. Do not source it, pass its contents as arguments or use it as an EnvironmentFile. The [systemd credentials facility](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials) supplies a copy to the isolated process. The original is plaintext. Protect the host and rotate the key in BotFather if exposed.
+`memrova telegram check --telegram-file /etc/memrova/telegram.env` validates the private file offline and prints only configuration status. The original file must have a single link, be owned by the reader and have no group or other permissions. Do not source it, pass its contents as arguments or use it as an EnvironmentFile. The [systemd credentials facility](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#Credentials) supplies a copy to the isolated process. The original is plaintext. Protect the host and rotate the key in BotFather if exposed.
+
+On Linux, [systemd may grant the dynamic service user access through an ACL](https://github.com/systemd/systemd/issues/29435). On systemd 259 we observed a root-owned 0440 copy under a root-owned 0550 service directory. The relay accepts those modes only for the canonical `telegram.env` under its systemd-provided `/run/credentials/<unit>.service` path, both owned by root with group root. Keep the original file at 0600.
 
 ## Run with systemd
 
@@ -33,6 +35,19 @@ The [server drop-in](../examples/systemd/telegram-bridge.conf) gives the existin
 4. To rotate credentials or change the notifications setting, edit the private file and restart just the relay. To pause all bot traffic, run `systemctl stop memrova-telegram.service`. No change to the server's IP policy is required.
 
 For a manual deployment use `server start --telegram-bridge DIR` on the server and `telegram run --telegram-file FILE --telegram-bridge DIR` in the relay process. Create DIR under a trusted runtime path with the server as owner and a dedicated shared group. The public HTTP server exposes no relay routes.
+
+## Confirm delivery
+
+The preflight can skip startup even when the start command exits successfully. Check the service state and the current invocation. The relay logs only changes in polling and reply status. Commands, IDs, response bodies and credentials stay out of these markers.
+
+```sh
+unit=memrova-telegram.service
+systemctl is-active "$unit"
+invocation=$(systemctl show "$unit" -p InvocationID --value)
+test -n "$invocation" && journalctl -u "$unit" "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat | grep '^Memrova Telegram '
+```
+
+`poll_ok` follows a successful update request, which can take about 20 seconds. `reply_ok` confirms Telegram accepted an owner reply. Look for `poll_failed` and `reply_failed` on loss of contact. The relay retries polling after 30 seconds. A reply is only confirmed end to end when the owner sees it. Check `/status`, then `/settings`. If notifications are on, sign in to the panel in a separate window and check for the grouped sign-in counter.
 
 ## What crosses the boundary
 
@@ -46,3 +61,5 @@ For a manual deployment use `server start --telegram-bridge DIR` on the server a
 Commands are accepted only from the configured sender in the matching private chat within a minute. Text search, answers, conversation contents, project names, credentials and archive downloads are unavailable. Optional notifications report sign-in and pairing totals since the last sample, unresolved conflicts and the disk reserve. The relay polls counters every ten seconds and the server caches health for up to one minute. Counts are best effort and reset on process restart. A disconnected bot cannot provide durable incident records.
 
 For a local test with synthetic identities, run `pnpm build`, `node tests/telegram-cli.mjs` and `pnpm exec vitest run tests/telegram-relay.test.ts`. The test replaces the Telegram API transport and exercises the real socket on POSIX.
+
+On a disposable Linux host with systemd, run `sh tests/telegram-systemd.sh /absolute/path/to/node /absolute/path/to/dist/apps/cli/index.js` as root against a trusted build accessible to a dynamic user. It runs a transient service with a synthetic credential and a private network namespace. The check never contacts Telegram.

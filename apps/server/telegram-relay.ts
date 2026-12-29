@@ -1,4 +1,13 @@
-import { constants, closeSync, fstatSync, openSync, readFileSync } from 'node:fs'
+import {
+  constants,
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  type Stats,
+} from 'node:fs'
 import { z } from 'zod'
 import { bridgeRequest, operations } from './telegram-bridge.js'
 import { securityNotifications } from './telegram-notifications.js'
@@ -29,6 +38,25 @@ export function relayConfig(raw: string) {
   return { token, owner: Number(owner), notifications: alerts === 'true' }
 }
 
+// With DynamicUser, systemd can grant read access via an ACL on a root-owned credential.
+// The group bits then reflect the ACL mask. Never extend this exception to a user-supplied directory.
+function systemdCredential(path: string, stat: Stats) {
+  const dir = process.env.CREDENTIALS_DIRECTORY
+  if (
+    process.platform !== 'linux' ||
+    !dir ||
+    !/^\/run\/credentials\/[\w.@-]+\.service$/.test(dir) ||
+    path !== dir + '/telegram.env' ||
+    stat.uid !== 0 ||
+    stat.gid !== 0 ||
+    (stat.mode & 0o7777) !== 0o440 ||
+    realpathSync(path) !== path
+  )
+    return false
+  const parent = lstatSync(dir)
+  return parent.isDirectory() && parent.uid === 0 && parent.gid === 0 && (parent.mode & 0o7777) === 0o550
+}
+
 export function readRelayFile(path: string) {
   if (!process.getuid) throw new RangeError('Telegram relay credentials require POSIX permissions')
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
@@ -37,9 +65,8 @@ export function readRelayFile(path: string) {
     if (
       !stat.isFile() ||
       stat.size > 4096 ||
-      stat.uid !== process.getuid() ||
       stat.nlink !== 1 ||
-      (stat.mode & 0o077) !== 0
+      ((stat.uid !== process.getuid() || (stat.mode & 0o077) !== 0) && !systemdCredential(path, stat))
     )
       throw new RangeError('Private Telegram file required (0600 or 0400)')
     return relayConfig(readFileSync(fd, 'utf8'))
@@ -59,7 +86,9 @@ const help =
   'Memrova commands: /status /devices /projects /stats /sync /sync_status /backup /settings. Conversation text is disabled.'
 
 export async function runRelay(config: ReturnType<typeof relayConfig>, directory: string, send = fetch) {
-  const transport = telegramTransport({ token: config.token, owner: config.owner }, send)
+  const transport = telegramTransport({ token: config.token, owner: config.owner }, send, (state) =>
+    console.error('Memrova Telegram ' + state),
+  )
   await transport.check()
   await bridgeRequest(directory, '/status')
   const alerts = config.notifications ? securityNotifications(transport.sendMessage) : undefined

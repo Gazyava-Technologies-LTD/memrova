@@ -50,7 +50,16 @@ it.skipIf(!process.getuid)('requires a private single-link regular file', () => 
     expect(readRelayFile(path).owner).toBe(321)
     chmodSync(path, 0o644)
     expect(() => readRelayFile(path)).toThrow()
+    // A group-readable file in a normal directory is not a systemd credential.
+    chmodSync(path, 0o440)
+    vi.stubEnv('CREDENTIALS_DIRECTORY', home)
+    try {
+      expect(() => readRelayFile(path)).toThrow(/Private Telegram file/)
+    } finally {
+      vi.unstubAllEnvs()
+    }
     chmodSync(path, 0o400)
+    expect(readRelayFile(path).notifications).toBe(false)
     symlinkSync(path, path + '.other')
     expect(() => readRelayFile(path + '.other')).toThrow()
     linkSync(path, path + '.copy')
