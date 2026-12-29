@@ -51,7 +51,8 @@
     "benchmark": "node tests/scale.mjs",
     "test:browser": "node tests/web-demo.mjs && node tests/web-session.mjs && node tests/web-panel.mjs && node tests/web-appearance.mjs && node tests/web-device-sync.mjs && node tests/web-storage.mjs && node tests/site.mjs",
     "test:engines": "node tests/web-engines.mjs",
-    "check:pack": "node tests/pack.mjs"
+    "check:pack": "node tests/pack.mjs",
+    "check:install": "node tests/pack.mjs --install"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1197.0",

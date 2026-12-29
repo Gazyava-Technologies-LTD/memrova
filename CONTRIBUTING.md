@@ -23,6 +23,8 @@ npm run check:pack
 
 Local Markdown links should work in the installed package too. Link to repository-only test files using the full GitHub `blob/HEAD/` URL. The checkout check resolves those references against tracked files. The archive check verifies that local links in packaged Markdown files resolve within the package.
 
+Run `npm run check:install` after the build to exercise the package as a consumer. This includes `check:pack`, downloads the dependencies of the local archive with install scripts disabled, then uninstalls and reinstalls it offline. The test uses a temporary npm cache and synthetic databases. It checks the CLI launcher, native modules, project isolation, search after reinstall and refusal to migrate a newer schema. No keyring entries are created.
+
 ## Exercise the UI
 
 Set `CHROMIUM_PATH` to a local Chromium executable. If you need a browser, the following commands install the Playwright browser and select it in a POSIX shell. Run from the repository root after `pnpm check`.

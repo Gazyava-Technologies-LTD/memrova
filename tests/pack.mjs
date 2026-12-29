@@ -55,7 +55,8 @@ try {
     }
   }
   assert.deepEqual([...missing], [], 'Missing local links in the npm archive')
-  const bytes = readFileSync(join(destination, archive.filename))
+  const path = join(destination, archive.filename)
+  const bytes = readFileSync(path)
   console.log(
     JSON.stringify({
       name: archive.filename,
@@ -65,6 +66,10 @@ try {
       sha256: createHash('sha256').update(bytes).digest('hex'),
     }),
   )
+  if (process.argv.includes('--install')) {
+    const { verifyInstall } = await import('./installed-package.mjs')
+    verifyInstall(destination, path, createHash('sha512').update(bytes).digest('base64'))
+  }
 } finally {
-  rmSync(destination, { recursive: true, force: true })
+  rmSync(destination, { recursive: true, force: true, maxRetries: 3 })
 }

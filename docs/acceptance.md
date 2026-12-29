@@ -36,8 +36,11 @@ Use a separate Linux x64 checkout. The clean test installs the pinned Node and p
 sh tests/check-clean.sh
 pnpm install --frozen-lockfile
 pnpm check
+npm run check:install
 pnpm test:browser
 pnpm benchmark
 ```
+
+The [CI workflow](https://github.com/Gazyava-Technologies-LTD/memrova/actions/workflows/ci.yml) runs the build and local archive installation independently on Linux x64 and ARM64, Windows x64, and both Intel and Apple silicon macOS. Ubuntu 24.04 x64 also runs Chromium, Firefox, WebKit and the offline container check. Each run records the architecture and archive checksum. A passing package check covers the local CLI and synthetic database lifecycle. Desktop sign-in, service activation and access to a real keyring need separate checks.
 
 [Validation commands](validation.md) document Chromium, GNOME Secret Service and the isolated container check. Native application checks require the separate version-pinned harnesses documented above. Running the hosted cross-platform workflow and publishing packages are separate operations.
