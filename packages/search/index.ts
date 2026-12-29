@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
 import { contextInput, type Memory } from '../memory/schema.js'
+import { lexicalTerms, literalParts, literalPhrase, technicalLiterals } from './query.js'
 import { ensureMemoryTables } from './schema.js'
 
 export const searchInput = contextInput
@@ -62,6 +63,10 @@ export function memoryVisibility(
 }
 const visible = `${memoryVisibility('r')} AND ${sourcesAvailable}`
 const fromIndex = `FROM memory_index i JOIN sync_revisions r USING(stream,entity_id,revision)`
+// For recent and pending work the planner can otherwise choose server_seq
+// order, decoding every chat revision before finding even an empty index.
+// Constrain the active set first. Keep FTS free to start with MATCH.
+const activeFirst = `FROM memory_index i CROSS JOIN sync_revisions r USING(stream,entity_id,revision)`
 const args = (stream: string, scope: Scope) => [
   stream,
   scope.branch,
@@ -147,13 +152,16 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
   const scope = searchInput.parse(input)
   ensureMemoryTables(db)
   const query = scope.query?.trim() ?? ''
-  const terms = [...new Set(query.match(/[\p{L}\p{M}\p{N}]+/gu))].slice(0, 32)
+  const literals = technicalLiterals(query)
+  const terms = literals.length ? literals.map(literalPhrase) : lexicalTerms(query)
   const results = new Map<string, Hit>()
   function merge(rows: Record<string, SQLOutputValue>[], reason: string) {
     rows.forEach((row, i) => {
       const item = results.get(String(row.entity_id)) ?? hit(row)
       item.reasons.push(reason)
       item.score += 1 / (61 + i)
+      // Similarities carry more information than nearby reciprocal ranks.
+      if (reason === 'vector') item.score += (1 - Number(row.distance)) / 60
       results.set(item.entity_id, item)
     })
   }
@@ -163,27 +171,39 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
     merge(
       db
         .prepare(
-          `SELECT r.* ${fromIndex} WHERE ${visible}
+          `SELECT r.* ${activeFirst} WHERE i.stream=? AND ${visible}
       ORDER BY (r.payload->>'pinned' IS 1) DESC, r.server_seq DESC LIMIT ?`,
         )
-        .all(...filters, pool),
+        .all(stream, ...filters, pool),
       'recent',
     )
   } else if (terms.length) {
     const match = terms.map((t) => '"' + t + '"').join(' OR ')
+    // SQLite's lower() folds ASCII. Check Unicode spelling and token boundaries in the original text.
+    const asciiLiterals = literals.every((literal) => /^[\x00-\x7F]+$/u.test(literal)) ? literals : []
+    const literalFilter = asciiLiterals.length
+      ? ' AND (' + asciiLiterals.map(() => "instr(lower(r.payload->>'body'),?)>0").join(' OR ') + ')'
+      : ''
+    const rows = db
+      .prepare(
+        `SELECT r.* ${fromIndex} JOIN memory_fts f ON f.rowid=i.key
+      WHERE ${visible} AND memory_fts MATCH ?${literalFilter} ORDER BY rank,r.entity_id LIMIT ?`,
+      )
+      .all(...filters, match, ...asciiLiterals, pool)
     merge(
-      db
-        .prepare(
-          `SELECT r.* ${fromIndex} JOIN memory_fts f ON f.rowid=i.key
-      WHERE ${visible} AND memory_fts MATCH ? ORDER BY rank,r.entity_id LIMIT ?`,
-        )
-        .all(...filters, match, pool),
-      'fts5',
+      literals.length
+        ? rows.filter((row) => {
+            const parts = new Set(literalParts(hit(row).payload.body.toLowerCase()))
+            return literals.some((literal) => parts.has(literal))
+          })
+        : rows,
+      literals.length ? 'exact identifier' : 'fts5',
     )
   }
   let mode = query ? 'fts5' : 'recent'
   let fallback: string | undefined
-  if (model && query) {
+  if (model && literals.length) fallback = 'exact identifier lookup'
+  else if (model && query) {
     const hasVec = db.prepare("SELECT 1 FROM pragma_function_list WHERE name='vec_distance_cosine'").get()
     if (!hasVec) fallback = 'sqlite-vec unavailable'
     else {
@@ -248,12 +268,12 @@ export function indexPending(
   ensureMemoryTables(db)
   const rows = db
     .prepare(
-      `SELECT r.entity_id ${fromIndex}
-    WHERE ${visible} AND NOT EXISTS (
+      `SELECT r.entity_id ${activeFirst}
+    WHERE i.stream=? AND ${visible} AND NOT EXISTS (
       SELECT 1 FROM memory_vectors v WHERE v.key=i.key AND v.model=? AND v.dimension=?
     ) ORDER BY r.server_seq DESC LIMIT ?`,
     )
-    .all(...args(stream, filter), model.model, model.dimension, filter.limit)
+    .all(stream, ...args(stream, filter), model.model, model.dimension, filter.limit)
   let indexed = 0
   for (const row of rows) {
     if (indexMemory(db, stream, String(row.entity_id), filter, model)) indexed++
