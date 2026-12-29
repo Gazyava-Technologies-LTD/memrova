@@ -111,6 +111,17 @@ for (const version of ['1.19.6', '2.6.7'] as const)
         session,
         addSession,
         add,
+        // The watcher starts after seeding. Keep subsequent writes and all sink commits independent.
+        seed(count: number, prefix: string, opts?: Parameters<typeof add>[2]) {
+          raw.exec('BEGIN')
+          try {
+            for (let n = 1; n <= count; n++) add(n, prefix + n, opts)
+            raw.exec('COMMIT')
+          } catch (error) {
+            if (raw.isTransaction) raw.exec('ROLLBACK')
+            throw error
+          }
+        },
         db: () => db,
         options,
         scan,
@@ -415,7 +426,7 @@ for (const version of ['1.19.6', '2.6.7'] as const)
       vi.setSystemTime(start + 10_000)
       const f = fixture(true)
       f.scan(start)
-      for (let n = 1; n <= 257; n++) f.add(n, 'Unfinished' + n, { assistant: true, partial: true })
+      f.seed(257, 'Unfinished', { assistant: true, partial: true })
       const reports: unknown[] = []
       const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 500)
       clean.push(stop)
@@ -441,7 +452,7 @@ for (const version of ['1.19.6', '2.6.7'] as const)
     it('serves other work between batches, releases a cancelled snapshot and recovers without duplicates', async () => {
       const f = fixture(true)
       f.scan(start)
-      for (let n = 1; n <= 200; n++) f.add(n, 'SweepRow' + n)
+      f.seed(200, 'SweepRow')
       const reports: unknown[] = []
       const startWatcher = () => {
         const stop = watchOpenCode(f.db(), f.options, sink(f.db(), stream, true), (r) => reports.push(r), 100)
@@ -474,7 +485,7 @@ for (const version of ['1.19.6', '2.6.7'] as const)
     it('rolls back the failing batch and retries it on the next scan', async () => {
       const f = fixture(true)
       f.scan(start)
-      for (let n = 1; n <= 160; n++) f.add(n, 'RetryRow' + n)
+      f.seed(160, 'RetryRow')
       let count = 0
       const store = sink(f.db(), stream, true)
       const reports: unknown[] = []

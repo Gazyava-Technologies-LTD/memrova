@@ -395,6 +395,32 @@ test('T14 v2 compares local FTS5 with real sqlite-vec on a manually labelled RU/
   }
 })
 
+test('ranked search skips a full page of hidden ties and closes the cursor at the visible cutoff', () => {
+  const { db, vectorVersion } = connect(':memory:')
+  const note = { body: 'Restore database backup', source: 'Confirmed backup restore.' }
+  const hidden = Array.from({ length: 32 }, (_, i): Entry => ({
+    ...note,
+    id: 'hidden-' + i,
+    ...(i % 2 ? { branch: 'other' } : { state: 'branch-source' as const }),
+  }))
+  const visible = Array.from({ length: 12 }, (_, i) => ({ ...note, id: 'visible-' + (11 - i) }))
+  try {
+    seed(db, [...hidden, ...visible], Boolean(vectorVersion))
+    for (const model of vectorVersion ? [undefined, localConcepts] : [undefined]) {
+      const { hits } = searchMemories(db, mainProject, { branch, query: 'restore', limit: 2 }, model)
+      expect(hits.map((hit) => hit.entity_id)).toEqual(['visible-0', 'visible-1'])
+      expect(hits[0].reasons).toContain('fts5')
+      if (model) expect(hits[0].reasons).toContain('vector')
+      db.exec('VACUUM')
+    }
+    expect(deleteEntity(db, mainProject, sourceId('visible-0')).deleted).toBe(2)
+    const result = searchMemories(db, mainProject, { branch, query: 'restore', limit: 1 }, localConcepts)
+    expect(result.hits.map((hit) => hit.entity_id)).toEqual(['visible-1'])
+  } finally {
+    db.close()
+  }
+})
+
 test('literal lookup verifies full paths including case-folded Unicode and Windows separators', () => {
   const { db } = connect(':memory:', false)
   try {

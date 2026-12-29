@@ -1,6 +1,6 @@
 # Acceptance rerun on 2026-12-29
 
-Memrova 0.1.0-alpha.0 is an unpublished development alpha. This follow-up covers changes from `7711624` through `6f551f3`. See the [original measurements](validation-2026-12-29.md) and [acceptance criteria](testing.md). The tasks, archives and user profiles were synthetic. The clients in the live test used actual subscriptions and a remote server. All stress, fault and recovery work ran locally.
+Memrova 0.1.0-alpha.0 is an unpublished development alpha. The original rerun covered `7711624` through `6f551f3`. The matrix includes subsequent [panel and relay checks](acceptance.md#telegram-delivery-panel-sessions-and-search) and [constrained search measurements](#windows-process-limits). See the [original measurements](validation-2026-12-29.md) and [acceptance criteria](testing.md). The tasks, archives and user profiles were synthetic. The clients in the live test used actual subscriptions and a remote server. All stress, fault and recovery work ran locally.
 
 ## Live task transfer
 
@@ -29,12 +29,12 @@ These trials exercised the adapter and hook fixes during development. Subsequent
 | T09 | Passed | Quoted instructions remained evidence, lock rules held, revoked device access failed. A local copy can outlive revocation. |
 | T10 | Passed in isolated storage | Three live WAL snapshots, concurrent writes, fresh restore, transfer and rollback including a destination-only revision. A 606,003,681-byte snapshot of 34,500 rows took 23.258 s and rejected tampering. Physical host-loss recovery and external S3 remain open. |
 | T11 | Passed for allowed text | [Portable v2](portable-attachments.md) round-tripped approved text, revision links and deletion barriers. Negative tests covered non-consent and invalid inputs. Binary files and automatic attachment sync are unsupported. Portable exports are plaintext. |
-| T12 | Partial | Five Chromium suites, two languages, focus, contrast, cited-source navigation, offline shell and cache checks. Physical phone, installed PWA, additional engines and exhaustive accessibility review remain open. |
-| T13 | Partial | Password, one-use links and signed Mini App fixtures, wrong owner, replay, expiry and recovery without a bot. Live Telegram transport was unavailable. |
+| T12 | Partial | [Panel checks](panel.md#browser-checks) ran in Chromium, Firefox and WebKit. Loopback HTTP sign-in worked in Chromium and Firefox. WebKit showed the recovery instructions. A trusted HTTPS session in WebKit, a physical phone, installed PWA and exhaustive accessibility review remain open. |
+| T13 | Partial | Password, one-use links and signed Mini App fixtures, wrong owner, replay, expiry and recovery without a bot. The owner confirmed live private chat replies and a sign-in alert. Real link and WebView sign-in remain open. |
 | T14 | Passed on labelled corpus | [61 RU/EN queries](retrieval-quality.md), constrained context and repeated consolidation. Hybrid Hit@5 and Recall@5 reached 94.34%, MRR@5 0.7327, zero closed results or broken citations. Four of eight unanswerable queries still produced candidates. |
 | T15 | Passed on controlled adapters | Concurrent reservations, cancellation, timeout, exhaustion and absent credentials. No paid provider used. |
 | T16 | Partial | Linux and Windows x64 package lifecycle and offline container passed. Real login activation, macOS, ARM and native Windows daemon transport remain open. |
-| T17 | Local targets passed, wider profile partial | See the measurements below. Hard minimal hardware limits, client-side vector computation on that hardware and WAN latency remain open. |
+| T17 | Partial | Local search and installed CLI targets passed. One logical CPU and a 512 MiB process group limit were tested. Large-database CLI timing varies. A complete minimum-spec host, remote vector exchange and WAN latency remain open. |
 
 ## Rerun conditions
 
@@ -85,3 +85,36 @@ node tests/large-backup.mjs
 ```
 
 For the installed CLI sample, create two empty projects using the installed package and time separate `memrova status --json` processes against the same home. Exclude installation. For the one-core probes use `taskset -c 1 node --max-old-space-size=320` with the respective scale scripts. The [reproduction guide](validation.md) describes the workloads.
+
+## Windows process limits
+
+After `pnpm build`, run the commands below from the repository root with Node 24.22.3 and 64-bit Python on Windows x64. Point `TEMP` and `TMP` at a local test volume with at least 5 GiB free. Each run creates and removes its own synthetic databases. Run one workload at a time.
+
+```powershell
+python tests/windows-scale.py fts
+python tests/windows-scale.py vectors
+```
+
+The runner verifies affinity to one logical CPU and a combined 536,870,912-byte [Windows job commit limit](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information) for Python, Node and their child processes. This bounds committed process memory. The host OS and filesystem cache have their own resources. No load test ran on the remote server.
+
+Windows 10 x64 build 19045, Core i7-9700K, SQLite 3.54.1 and sqlite-vec 0.1.9. The mixed corpus and 75-dimensional local model are the same as above. The hybrid test computes each query locally and verifies five eligible hits despite 11,000 excluded rows. Each row reports milliseconds for the first call, ten warmup calls combined and the 95th of 100 timed calls sorted by duration.
+
+| Operation | First | Warmup sum | p95 |
+|---|---:|---:|---:|
+| Hybrid before the change | 482.513 | 5595.251 | 1117.850 |
+| Hybrid after the change | 457.554 | 3607.379 | 450.054 |
+| FTS on one million messages | 3.545 | 5.951 | 0.808 |
+| Batch FTS | 108.534 | 1082.160 | 113.106 |
+| CLI status on this database | 156.338 | 1507.322 | 1546.495 |
+| Repeat FTS | 4.628 | 6.886 | 1.118 |
+| Repeat batch FTS | 126.460 | 1496.803 | 203.485 |
+| Repeat CLI status | 258.843 | 3081.280 | 222.482 |
+| Separate FTS | 3.839 | 5.771 | 0.822 |
+| Separate batch FTS | 112.123 | 1095.146 | 124.009 |
+| Separate CLI status | 156.398 | 1942.740 | 241.207 |
+
+The first hybrid run exceeded the 500 ms target. The revised query orders keys and scores, then checks visibility and evidence in the same SQLite snapshot before counting each hit. Six comparison queries returned identical ordered IDs. The 61-query [quality suite](retrieval-quality.md) retained 94.34% Hit@5 and 0.7327 MRR@5 with no excluded hits or broken citations. Hybrid job peak commit was 66,322,432 bytes after the change. The maximum timed query took 610.136 ms. Host contention varied, so the change in p95 measures the two runs as a whole.
+
+The first status samples overlapped another database workload. The repeat overlapped browser tests and batch FTS missed the 200 ms target. The last query series ran after the other tests finished. Both search cases and status then met their thresholds. Peak job commit was 60,780,544 bytes in that run. Concurrency is a possible contributor to the variation. The test does not isolate a single cause. Status on this million-row database includes a row count and uses the built CLI. The installed CLI test below measures a separate workload.
+
+A fresh Linux x64 build on WSL2 with one logical CPU ran hybrid search in 218.167 / 2232.013 / 278.643 ms. The CLI installed from a local archive on two empty projects took 59.915 / 578.803 / 64.270 ms. Both exclude installation time. These Linux samples used ordinary WSL memory settings. Whole-machine memory pressure, client-to-server vector transfer and wide-area network latency remain open.

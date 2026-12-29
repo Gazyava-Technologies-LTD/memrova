@@ -167,6 +167,19 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
   }
   const filters = args(stream, scope)
   const pool = scope.limit * 4
+  // Keep the ordered cursor open while checking scope in the same SQLite snapshot.
+  // Only keys and scores are ranked. Fetch payloads only after the visibility check,
+  // and count eligible rows rather than truncating a page of unfiltered matches.
+  function ranked(candidates: Iterable<Record<string, SQLOutputValue>>) {
+    const read = db.prepare(`SELECT r.* ${activeFirst} WHERE i.key=? AND ${visible}`)
+    const rows = []
+    for (const candidate of candidates) {
+      const row = read.get(candidate.key, ...filters)
+      if (row) rows.push({ ...row, distance: candidate.distance ?? null })
+      if (rows.length === pool) break
+    }
+    return rows
+  }
   if (!query) {
     merge(
       db
@@ -184,12 +197,21 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
     const literalFilter = asciiLiterals.length
       ? ' AND (' + asciiLiterals.map(() => "instr(lower(r.payload->>'body'),?)>0").join(' OR ') + ')'
       : ''
-    const rows = db
-      .prepare(
-        `SELECT r.* ${fromIndex} JOIN memory_fts f ON f.rowid=i.key
+    const rows = literals.length
+      ? db
+          .prepare(
+            `SELECT r.* ${fromIndex} JOIN memory_fts f ON f.rowid=i.key
       WHERE ${visible} AND memory_fts MATCH ?${literalFilter} ORDER BY rank,r.entity_id LIMIT ?`,
-      )
-      .all(...filters, match, ...asciiLiterals, pool)
+          )
+          .all(...filters, match, ...asciiLiterals, pool)
+      : ranked(
+          db
+            .prepare(
+              `SELECT i.key FROM memory_fts f CROSS JOIN memory_index i ON i.key=f.rowid
+            WHERE memory_fts MATCH ? AND i.stream=? ORDER BY f.rank,i.entity_id`,
+            )
+            .iterate(match, stream),
+        )
     merge(
       literals.length
         ? rows.filter((row) => {
@@ -214,18 +236,16 @@ export function searchMemories(db: DatabaseSync, stream: string, input: Scope, m
         fallback = 'invalid local embedding'
       }
       if (embedding) {
-        // Start from this stream's active index and score its compatible
-        // vectors before fetching revision JSON. Apply the full visibility
-        // and evidence policy before the top-k cutoff, just as for FTS.
-        const rows = db
-          .prepare(
-            `SELECT r.*,vec_distance_cosine(v.vector,?) distance
-          FROM memory_index i CROSS JOIN memory_vectors v ON v.key=i.key
-          CROSS JOIN sync_revisions r USING(stream,entity_id,revision)
-          WHERE i.stream=? AND ${visible} AND v.model=? AND v.dimension=? AND distance < 1
-          ORDER BY distance, r.entity_id LIMIT ?`,
-          )
-          .all(embedding, stream, ...filters, model.model, model.dimension, pool)
+        const rows = ranked(
+          db
+            .prepare(
+              `SELECT i.key,vec_distance_cosine(v.vector,?) distance
+            FROM memory_index i CROSS JOIN memory_vectors v ON v.key=i.key
+            WHERE i.stream=? AND v.model=? AND v.dimension=? AND distance < 1
+            ORDER BY distance,i.entity_id`,
+            )
+            .iterate(embedding, stream, model.model, model.dimension),
+        )
         if (rows.length) {
           merge(rows, 'vector')
           mode = 'hybrid'

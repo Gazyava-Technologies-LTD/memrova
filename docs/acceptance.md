@@ -2,14 +2,14 @@
 
 See the [T01–T17 rerun](acceptance-recheck.md) for the latest live model results, operating systems and measured limits. The [first live run](validation-2026-12-29.md) and the historical table below predate that rerun.
 
-The development alpha has no published release or paid service requirement. All measured scenarios used synthetic data. The [acceptance plan](testing.md) remains the reference for outstanding tests.
+The development alpha has no published release or paid service requirement. Tasks, histories and stress workloads used synthetic data. The owner confirmed delivery in a real private Telegram chat. The [acceptance plan](testing.md) remains the reference for outstanding tests.
 
-## Telegram relay and demo follow-up
+## Telegram delivery, panel sessions and search
 
-With Node 24.22.3 and pnpm 11.25.0, `pnpm check` passed on Linux x64 under WSL2 (357 passed, 3 skipped) and Windows x64 (332 passed, 28 skipped). The local package and SDK example passed on Linux. No additional live model calls were made.
+With Node 24.22.3 and pnpm 11.25.0, `pnpm check` passed on Linux x64 under WSL2 (359 passed, 3 skipped) and Windows x64 (334 passed, 28 skipped). The local package, SDK example and crash recovery passed on Linux. No additional live model calls were made. See the [one-core search results](acceptance-recheck.md#windows-process-limits).
 
-- **T12 remains partial.** Six Chromium suites passed on Windows. The separate `pnpm demo` preview served sample data on loopback. English and Russian source navigation worked without a Memrova backend. Browser checks observed no external traffic or API requests. A physical phone and other engines remain open.
-- **T13 remains partial.** The [relay](telegram-relay.md) was exercised with a simulated Telegram API and an actual Unix socket. The deployed server accepted a local socket check with the relay stopped. The server retained its private listener and both schema 4 databases. Live owner delivery and a real Telegram WebView remain open.
+- **T12 remains partial.** Seven Chromium suites, five Firefox suites and two WebKit suites passed on Windows. The standalone demo served English and Russian data on loopback. WebKit exercised the demo and [recovery from a missing session](panel.md#browser-checks). A real WebKit session over trusted HTTPS, an installed PWA on a physical phone and a full accessibility review remain open.
+- **T13 remains partial.** The owner confirmed `/status`, `/settings` and the sign-in counter from the [private relay](telegram-relay.md) in Telegram. The relay uses a local Unix socket. The main server stayed on loopback throughout the relay update. Live sign-in via a one-use link or a Mini App requires a separate trusted HTTPS setup.
 - **T16 remains partial.** The bilingual setup commands match. A fresh synthetic home completed owner creation and panel startup. The archive includes a blank credential template. Platform and real login activation gaps in the rerun still apply.
 
 ## Historical baseline before the live rerun
