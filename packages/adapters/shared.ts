@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import { preparedSql } from '../database/statements.js'
+import { atomic as initialize } from '../database/atomic.js'
 import { openCodePrivate } from './opencode-policy.js'
 import { allowed, redact, type Policy } from './privacy.js'
 import { historySchema, reconcileHistoryMessage, slug, type HistoryMessage } from './schema.js'
@@ -38,7 +39,7 @@ export function prepareCache(db: DatabaseSync, options: ImportOptions) {
   if (!slug.safeParse(options.profile).success || !options.project || !options.root) {
     throw new Error('Provide an explicit profile name, project and local root')
   }
-  db.exec(`
+  const schema = `
     CREATE TABLE IF NOT EXISTS import_seen (
       project TEXT NOT NULL, id TEXT NOT NULL, digest TEXT NOT NULL, origin TEXT NOT NULL,
       PRIMARY KEY (project, id, origin)
@@ -55,7 +56,9 @@ export function prepareCache(db: DatabaseSync, options: ImportOptions) {
       source_key TEXT PRIMARY KEY, bytes INTEGER NOT NULL, signature TEXT NOT NULL,
       seq INTEGER NOT NULL, skip_partial INTEGER NOT NULL, context_pos INTEGER NOT NULL
     ) STRICT;
-  `)
+  `
+  if (projections.has(db)) db.exec(schema)
+  else initialize(db, () => db.exec(schema))
   if (
     !projections.has(db) &&
     db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='messages'").get()

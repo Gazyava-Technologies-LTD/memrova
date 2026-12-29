@@ -1,3 +1,5 @@
+import { atomic } from '../database/atomic.js'
+
 // Keyed materialization of active memory only. Explicit row IDs survive VACUUM.
 // Contentless FTS stores tokens but no second copy of the memory body.
 export const memoryTables = `
@@ -48,5 +50,12 @@ CREATE TABLE IF NOT EXISTS context_fingerprints(
 `
 
 export function ensureMemoryTables(db: import('node:sqlite').DatabaseSync) {
-  if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE name='memory_index'").get()) db.exec(memoryTables)
+  // An interrupted older setup could leave only the first tables. Check the
+  // end of the sequence too, and commit all DDL and the backfill together.
+  const ready = db
+    .prepare(
+      "SELECT count(*) n FROM sqlite_schema WHERE type='table' AND name IN ('memory_index','context_fingerprints')",
+    )
+    .get()
+  if (ready?.n !== 2) atomic(db, () => db.exec(memoryTables))
 }
