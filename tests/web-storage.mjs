@@ -113,6 +113,8 @@ try {
   await page.getByRole('heading', { name: 'Размер базы данных по дням' }).waitFor()
   for (const width of [1440, 768, 360]) {
     await page.setViewportSize({ width, height: 800 })
+    if (width === 1440 && process.env.PANEL_STORAGE_SCREENSHOT)
+      await page.screenshot({ path: process.env.PANEL_STORAGE_SCREENSHOT, fullPage: true })
     assert.ok(
       await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
       'overflow at ' + width,

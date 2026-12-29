@@ -486,6 +486,8 @@ function SearchView(p: Props) {
                 (!status || item.payload.status === status) &&
                 (!model || item.payload.model?.toLowerCase().includes(model.toLowerCase())),
             )
+            const memoryCount = `${hits.length} memory ${hits.length === 1 ? 'record' : 'records'}`
+            const messageCount = `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`
             return (
               <>
                 <Card
@@ -504,7 +506,7 @@ function SearchView(p: Props) {
                     <>
                       <div className="meta">
                         {t(
-                          `${hits.length} memory records · ${messages.length} messages in the returned page`,
+                          `${memoryCount} · ${messageCount} in the returned page`,
                           `В полученном списке: записей памяти ${hits.length}, сообщений ${messages.length}`,
                         )}
                       </div>

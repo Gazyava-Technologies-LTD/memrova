@@ -54,6 +54,8 @@ try {
   assert.equal((await owner.getSyncRequest(grant.id)).state, 'acknowledged')
   await button('Change language').click()
   await page.getByText(/Служба подтвердила/).waitFor()
+  if (process.env.PANEL_DEVICE_SCREENSHOT)
+    await page.screenshot({ path: process.env.PANEL_DEVICE_SCREENSHOT })
   await button('Запросить синхронизацию').click()
   await page.getByText(/Ожидаем ответ/).waitFor()
   now += 300000

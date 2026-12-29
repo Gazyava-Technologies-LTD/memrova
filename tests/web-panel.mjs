@@ -560,7 +560,8 @@ async function verifyTimeline(page, messageId) {
 }
 
 async function verifyRestrictedLoginModes(browser, url) {
-  const page = await browser.newPage()
+  const context = await browser.newContext()
+  const page = await context.newPage()
   page.setDefaultTimeout(7500)
   let mode = 'link'
   try {
@@ -621,7 +622,42 @@ async function verifyRestrictedLoginModes(browser, url) {
       .getByText('Open a fresh panel link from Telegram.', { exact: false })
       .waitFor()
   } finally {
-    await page.context().close()
+    await context.close()
+  }
+}
+
+async function verifyOfflineShell(page, url) {
+  await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
+  const fetchMode = async () =>
+    (await fetch('/v1/web/mode', { headers: { 'x-memrova-protocol': '1' } })).status
+  assert.equal(await page.evaluate(fetchMode), 200)
+  const context = page.context()
+  const second = await context.newPage()
+  second.setDefaultTimeout(7500)
+  try {
+    await context.setOffline(true)
+    const navigation = await second.goto(url)
+    assert.ok(navigation?.ok() && navigation.fromServiceWorker())
+    await second.getByRole('button', { name: 'Explore synthetic demo', exact: true }).waitFor()
+    await second.waitForFunction(() => navigator.serviceWorker.controller !== null)
+    const cachedPaths = await second.evaluate(async () => {
+      const entries = await Promise.all(
+        (await caches.keys()).map(async (key) => (await caches.open(key)).keys()),
+      )
+      return entries.flat().map((entry) => new URL(entry.url).pathname)
+    })
+    assert.ok(cachedPaths.includes('/'))
+    assert.ok(cachedPaths.some((path) => path.startsWith('/assets/') && path.endsWith('.js')))
+    assert.deepEqual(
+      cachedPaths.filter((path) => path.startsWith('/v1/')),
+      [],
+    )
+    await assert.rejects(second.evaluate(fetchMode), /Failed to fetch/)
+    if (process.env.PANEL_OFFLINE_SCREENSHOT)
+      await second.screenshot({ path: process.env.PANEL_OFFLINE_SCREENSHOT })
+  } finally {
+    await context.setOffline(false)
+    await second.close()
   }
 }
 
@@ -636,8 +672,9 @@ try {
     executablePath: process.env.CHROMIUM_PATH ?? '/usr/bin/chromium',
     args: ['--no-sandbox'],
   })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = await context.newPage()
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: server.url })
   page.setDefaultTimeout(7500)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -652,6 +689,7 @@ try {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor()
   await page.getByText('No memory available').waitFor()
+  await verifyOfflineShell(page, server.url)
   const cookies = await page.context().cookies()
   assert.ok(cookies.some((cookie) => cookie.httpOnly && cookie.secure && cookie.sameSite === 'Strict'))
   const failed = await page.evaluate(async () =>
@@ -728,6 +766,8 @@ try {
     .click()
   assert.equal(await page.locator('label.branch').evaluate((el) => getComputedStyle(el).flexDirection), 'row')
   const query = page.getByRole('textbox', { name: 'Search query' })
+  const askMemory = page.getByRole('button', { name: 'Ask Memory', exact: true })
+  assert.equal(await askMemory.isDisabled(), true)
   await query.fill('JSONL')
   let releaseSearch
   await page.route(
@@ -746,10 +786,31 @@ try {
   const hit = page.getByRole('article').filter({ hasText: 'Export validated JSONL for the workspace.' })
   await hit.getByText('Why this result?', { exact: true }).click()
   await hit.getByText('Full-text terms matched', { exact: true }).waitFor()
+  const resultCount = page.getByText(/\d+ memory records? · \d+ messages? in the returned page/)
+  assert.equal(await resultCount.innerText(), '1 memory record · 1 message in the returned page')
+  const messageMatch = page.getByText(/FTS5 phrase match/)
+  await messageMatch.waitFor()
+  assert.equal(await askMemory.getAttribute('aria-pressed'), 'false')
+  await askMemory.click()
+  await page.getByRole('heading', { name: 'Cited memory excerpts', exact: true }).waitFor()
+  assert.equal(await askMemory.getAttribute('aria-pressed'), 'true')
+  assert.equal(await messageMatch.count(), 0)
+  if (process.env.PANEL_ASK_SCREENSHOT)
+    await page.screenshot({ path: process.env.PANEL_ASK_SCREENSHOT, fullPage: true })
+  await askMemory.click()
+  await page.getByRole('heading', { name: 'Matches', exact: true }).waitFor()
+  assert.equal(await askMemory.getAttribute('aria-pressed'), 'false')
+  await messageMatch.waitFor()
+  await askMemory.click()
   await hit.getByRole('button', { name: `Open source ${message_id}`, exact: true }).click()
   const original = page.locator('article.highlighted')
   await original.getByText('Use JSONL for the workspace export.', { exact: false }).waitFor()
   assert.equal(await original.evaluate((element) => element === document.activeElement), true)
+  await page.getByRole('button', { name: 'Back', exact: true }).click()
+  await resultCount.waitFor()
+  assert.equal(await query.inputValue(), 'JSONL')
+  await hit.getByRole('button', { name: `Open source ${message_id}`, exact: true }).click()
+  await original.waitFor()
   await page.getByRole('button', { name: 'Build context from this conversation' }).click()
   const draft = page.getByRole('region', { name: 'Export preview' })
   const memory = page.getByRole('checkbox', { name: /Export validated JSONL/ })
@@ -845,6 +906,13 @@ try {
   await page.getByRole('button', { name: 'Explore synthetic demo' }).click()
   await page.getByText('Finish workspace export').waitFor()
   if (process.env.PANEL_SCREENSHOT) await page.screenshot({ path: process.env.PANEL_SCREENSHOT })
+  if (process.env.PANEL_MOBILE_SCREENSHOT) {
+    const viewport = page.viewportSize()
+    await page.setViewportSize({ width: 360, height: 800 })
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await page.screenshot({ path: process.env.PANEL_MOBILE_SCREENSHOT, fullPage: true })
+    await page.setViewportSize(viewport)
+  }
   const paletteButton = page.getByRole('button', { name: 'Search workspace', exact: true })
   await paletteButton.focus()
   await page.keyboard.press('Control+k')
